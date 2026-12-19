@@ -8,6 +8,9 @@ import { repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
 import { toSafeNumber } from '../utils/sanitize.js';
+import { D20_SVG } from './combate.js';
+
+const D20_SVG_SM = D20_SVG.replace('class="d20-icon"', 'class="d20-icon-sm"');
 
 let rituaisCatalog = null;
 
@@ -71,7 +74,7 @@ export function renderRituaisTab(container, ctx) {
               </div>
               ${
                 rit.dados_base
-                  ? `<button type="button" class="btn btn-primary btn-sm" data-roll-rit="base" onclick="event.stopPropagation()">🎲 ${escapeHtml(rit.dados_base)}</button>`
+                  ? `<button type="button" class="d20-pill-btn" data-roll-rit="base" title="Rolar ${escapeHtml(rit.dados_base)}" onclick="event.stopPropagation()">${D20_SVG_SM}<span>${escapeHtml(rit.dados_base)}</span></button>`
                   : ''
               }
             </div>
@@ -86,8 +89,8 @@ export function renderRituaisTab(container, ctx) {
               ${
                 rit.dados_discente || rit.dados_verdadeiro
                   ? `<div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap">
-                      ${rit.dados_discente ? `<button type="button" class="btn btn-outline btn-sm" data-roll-rit="discente">🎲 Discente (${escapeHtml(rit.dados_discente)})</button>` : ''}
-                      ${rit.dados_verdadeiro ? `<button type="button" class="btn btn-outline btn-sm" data-roll-rit="verdadeiro">🎲 Verdadeiro (${escapeHtml(rit.dados_verdadeiro)})</button>` : ''}
+                      ${rit.dados_discente ? `<button type="button" class="d20-pill-btn" data-roll-rit="discente">${D20_SVG_SM}<span>Discente (${escapeHtml(rit.dados_discente)})</span></button>` : ''}
+                      ${rit.dados_verdadeiro ? `<button type="button" class="d20-pill-btn" data-roll-rit="verdadeiro">${D20_SVG_SM}<span>Verdadeiro (${escapeHtml(rit.dados_verdadeiro)})</span></button>` : ''}
                     </div>`
                   : ''
               }
@@ -330,6 +333,18 @@ function openRitualModal(agenteId, existing, refresh) {
     descricao: '',
   };
 
+  const EXECUCOES = ['Padrão', 'Movimento', 'Completa', 'Reação', 'Livre'];
+  const ALCANCES = ['Pessoal', 'Toque', 'Curto', 'Médio', 'Longo', 'Extremo', 'Ilimitado'];
+  const curExecRaw = String(rit.execucao || 'Padrão').trim() || 'Padrão';
+  const curAlcRaw = String(rit.alcance || 'Curto').trim() || 'Curto';
+
+  const execOptions = EXECUCOES.some((o) => o.toLowerCase() === curExecRaw.toLowerCase())
+    ? EXECUCOES
+    : [curExecRaw, ...EXECUCOES];
+  const alcOptions = ALCANCES.some((o) => o.toLowerCase() === curAlcRaw.toLowerCase())
+    ? ALCANCES
+    : [curAlcRaw, ...ALCANCES];
+
   openModal({
     title: existing ? 'Editar Ritual' : 'Novo Ritual',
     bodyHtml: `
@@ -356,11 +371,25 @@ function openRitualModal(agenteId, existing, refresh) {
         </div>
         <div class="form-group">
           <label class="form-label">Execução</label>
-          <input name="execucao" type="text" value="${escapeHtml(rit.execucao)}" />
+          <select name="execucao">
+            ${execOptions
+              .map(
+                (opt) =>
+                  `<option value="${escapeHtml(opt)}" ${opt.toLowerCase() === curExecRaw.toLowerCase() ? 'selected' : ''}>${escapeHtml(opt)}</option>`
+              )
+              .join('')}
+          </select>
         </div>
         <div class="form-group">
           <label class="form-label">Alcance</label>
-          <input name="alcance" type="text" value="${escapeHtml(rit.alcance)}" />
+          <select name="alcance">
+            ${alcOptions
+              .map(
+                (opt) =>
+                  `<option value="${escapeHtml(opt)}" ${opt.toLowerCase() === curAlcRaw.toLowerCase() ? 'selected' : ''}>${escapeHtml(opt)}</option>`
+              )
+              .join('')}
+          </select>
         </div>
         <div class="form-group">
           <label class="form-label">Alvo / Área</label>

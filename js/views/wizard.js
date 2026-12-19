@@ -13,8 +13,10 @@ import {
   createNewAgentData,
 } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
-import { escapeHtml, showErrorToast } from '../utils/modal.js';
+import { openImageCropModal } from '../utils/image.js';
+import { escapeHtml, getInitials, showErrorToast } from '../utils/modal.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
+import { ALLOWED_IMAGE_MIME_TYPES, sanitizeImageUrl } from '../utils/sanitize.js';
 
 const STEPS = [
   { id: 1, label: 'Atributos' },
@@ -58,6 +60,7 @@ export async function renderWizard(root, { isStale = () => false } = {}) {
     final: {
       nome: '',
       jogador: '',
+      portrait_url: '',
       aparencia: '',
       personalidade: '',
       historico: '',
@@ -408,6 +411,29 @@ export async function renderWizard(root, { isStale = () => false } = {}) {
         </div>
 
         <div class="form-grid">
+          <div class="form-group full">
+            <label class="form-label">Ícone / Portrait do Personagem (opcional)</label>
+            <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap">
+              <div
+                id="wf-portrait-preview"
+                class="agent-avatar"
+                style="width:68px; height:68px; font-size:22px; border-radius:var(--radius-md)"
+              >
+                ${
+                  sanitizeImageUrl(state.final.portrait_url)
+                    ? `<img src="${escapeHtml(sanitizeImageUrl(state.final.portrait_url))}" alt="Ícone do agente" />`
+                    : escapeHtml(getInitials(state.final.nome || 'AG'))
+                }
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+                <button type="button" class="btn btn-outline btn-sm" id="wf-btn-upload">Escolher imagem</button>
+                ${sanitizeImageUrl(state.final.portrait_url) ? '<button type="button" class="btn btn-ghost btn-sm" id="wf-btn-clear-img">Remover</button>' : ''}
+                <input type="file" id="wf-file-input" accept="${ALLOWED_IMAGE_MIME_TYPES.join(',')}" class="hidden" />
+                <span style="font-size:11px; color:var(--color-text-muted)">PNG, JPEG ou WebP</span>
+              </div>
+            </div>
+          </div>
+
           <div class="form-group">
             <label class="form-label" for="wf-nome">Personagem *</label>
             <input id="wf-nome" name="nome" type="text" value="${escapeHtml(state.final.nome)}" placeholder="Nome do personagem" required />
@@ -438,8 +464,34 @@ export async function renderWizard(root, { isStale = () => false } = {}) {
 
     const form = body.querySelector('#wizard-final-form');
 
+    // Upload e recorte 1:1 de imagem na etapa 4 (com guarda contra navegação obsoleta)
+    const fileInput = body.querySelector('#wf-file-input');
+    const isStepFinalStale = () => isStale() || state.step !== 4 || !form.isConnected;
+
+    body.querySelector('#wf-btn-upload')?.addEventListener('click', () => {
+      fileInput.value = '';
+      fileInput.click();
+    });
+    fileInput?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      void openImageCropModal(file, {
+        isStale: isStepFinalStale,
+        onConfirm: (croppedDataUrl) => {
+          if (isStepFinalStale()) return true;
+          state.final.portrait_url = sanitizeImageUrl(croppedDataUrl);
+          draw();
+          return true;
+        },
+      });
+    });
+    body.querySelector('#wf-btn-clear-img')?.addEventListener('click', () => {
+      state.final.portrait_url = '';
+      draw();
+    });
+
     // Preserva os campos se o usuário voltar no stepper antes de finalizar
-    form.querySelectorAll('input, textarea').forEach((el) => {
+    form.querySelectorAll('input:not([type="file"]), textarea').forEach((el) => {
       el.addEventListener('input', () => {
         state.final[el.name] = el.value;
       });
@@ -468,6 +520,7 @@ export async function renderWizard(root, { isStale = () => false } = {}) {
               objetivo: String(fd.get('objetivo') || ''),
             },
           });
+          payload.portrait_url = sanitizeImageUrl(state.final.portrait_url || '');
 
           try {
             const created = await repository.createAgente(payload);

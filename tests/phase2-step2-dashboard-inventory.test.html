@@ -186,7 +186,8 @@
           root.querySelector('[data-new-tipo="geral"]').click();
           const form = modalContainer.querySelector('#item-form');
           assert(!form.querySelector('[name="dano"]'), 'Item geral não deveria exibir campo dano');
-          assert(!form.querySelector('[name="defesa"]'), 'Item geral não deveria exibir campo defesa');
+          const defInput = form.querySelector('[name="defesa"]');
+          assert(defInput && defInput.value === '0', 'Item geral deveria exibir campo defesa opcional iniciando em 0');
 
           form.querySelector('[name="nome"]').value = 'Lanterna Comum';
           form.querySelector('[name="espacos"]').value = '1';
@@ -195,8 +196,8 @@
 
           const itens = await localAdapter.listSubItems('agente_itens', ag.id);
           assert(itens.length === 1 && itens[0].tipo === 'geral', 'Item geral não salvo');
-          assert(Object.keys(itens[0].detalhes || {}).length === 0, `Item geral não deveria ter detalhes extras: ${JSON.stringify(itens[0].detalhes)}`);
-          return 'Item geral criado com detalhes = {} e sem campos de arma/proteção.';
+          assert(Object.keys(itens[0].detalhes || {}).length === 0, `Item geral com defesa 0 não deveria persistir detalhes extras: ${JSON.stringify(itens[0].detalhes)}`);
+          return 'Item geral criado com defesa opcional = 0, persistindo detalhes = {} e sem campos de arma.';
         },
       },
       {
@@ -249,7 +250,9 @@
           form.querySelector('[name="defesa"]').value = '10';
 
           setSelect(form.querySelector('[name="tipo"]'), 'geral');
-          assert(!form.querySelector('[name="defesa"]'), 'Defesa deveria ocultar em Geral');
+          assert(form.querySelector('[name="defesa"]')?.value === '0', 'Defesa opcional em Geral deve iniciar em 0 sem herdar valor de Proteção');
+          setSelect(form.querySelector('[name="tipo"]'), 'municao');
+          assert(!form.querySelector('[name="defesa"]'), 'Defesa deveria ocultar em Munição');
 
           setSelect(form.querySelector('[name="tipo"]'), 'protecao');
           assert(form.querySelector('[name="defesa"]').value === '10', 'Valor de defesa não foi preservado');

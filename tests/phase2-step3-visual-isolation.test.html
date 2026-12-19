@@ -141,7 +141,7 @@
           // Executa várias atualizações não relacionadas (PV -1, defesa_equip, FAB mobile toggle)
           root.querySelector('[data-res="pv"][data-delta="-1"]').click();
           await wait(30);
-          const defEquip = root.querySelector('[data-num-field="defesa_equip"]');
+          const defEquip = root.querySelector('[data-equip-total]');
           defEquip.value = '5';
           defEquip.dispatchEvent(new Event('change', { bubbles: true }));
           await wait(30);

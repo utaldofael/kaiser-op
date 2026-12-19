@@ -200,8 +200,12 @@ export const localAdapter = {
   async createAgente(data) {
     const db = readDb();
     const now = new Date().toISOString();
+    const safeData = { ...data };
+    if (safeData.portrait_url !== undefined) {
+      safeData.portrait_url = sanitizeImageUrl(safeData.portrait_url);
+    }
     const agente = {
-      ...data,
+      ...safeData,
       id: generateId(),
       created_at: now,
       updated_at: now,
@@ -256,8 +260,32 @@ export const localAdapter = {
     };
     db.agentes.push(clone);
 
-    const subTables = ['agente_ataques', 'agente_habilidades', 'agente_rituais', 'agente_itens'];
-    for (const table of subTables) {
+    const itemIdMap = new Map();
+    const origItens = db.agente_itens.filter((r) => r.agente_id === id);
+    for (const row of origItens) {
+      const clonedItemId = generateId();
+      itemIdMap.set(row.id, clonedItemId);
+      db.agente_itens.push({
+        ...structuredClone(row),
+        id: clonedItemId,
+        agente_id: newId,
+      });
+    }
+
+    const origAtaques = db.agente_ataques.filter((r) => r.agente_id === id);
+    for (const row of origAtaques) {
+      const cloned = {
+        ...structuredClone(row),
+        id: generateId(),
+        agente_id: newId,
+      };
+      if (cloned.source_item_id && itemIdMap.has(cloned.source_item_id)) {
+        cloned.source_item_id = itemIdMap.get(cloned.source_item_id);
+      }
+      db.agente_ataques.push(cloned);
+    }
+
+    for (const table of ['agente_habilidades', 'agente_rituais']) {
       const rows = db[table].filter((r) => r.agente_id === id);
       for (const row of rows) {
         db[table].push({
@@ -301,6 +329,33 @@ export const localAdapter = {
     };
     db.agentes.push(agente);
 
+    const itemIdMap = new Map();
+    const rawItens = Array.isArray(bundle?.itens) ? bundle.itens : [];
+    normalized.itens.forEach((row, idx) => {
+      const newItemId = generateId();
+      const rawOldId = typeof rawItens[idx]?.id === 'string' ? rawItens[idx].id.trim() : '';
+      if (rawOldId) {
+        itemIdMap.set(rawOldId, newItemId);
+      }
+      db.agente_itens.push({
+        ...row,
+        id: newItemId,
+        agente_id: newId,
+      });
+    });
+
+    for (const row of normalized.ataques) {
+      const inserted = {
+        ...row,
+        id: generateId(),
+        agente_id: newId,
+      };
+      if (inserted.source_item_id && itemIdMap.has(inserted.source_item_id)) {
+        inserted.source_item_id = itemIdMap.get(inserted.source_item_id);
+      }
+      db.agente_ataques.push(inserted);
+    }
+
     const mapInsert = (table, list = []) => {
       for (const row of list) {
         db[table].push({
@@ -311,10 +366,8 @@ export const localAdapter = {
       }
     };
 
-    mapInsert('agente_ataques', normalized.ataques);
     mapInsert('agente_habilidades', normalized.habilidades);
     mapInsert('agente_rituais', normalized.rituais);
-    mapInsert('agente_itens', normalized.itens);
 
     writeDb(db);
     return agente;

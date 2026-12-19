@@ -289,9 +289,16 @@ export function calcCombateStats(agente, itens = []) {
   const carga = calcCarga(agente, itens);
   const agi = Number(agente.atributos?.agi ?? 1);
 
-  const bonusProtecoesEquipadas = itens
-    .filter((i) => i.tipo === 'protecao' && i.equipado)
-    .reduce((sum, i) => sum + (Number(i.detalhes?.defesa) || 0), 0);
+  const itensComDefesaEquipados = itens.filter(
+    (i) => i.equipado && Number(i.detalhes?.defesa) > 0
+  );
+  const bonusProtecoesEquipadas = itensComDefesaEquipados.reduce(
+    (sum, i) => sum + (Number(i.detalhes?.defesa) || 0),
+    0
+  );
+  const protecoesEquipadasResumo = itensComDefesaEquipados
+    .map((i) => `${i.nome} (+${Number(i.detalhes?.defesa)})`)
+    .join(', ');
 
   const equipManual = Number(agente.defesa_equip) || 0;
   const equipTotal = equipManual + bonusProtecoesEquipadas;
@@ -316,7 +323,9 @@ export function calcCombateStats(agente, itens = []) {
   return {
     defesa,
     equipManual,
+    equipTotal,
     bonusProtecoesEquipadas,
+    protecoesEquipadasResumo,
     penalidadeSobrecarga,
     bloqueioDisponivel,
     bloqueioRD,

@@ -22,6 +22,15 @@ const VALID_ITEM_TIPOS = new Set(['arma', 'municao', 'protecao', 'geral', 'amald
 const VALID_HABILIDADE_FONTES = new Set(['oficial', 'custom']);
 const MAX_URL_LENGTH = 2048;
 
+/**
+ * Formatos rasterizados seguros permitidos para upload e Data URLs de avatar.
+ * Limite de 150.000 caracteres corresponde a aproximadamente 112,5 KB de conteúdo binário Base64.
+ * SVG, GIF, HTML e outros formatos não autorizados são explicitamente rejeitados.
+ */
+export const ALLOWED_IMAGE_MIME_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp']);
+export const MAX_DATA_URL_LENGTH = 150000;
+const SAFE_DATA_URL_REGEX = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/i;
+
 export function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -68,13 +77,28 @@ export function toSafeString(value, fallback = '', maxLength = 5000) {
 }
 
 /**
- * Valida URL de imagem permitindo exclusivamente protocolos HTTP e HTTPS.
- * Retorna string vazia para URLs inválidas ou protocolos inseguros (javascript:, data:, file:, etc.).
+ * Valida URL de imagem permitindo exclusivamente:
+ * - URLs HTTP/HTTPS (até 2048 caracteres); ou
+ * - Data URLs Base64 estritas de PNG, JPEG ou WebP (até 150.000 caracteres ≈ 112,5 KB binários).
+ * Rejeita SVG, GIF, HTML, javascript:, file:, blob: e Base64 malformado.
  */
 export function sanitizeImageUrl(rawUrl) {
   if (typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.length > MAX_URL_LENGTH) return '';
+  if (!trimmed) return '';
+
+  if (/^data:/i.test(trimmed)) {
+    if (trimmed.length > MAX_DATA_URL_LENGTH) return '';
+    const match = SAFE_DATA_URL_REGEX.exec(trimmed);
+    if (!match) return '';
+    const mime = match[1].toLowerCase();
+    const b64 = match[2];
+    if (!ALLOWED_IMAGE_MIME_TYPES.includes(mime)) return '';
+    if (b64.length === 0 || b64.length % 4 !== 0) return '';
+    return `data:${mime};base64,${b64}`;
+  }
+
+  if (trimmed.length > MAX_URL_LENGTH) return '';
 
   try {
     const parsed = new URL(trimmed);
@@ -192,7 +216,7 @@ export function normalizeAtaque(raw) {
   const rawPericia = toSafeString(raw.pericia, 'luta', 40).trim();
   const rawAttrDano = toSafeString(raw.atributo_dano, 'for', 20).trim();
 
-  return {
+  const normalized = {
     nome: toSafeString(raw.nome, '', 200).trim() || 'Ataque',
     dano: toSafeString(raw.dano, '1d4', 60).trim() || '1d4',
     critico_margem: toSafeNumber(raw.critico_margem, 20, { min: 1, max: 20, integer: true }),
@@ -210,6 +234,13 @@ export function normalizeAtaque(raw) {
     descricao: toSafeString(raw.descricao, '', 5000).trim(),
     imagem_url: sanitizeImageUrl(raw.imagem_url),
   };
+
+  const sourceItemId = toSafeString(raw.source_item_id, '', 100).trim();
+  if (sourceItemId) {
+    normalized.source_item_id = sourceItemId;
+  }
+
+  return normalized;
 }
 
 export function normalizeHabilidade(raw) {
@@ -286,6 +317,9 @@ export function normalizeItem(raw) {
   }
   if (rawDetalhes.tipo_dano !== undefined) {
     detalhes.tipo_dano = toSafeString(rawDetalhes.tipo_dano, '', 100).trim();
+  }
+  if (rawDetalhes.municao !== undefined) {
+    detalhes.municao = toSafeString(rawDetalhes.municao, '', 100).trim();
   }
   if (rawDetalhes.pericia !== undefined) {
     const p = toSafeString(rawDetalhes.pericia, 'luta', 40).trim();

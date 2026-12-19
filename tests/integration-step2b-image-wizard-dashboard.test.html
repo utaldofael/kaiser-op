@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaiser-OP — Testes Isolados Integração Etapa 2B (Imagem, Wizard e Dashboard)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0A0A0A; color: #FFF; padding: 24px; margin: 0; }
+    .summary { padding: 12px 16px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; font-weight: 700; margin-bottom: 16px; }
+    .summary.ok { border-color: #C6F432; color: #C6F432; }
+    .summary.fail { border-color: #EF5350; color: #EF5350; }
+    .test-item { padding: 10px 14px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; margin-bottom: 8px; }
+    .test-item.pass { border-left: 4px solid #C6F432; }
+    .test-item.fail { border-left: 4px solid #EF5350; }
+    .test-head { display: flex; justify-content: space-between; font-weight: 700; }
+    .test-detail { color: #A3A3A3; font-size: 12px; font-family: monospace; margin-top: 4px; }
+    .hidden { display: none !important; }
+    .offscreen { position: fixed; left: -9999px; top: 0; width: 1200px; }
+  </style>
+</head>
+<body>
+  <h1>Kaiser-OP — Integração Etapa 2B (Imagem Segura, Wizard e Dashboard)</h1>
+  <div id="summary" class="summary">Executando testes...</div>
+  <div id="results"></div>
+
+  <main id="app" class="offscreen"></main>
+  <div id="toast-stack" class="offscreen"></div>
+  <div id="modal-backdrop" class="hidden"><div id="modal-container"></div></div>
+
+  <script type="module">
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    const realRem = Storage.prototype.removeItem;
+    const realClr = Storage.prototype.clear;
+    const origFetch = window.fetch.bind(window);
+    const mem = new Map();
+    let forceQuota = false;
+
+    Storage.prototype.getItem = (k) => (mem.has(String(k)) ? mem.get(String(k)) : null);
+    Storage.prototype.setItem = (k, v) => {
+      if (forceQuota) throw new DOMException('Quota exceeded (simulado)', 'QuotaExceededError');
+      mem.set(String(k), String(v));
+    };
+    Storage.prototype.removeItem = (k) => mem.delete(String(k));
+    Storage.prototype.clear = () => mem.clear();
+
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' && input.startsWith('./data/') ? `.${input}` : input;
+      return origFetch(url, init);
+    };
+
+    const { localAdapter } = await import('../js/services/localAdapter.js');
+    const { closeModal } = await import('../js/utils/modal.js');
+    const { MAX_DATA_URL_LENGTH, sanitizeImageUrl } = await import('../js/utils/sanitize.js');
+    const {
+      MAX_UPLOAD_FILE_BYTES,
+      openImageCropModal,
+      openPortraitPickerModal,
+      readFileAsDataUrl,
+    } = await import('../js/utils/image.js');
+    const { renderWizard } = await import('../js/views/wizard.js');
+    const { renderDashboard } = await import('../js/views/dashboard.js');
+
+    const root = document.getElementById('app');
+    const modalBackdrop = document.getElementById('modal-backdrop');
+    const modalContainer = document.getElementById('modal-container');
+    const toastStack = document.getElementById('toast-stack');
+
+    const wait = (ms = 50) => new Promise((r) => setTimeout(r, ms));
+    function assert(cond, msg) { if (!cond) throw new Error(msg); }
+    const isModalOpen = () => !modalBackdrop.classList.contains('hidden') && modalContainer.innerHTML.trim().length > 0;
+
+    async function makeRealImageFile(mime, name, w = 80, h = 60) {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#C6F432';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#0A0A0A';
+      ctx.fillRect(10, 10, w - 20, h - 20);
+      const blob = await new Promise((resolve) => c.toBlob(resolve, mime, 0.9));
+      return new File([blob], name, { type: mime });
+    }
+
+    async function assertRejects(fn, msg) {
+      let threw = false;
+      try { await fn(); } catch { threw = true; }
+      if (!threw) throw new Error(msg);
+    }
+
+    const pngFile = await makeRealImageFile('image/png', 'avatar.png');
+    const jpgFile = await makeRealImageFile('image/jpeg', 'avatar.jpg');
+    const webpFile = await makeRealImageFile('image/webp', 'avatar.webp');
+
+    const tests = [
+      {
+        name: '1. Seleção de PNG, JPEG e WebP válidos aceitos por readFileAsDataUrl()',
+        run: async () => {
+          const dPng = await readFileAsDataUrl(pngFile);
+          const dJpg = await readFileAsDataUrl(jpgFile);
+          const dWebp = await readFileAsDataUrl(webpFile);
+          assert(dPng.startsWith('data:image/png;base64,'), 'PNG não lido corretamente');
+          assert(dJpg.startsWith('data:image/jpeg;base64,'), 'JPEG não lido corretamente');
+          assert(dWebp.startsWith('data:image/webp;base64,'), 'WebP não lido corretamente');
+          return 'PNG, JPEG e WebP válidos passaram na validação de MIME, tamanho e magic bytes.';
+        },
+      },
+      {
+        name: '2. Rejeição de SVG e GIF em readFileAsDataUrl()',
+        run: async () => {
+          const svgFile = new File(['<svg xmlns="http://www.w3.org/2000/svg"></svg>'], 'evil.svg', { type: 'image/svg+xml' });
+          const gifFile = new File([new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])], 'anim.gif', { type: 'image/gif' });
+          await assertRejects(() => readFileAsDataUrl(svgFile), 'SVG deveria ser rejeitado');
+          await assertRejects(() => readFileAsDataUrl(gifFile), 'GIF deveria ser rejeitado');
+          return 'Arquivos SVG e GIF rejeitados corretamente.';
+        },
+      },
+      {
+        name: '3. Rejeição de arquivo com MIME permitido (image/png), mas conteúdo inválido',
+        run: async () => {
+          const fakePng = new File(['<svg onload="alert(1)"></svg>'], 'fake.png', { type: 'image/png' });
+          await assertRejects(() => readFileAsDataUrl(fakePng), 'Conteúdo falsificado com MIME image/png deveria ser rejeitado');
+          return 'Magic bytes detectaram e rejeitaram conteúdo falso com MIME image/png.';
+        },
+      },
+      {
+        name: '4. Rejeição de imagem acima do limite de 5 MB',
+        run: async () => {
+          const bigFake = { type: 'image/png', size: MAX_UPLOAD_FILE_BYTES + 1, slice: () => new Blob([]) };
+          await assertRejects(() => readFileAsDataUrl(bigFake), 'Arquivo acima de 5 MB deveria ser rejeitado');
+          return 'Arquivo acima de MAX_UPLOAD_FILE_BYTES (5 MB) rejeitado.';
+        },
+      },
+      {
+        name: '5 & 6. Rejeição de URLs javascript: e Data URL SVG no picker + preview seguro',
+        run: async () => {
+          toastStack.innerHTML = '';
+          let saveCalled = false;
+          openPortraitPickerModal({
+            currentUrl: '',
+            agentName: 'Kaiser',
+            onSave: async () => { saveCalled = true; return true; },
+          });
+
+          const urlInput = modalContainer.querySelector('#portrait-url-input');
+          const previewBox = modalContainer.querySelector('#portrait-preview-box');
+          const saveBtn = modalContainer.querySelector('#btn-save-portrait');
+
+          for (const evil of ['javascript:alert(1)', 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=']) {
+            urlInput.value = evil;
+            urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+            assert(!previewBox.querySelector('img'), `Preview não deveria renderizar <img> para ${evil}`);
+            saveBtn.click();
+            await wait(30);
+            assert(isModalOpen(), `Modal deveria permanecer aberto para ${evil}`);
+            assert(!saveCalled, `onSave não deveria ser chamado para ${evil}`);
+          }
+          assert(toastStack.querySelector('[role="alert"]'), 'Toast de erro não foi exibido');
+          closeModal();
+          return 'URLs inseguras bloqueadas no preview e no salvamento, mantendo modal aberto.';
+        },
+      },
+      {
+        name: '7 & 8. Crop 1:1 exporta formato permitido validado por sanitizeImageUrl()',
+        run: async () => {
+          let exported = '';
+          const opened = await openImageCropModal(pngFile, {
+            onConfirm: async (dataUrl) => { exported = dataUrl; return true; },
+          });
+          assert(opened === true, 'Modal de crop não abriu');
+          assert(modalContainer.querySelector('#crop-selection'), 'Caixa de recorte 1:1 não encontrada');
+
+          await wait(50);
+          modalContainer.querySelector('#btn-crop-confirm').click();
+          await wait(80);
+
+          assert(!isModalOpen(), 'Modal deveria fechar após confirmação bem-sucedida');
+          assert(
+            exported.startsWith('data:image/webp;base64,') || exported.startsWith('data:image/jpeg;base64,'),
+            `Formato exportado inesperado: ${exported.slice(0, 40)}`
+          );
+          assert(sanitizeImageUrl(exported) === exported, 'Data URL exportada falhou em sanitizeImageUrl()');
+          return `Crop 1:1 exportou ${exported.slice(0, 28)}... (${exported.length} chars) validado por sanitizeImageUrl().`;
+        },
+      },
+      {
+        name: '9. Rejeição de Data URL final acima do limite de 150.000 caracteres',
+        run: async () => {
+          const oversized = 'data:image/webp;base64,' + 'A'.repeat(MAX_DATA_URL_LENGTH);
+          assert(sanitizeImageUrl(oversized) === '', 'Data URL > 150.000 chars deveria ser rejeitada');
+          return `Data URL de ${oversized.length} chars rejeitada por sanitizeImageUrl().`;
+        },
+      },
+      {
+        name: '10. Salvamento confirmado fecha modal e exibe showNoticeToast()',
+        run: async () => {
+          toastStack.innerHTML = '';
+          let savedUrl = null;
+          openPortraitPickerModal({
+            currentUrl: '',
+            agentName: 'Arthur',
+            onSave: async (u) => { savedUrl = u; return true; },
+          });
+          const urlInput = modalContainer.querySelector('#portrait-url-input');
+          urlInput.value = 'https://example.com/arthur.png';
+          urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+          modalContainer.querySelector('#btn-save-portrait').click();
+          await wait(50);
+
+          assert(!isModalOpen(), 'Modal deveria fechar após sucesso');
+          assert(savedUrl === 'https://example.com/arthur.png', 'URL salva divergente');
+          assert(toastStack.textContent.includes('Imagem atualizada'), 'Notice toast de sucesso não exibido');
+          return 'Salvamento confirmado fechou o modal e exibiu toast de sucesso.';
+        },
+      },
+      {
+        name: '11 & 12. Falha de persistência / QuotaExceededError mantém modal aberto e sem toast de sucesso',
+        run: async () => {
+          toastStack.innerHTML = '';
+          const ag = await localAdapter.createAgente({ nome: 'Teste Quota', classe: 'Combatente', nex: 5 });
+
+          await openImageCropModal(jpgFile, {
+            onConfirm: async (dataUrl) => {
+              forceQuota = true;
+              try {
+                await localAdapter.updateAgente(ag.id, { portrait_url: dataUrl });
+              } finally {
+                forceQuota = false;
+              }
+              return true;
+            },
+          });
+
+          await wait(50);
+          modalContainer.querySelector('#btn-crop-confirm').click();
+          await wait(80);
+
+          assert(isModalOpen(), 'Modal fechou mesmo com QuotaExceededError!');
+          assert(toastStack.querySelector('[role="alert"]'), 'Toast de erro não exibido em QuotaExceededError');
+          assert(!toastStack.textContent.includes('Avatar recortado e salvo'), 'Não deveria exibir sucesso na falha!');
+          closeModal();
+          return 'QuotaExceededError manteve o modal aberto, exibiu erro e não exibiu sucesso.';
+        },
+      },
+      {
+        name: '13. Duplo clique no botão de confirmação executa onSave apenas 1 vez',
+        run: async () => {
+          let count = 0;
+          await openImageCropModal(webpFile, {
+            onConfirm: async () => {
+              count += 1;
+              await wait(100);
+              return true;
+            },
+          });
+          await wait(40);
+          const btn = modalContainer.querySelector('#btn-crop-confirm');
+          btn.click();
+          btn.click();
+          await wait(160);
+          assert(count === 1, `Esperava 1 execução de onConfirm, obteve ${count}`);
+          return 'Duplo clique em Confirmar bloqueado: onConfirm executado exatamente 1 vez.';
+        },
+      },
+      {
+        name: '14. Navegação concorrente durante o crop (isStale=true) impede alteração',
+        run: async () => {
+          let stale = false;
+          let called = false;
+          await openImageCropModal(pngFile, {
+            isStale: () => stale,
+            onConfirm: async () => { called = true; return true; },
+          });
+          await wait(40);
+          stale = true; // simula usuário navegando para outra rota enquanto crop está aberto
+          modalContainer.querySelector('#btn-crop-confirm').click();
+          await wait(60);
+
+          assert(!called, 'onConfirm foi chamado mesmo com isStale() === true!');
+          assert(!isModalOpen(), 'Modal deveria fechar sem aplicar em contexto obsoleto');
+          return 'Crop obsoleto abortou sem chamar onConfirm.';
+        },
+      },
+      {
+        name: '15. Criação de agente com avatar recortado pelo Wizard (Etapa 4)',
+        run: async () => {
+          mem.clear();
+          await renderWizard(root);
+          root.querySelector('[data-goto-step="4"]').click();
+          await wait(30);
+
+          const fileInput = root.querySelector('#wf-file-input');
+          const dt = new DataTransfer();
+          dt.items.add(pngFile);
+          fileInput.files = dt.files;
+          fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+          await wait(100);
+
+          assert(modalContainer.querySelector('#btn-crop-confirm'), 'Crop modal não abriu no Wizard');
+          modalContainer.querySelector('#btn-crop-confirm').click();
+          await wait(80);
+
+          assert(root.querySelector('#wf-portrait-preview img'), 'Preview do avatar não apareceu no Wizard');
+          const form = root.querySelector('#wizard-final-form');
+          form.querySelector('#wf-nome').value = 'Dante Wizard';
+          form.querySelector('button[type="submit"]').click();
+          await wait(100);
+
+          const all = await localAdapter.listAgentes();
+          assert(all.length === 1 && all[0].nome === 'Dante Wizard', 'Agente não criado pelo Wizard');
+          assert(all[0].portrait_url.startsWith('data:image/'), `portrait_url não salvo: "${all[0].portrait_url}"`);
+          return 'Agente criado pelo Wizard com avatar Data URL recortado e sanitizado.';
+        },
+      },
+      {
+        name: '16 & 17. Alterar avatar pelo Dashboard atualiza apenas o agente alvo (isolamento)',
+        run: async () => {
+          mem.clear();
+          const ag1 = await localAdapter.createAgente({ nome: 'Agente Um', classe: 'Combatente', nex: 5 });
+          const ag2 = await localAdapter.createAgente({ nome: 'Agente Dois', classe: 'Ocultista', nex: 10 });
+
+          await renderDashboard(root);
+          const card1 = root.querySelector(`[data-agent-id="${ag1.id}"]`);
+          card1.querySelector('[data-action="portrait"]').click();
+          await wait(60);
+
+          const urlInput = modalContainer.querySelector('#portrait-url-input');
+          urlInput.value = 'https://example.com/agente-um.png';
+          urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+          modalContainer.querySelector('#btn-save-portrait').click();
+          await wait(80);
+
+          const updated1 = await localAdapter.getAgente(ag1.id);
+          const updated2 = await localAdapter.getAgente(ag2.id);
+          assert(updated1.portrait_url === 'https://example.com/agente-um.png', 'Avatar do Agente Um não foi salvo');
+          assert(!updated2.portrait_url, 'Agente Dois foi afetado indevidamente!');
+          const cardImg1 = root.querySelector(`[data-agent-id="${ag1.id}"] .agent-avatar img`);
+          const cardImg2 = root.querySelector(`[data-agent-id="${ag2.id}"] .agent-avatar img`);
+          assert(cardImg1 && cardImg1.src === 'https://example.com/agente-um.png', 'Avatar não apareceu no card do Agente Um');
+          assert(!cardImg2, 'Card do Agente Dois não deveria ter imagem');
+          return 'Avatar atualizado no Dashboard apenas para Agente Um; Agente Dois permaneceu intacto.';
+        },
+      },
+    ];
+
+    async function runAll() {
+      const resultsEl = document.getElementById('results');
+      const summaryEl = document.getElementById('summary');
+      let passed = 0;
+
+      try {
+        for (const t of tests) {
+          const item = document.createElement('div');
+          item.className = 'test-item';
+          try {
+            const detail = await t.run();
+            passed += 1;
+            item.classList.add('pass');
+            item.innerHTML = `<div class="test-head"><span></span><span>PASS</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = detail;
+          } catch (err) {
+            item.classList.add('fail');
+            item.innerHTML = `<div class="test-head"><span></span><span>FAIL</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = err?.stack || err?.message || String(err);
+          }
+          resultsEl.appendChild(item);
+        }
+      } finally {
+        forceQuota = false;
+        window.fetch = origFetch;
+        Storage.prototype.getItem = realGet;
+        Storage.prototype.setItem = realSet;
+        Storage.prototype.removeItem = realRem;
+        Storage.prototype.clear = realClr;
+      }
+
+      summaryEl.textContent = `${passed}/${tests.length} testes aprovados`;
+      summaryEl.className = `summary ${passed === tests.length ? 'ok' : 'fail'}`;
+    }
+
+    runAll();
+  </script>
+</body>
+</html>

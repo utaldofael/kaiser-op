@@ -24,6 +24,7 @@ import { renderHabilidadesTab } from '../tabs/habilidades.js';
 import { renderInventarioTab } from '../tabs/inventario.js';
 import { renderRituaisTab } from '../tabs/rituais.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
+import { openPortraitPickerModal, showNoticeToast } from '../utils/image.js';
 import { closeModal, escapeHtml, getInitials, openModal, showErrorToast } from '../utils/modal.js';
 import { sanitizeImageUrl, toSafeNumber } from '../utils/sanitize.js';
 
@@ -205,12 +206,39 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     const combate = calcCombateStats(agente, itens);
     const safeAgi = toSafeNumber(agente.atributos?.agi, 1, { integer: true });
 
+    const shieldEl = root.querySelector('.defense-shield');
+    if (shieldEl) {
+      shieldEl.title = combate.carga.sobrecarregado
+        ? 'Inclui -2 por Sobrecarga'
+        : '10 + AGI + Equip + Outros';
+    }
+
     const shieldVal = root.querySelector('.defense-shield-val');
     if (shieldVal) shieldVal.textContent = String(combate.defesa);
 
     const formulaSpan = root.querySelector('.defense-formula > span');
     if (formulaSpan) {
-      formulaSpan.textContent = `= 10 + AGI(${safeAgi})${combate.bonusProtecoesEquipadas ? ` + Prot(${combate.bonusProtecoesEquipadas})` : ''}${combate.penalidadeSobrecarga ? ' − 2' : ''}`;
+      formulaSpan.textContent = `= 10 + AGI(${safeAgi})${combate.penalidadeSobrecarga ? ' − 2 (Sobrecarga)' : ''}`;
+    }
+
+    const equipGroup = root.querySelector('[data-equip-group]');
+    if (equipGroup) {
+      equipGroup.title = combate.bonusProtecoesEquipadas
+        ? `Inclui +${combate.bonusProtecoesEquipadas} de itens equipados no inventário`
+        : 'Bônus de equipamento';
+    }
+
+    const equipInput = root.querySelector('[data-equip-total]');
+    if (equipInput && equipInput.value !== String(combate.equipTotal)) {
+      equipInput.value = String(combate.equipTotal);
+    }
+
+    const protInput = root.querySelector('[data-field="protecao_texto"]');
+    if (protInput) {
+      protInput.placeholder = combate.protecoesEquipadasResumo || 'Ex: Proteção leve (+5)';
+      if (!agente.protecao_texto) {
+        protInput.value = combate.protecoesEquipadasResumo || '';
+      }
     }
 
     const reactions = root.querySelectorAll('.defense-reactions .reaction-box');
@@ -223,6 +251,21 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
       reactions[1].classList.toggle('is-ready', combate.esquivaDisponivel);
       const valEl = reactions[1].querySelector('.reaction-box-val');
       if (valEl) valEl.textContent = combate.esquivaDisponivel ? String(combate.esquivaTotal) : '—';
+    }
+  };
+
+  const updatePortraitDom = () => {
+    const avatarEl = root.querySelector('#btn-edit-portrait');
+    if (!avatarEl) return;
+    const safePortrait = sanitizeImageUrl(agente.portrait_url);
+    avatarEl.innerHTML = '';
+    if (safePortrait) {
+      const img = document.createElement('img');
+      img.src = safePortrait;
+      img.alt = agente.nome || '';
+      avatarEl.appendChild(img);
+    } else {
+      avatarEl.textContent = getInitials(agente.nome);
     }
   };
 
@@ -454,11 +497,11 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
               </div>
 
               <div class="defense-formula">
-                <span>= 10 + AGI(${safeAgi})${combate.bonusProtecoesEquipadas ? ` + Prot(${combate.bonusProtecoesEquipadas})` : ''}${combate.penalidadeSobrecarga ? ' − 2' : ''}</span>
+                <span>= 10 + AGI(${safeAgi})${combate.penalidadeSobrecarga ? ' − 2 (Sobrecarga)' : ''}</span>
                 <div class="defense-inputs">
-                  <label class="defense-input-group">
+                  <label class="defense-input-group" data-equip-group title="${combate.bonusProtecoesEquipadas ? `Inclui +${combate.bonusProtecoesEquipadas} de itens equipados no inventário` : 'Bônus de equipamento'}">
                     <span>Equip.</span>
-                    <input type="number" data-num-field="defesa_equip" value="${Number(agente.defesa_equip) || 0}" title="Bônus de Equipamento manual" />
+                    <input type="number" data-equip-total value="${combate.equipTotal}" aria-label="Bônus de Equipamento na Defesa" />
                   </label>
                   <label class="defense-input-group">
                     <span>Outros</span>
@@ -483,7 +526,12 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
             <div class="notes-fields">
               <div class="note-field-row">
                 <label>Proteção</label>
-                <input class="line-input" data-field="protecao_texto" value="${escapeHtml(agente.protecao_texto || '')}" placeholder="Ex: Proteção leve (+5)" />
+                <input
+                  class="line-input"
+                  data-field="protecao_texto"
+                  value="${escapeHtml(agente.protecao_texto || combate.protecoesEquipadasResumo || '')}"
+                  placeholder="${escapeHtml(combate.protecoesEquipadasResumo || 'Ex: Proteção leve (+5)')}"
+                />
               </div>
               <div class="note-field-row">
                 <label>Resistências</label>
@@ -588,8 +636,10 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
       saveAgentPatch,
       refresh,
       redraw: draw,
+      isStale: stale,
       updateResourceBarDom,
       updateDefenseAndReactionsDom,
+      updatePortraitDom,
       updateSkillRowDom,
       updateNameDom,
       syncMobileFabDom,
@@ -661,10 +711,6 @@ function renderPentagram(agente) {
             <div
               class="pentagram-hex-hit"
               style="left:${pos.left}%; top:${pos.top}%"
-              data-roll-attr="${a.key}"
-              role="button"
-              tabindex="0"
-              title="${isEditingAttrs ? `Editar ${a.nome}` : `Clique para rolar ${a.nome} (${val})`}"
             >
               ${
                 isEditingAttrs
@@ -677,7 +723,13 @@ function renderPentagram(agente) {
                       value="${val}"
                       aria-label="Valor de ${a.nome}"
                     />`
-                  : `<span class="pentagram-hex-val">${val}</span>`
+                  : `<button
+                      type="button"
+                      class="pentagram-hex-val-btn"
+                      data-roll-attr="${a.key}"
+                      title="Clique para rolar ${a.nome} (${val})"
+                      aria-label="Rolar ${a.nome} (${val})"
+                    >${val}</button>`
               }
             </div>
           `;
@@ -756,8 +808,10 @@ function bindSheetEvents(
     saveAgentPatch,
     refresh,
     redraw,
+    isStale,
     updateResourceBarDom,
     updateDefenseAndReactionsDom,
+    updatePortraitDom,
     updateSkillRowDom,
     updateNameDom,
     syncMobileFabDom,
@@ -799,7 +853,20 @@ function bindSheetEvents(
     });
   });
 
-  // Campos numéricos de defesa (atualização localizada preserva foco, abas, filtros e cards)
+  // Campo Equip. sincronizado com itens equipados (salva apenas o delta manual sem re-renderizar a ficha)
+  root.querySelector('[data-equip-total]')?.addEventListener('change', async (e) => {
+    const { combate } = getLatestState();
+    const desiredTotal = Number(e.target.value) || 0;
+    const manualDelta = desiredTotal - (combate.bonusProtecoesEquipadas || 0);
+    const ok = await saveAgentPatch({ defesa_equip: manualDelta }, false);
+    if (ok) {
+      updateDefenseAndReactionsDom();
+    } else {
+      e.target.value = String(combate.equipTotal);
+    }
+  });
+
+  // Campos numéricos de defesa (Outros) — atualização localizada preserva foco, abas, filtros e cards
   root.querySelectorAll('[data-num-field]').forEach((el) => {
     el.addEventListener('change', async () => {
       const { agente } = getLatestState();
@@ -888,15 +955,22 @@ function bindSheetEvents(
     }
   });
 
-  // Clique nos hexágonos do Pentagrama: rola no modo leitura; foca input no modo edição
-  root.querySelectorAll('[data-roll-attr]').forEach((node) => {
-    node.addEventListener('click', () => {
-      if (isEditingAttrs) {
-        const inp = node.querySelector('[data-edit-attr]');
-        inp?.focus();
-        inp?.select();
-        return;
+  // Clique no hexágono durante edição foca o input correspondente
+  root.querySelectorAll('.pentagram-hex-hit').forEach((hex) => {
+    hex.addEventListener('click', (e) => {
+      if (!isEditingAttrs) return;
+      const inp = hex.querySelector('[data-edit-attr]');
+      if (inp && e.target !== inp) {
+        inp.focus();
+        inp.select();
       }
+    });
+  });
+
+  // Botão acessível de cada atributo no Pentagrama: rola o atributo via mouse, Enter ou Espaço
+  root.querySelectorAll('button[data-roll-attr]').forEach((node) => {
+    node.addEventListener('click', () => {
+      if (isEditingAttrs) return;
       const { agente } = getLatestState();
       const key = node.dataset.rollAttr;
       const meta = ATRIBUTOS_META.find((a) => a.key === key);
@@ -955,10 +1029,21 @@ function bindSheetEvents(
     }
   });
 
-  // Modal de URL do avatar
+  // Modal de seleção/recorte de avatar (atualização localizada preserva abas, filtros e foco)
   root.querySelector('#btn-edit-portrait')?.addEventListener('click', () => {
     const { agente } = getLatestState();
-    openPortraitModal(agente, saveAgentPatch);
+    openPortraitPickerModal({
+      currentUrl: agente.portrait_url || '',
+      agentName: agente.nome,
+      isStale,
+      onSave: async (portrait_url) => {
+        const ok = await saveAgentPatch({ portrait_url }, false);
+        if (ok) {
+          updatePortraitDom();
+        }
+        return ok;
+      },
+    });
   });
 
   // Exportar JSON da ficha
@@ -970,10 +1055,12 @@ function bindSheetEvents(
       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
+      const filename = `kaiser-op-${(agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.json`;
       a.href = url;
-      a.download = `kaiser-op-${(agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.json`;
+      a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
+      showNoticeToast('Ficha exportada', `Arquivo ${filename} baixado com sucesso.`);
     } catch (err) {
       showErrorToast(err.message || 'Não foi possível exportar a ficha.', 'Erro ao Exportar');
     }
@@ -1213,43 +1300,6 @@ function openBonusModal(agente, saveAgentPatch) {
             pe_max_extra: Number(fd.get('pe_max_extra') || 0),
             deslocamento_m: Number(fd.get('deslocamento_m') || 9),
           });
-          if (ok) closeModal();
-        });
-      });
-    },
-  });
-}
-
-function openPortraitModal(agente, saveAgentPatch) {
-  const currentSafeUrl = sanitizeImageUrl(agente.portrait_url);
-  openModal({
-    title: 'Imagem do Agente (Portrait)',
-    bodyHtml: `
-      <form id="portrait-form" class="form-grid">
-        <div class="form-group full">
-          <label class="form-label">URL da Imagem (HTTP/HTTPS)</label>
-          <input name="portrait_url" type="url" value="${escapeHtml(currentSafeUrl)}" placeholder="https://..." />
-        </div>
-      </form>
-    `,
-    footerHtml: `
-      <button type="button" class="btn btn-outline" data-close-modal>Cancelar</button>
-      <button type="submit" form="portrait-form" class="btn btn-primary">Salvar Imagem</button>
-    `,
-    onMount: (el) => {
-      const form = el.querySelector('#portrait-form');
-      const submitBtn = el.querySelector('button[type="submit"][form="portrait-form"]');
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        await runWithButtonLock(submitBtn, async () => {
-          const fd = new FormData(form);
-          const rawUrl = String(fd.get('portrait_url') || '').trim();
-          const safeUrl = sanitizeImageUrl(rawUrl);
-          if (rawUrl && !safeUrl) {
-            showErrorToast('Informe uma URL válida usando protocolo http:// ou https://.', 'URL Inválida');
-            return;
-          }
-          const ok = await saveAgentPatch({ portrait_url: safeUrl });
           if (ok) closeModal();
         });
       });
