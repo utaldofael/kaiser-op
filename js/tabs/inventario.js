@@ -222,7 +222,7 @@ export function renderInventarioTab(container, ctx) {
   });
 
   container.querySelector('#btn-inv-catalog').addEventListener('click', () => {
-    openItemCatalogModal(agente.id, refresh);
+    openItemCatalogModal(agente.id, itens, refresh);
   });
 
   container.querySelectorAll('[data-new-tipo]').forEach((btn) => {
@@ -232,72 +232,161 @@ export function renderInventarioTab(container, ctx) {
   });
 }
 
-async function openItemCatalogModal(agenteId, refresh) {
+const ITEM_TABS = [
+  { id: 'arma', label: 'Armas' },
+  { id: 'municao', label: 'Munições' },
+  { id: 'protecao', label: 'Proteções' },
+  { id: 'geral', label: 'Geral' },
+  { id: 'amaldicoado', label: 'Itens Amaldiçoados' },
+];
+
+async function openItemCatalogModal(agenteId, agentItens, refresh) {
   const catalog = await loadItensCatalog();
+  let sourceMode = 'oficial'; // 'oficial' | 'meus'
+  let activeTipo = 'arma';
+  let searchText = '';
 
   openModal({
-    title: 'Catálogo de Equipamentos (v1.3)',
+    title: 'Adicionar Itens',
     size: 'lg',
     bodyHtml: `
-      <div class="tab-toolbar" style="margin-bottom:0">
-        <input type="search" id="cat-item-search" placeholder="Buscar item..." />
-        <select id="cat-item-tipo">
-          <option value="">Todos os tipos</option>
-          ${Object.entries(TIPO_LABELS)
-            .map(([k, v]) => `<option value="${k}">${v}</option>`)
-            .join('')}
-        </select>
+      <div class="catalog-segmented" role="tablist">
+        <button type="button" class="catalog-seg-btn active" data-seg="oficial">Itens</button>
+        <button type="button" class="catalog-seg-btn" data-seg="meus">Meus Itens</button>
       </div>
-      <div class="catalog-list" id="cat-item-list"></div>
+
+      <div class="catalog-tabs" role="tablist">
+        ${ITEM_TABS.map(
+          (t) =>
+            `<button type="button" class="catalog-tab-btn ${t.id === activeTipo ? 'active' : ''}" data-cat-tab="${t.id}">${t.label}</button>`
+        ).join('')}
+      </div>
+
+      <div class="catalog-search-wrap">
+        <span class="catalog-search-icon" aria-hidden="true">🔍</span>
+        <input type="search" id="cat-item-search" placeholder="Buscar" aria-label="Buscar itens" />
+      </div>
+
+      <div class="catalog-acc-list" id="cat-item-list"></div>
     `,
     onMount: (el) => {
       const searchEl = el.querySelector('#cat-item-search');
-      const tipoEl = el.querySelector('#cat-item-tipo');
       const listEl = el.querySelector('#cat-item-list');
 
+      const buildItemMeta = (item) => {
+        const parts = [];
+        parts.push(`<span><span class="catalog-meta-label">Categoria:</span> ${ROMAN[item.categoria] ?? '0'}</span>`);
+        if (item.detalhes?.dano) {
+          parts.push(`<span><span class="catalog-meta-label">Dano:</span> ${escapeHtml(item.detalhes.dano)}</span>`);
+        }
+        if (item.detalhes?.critico_margem || item.detalhes?.critico_multiplicador) {
+          const m = item.detalhes.critico_margem;
+          const x = item.detalhes.critico_multiplicador;
+          const critTxt = m && m < 20 ? `${m}/x${x || 2}` : `x${x || 2}`;
+          parts.push(`<span><span class="catalog-meta-label">Crítico:</span> ${escapeHtml(critTxt)}</span>`);
+        }
+        if (item.detalhes?.alcance && item.detalhes.alcance !== '-') {
+          parts.push(`<span><span class="catalog-meta-label">Alcance:</span> ${escapeHtml(item.detalhes.alcance)}</span>`);
+        }
+        if (item.detalhes?.tipo_dano) {
+          parts.push(`<span><span class="catalog-meta-label">Tipo:</span> ${escapeHtml(item.detalhes.tipo_dano)}</span>`);
+        }
+        if (item.detalhes?.defesa) {
+          parts.push(`<span><span class="catalog-meta-label">Defesa:</span> +${item.detalhes.defesa}</span>`);
+        }
+        parts.push(`<span><span class="catalog-meta-label">Espaços:</span> ${item.espacos ?? 1}</span>`);
+        if (item.detalhes?.municao) {
+          parts.push(`<span><span class="catalog-meta-label">Munição:</span> ${escapeHtml(item.detalhes.municao)}</span>`);
+        }
+        return parts.join('');
+      };
+
       const draw = () => {
-        const q = searchEl.value.trim().toLowerCase();
-        const tipo = tipoEl.value;
-        const items = catalog.filter((i) => {
-          const mTipo = !tipo || i.tipo === tipo;
-          const mQ = !q || `${i.nome} ${i.subtipo} ${i.descricao}`.toLowerCase().includes(q);
+        const q = searchText.trim().toLowerCase();
+        const pool = sourceMode === 'oficial' ? catalog : agentItens;
+        const items = pool.filter((i) => {
+          const mTipo = i.tipo === activeTipo;
+          const mQ = !q || `${i.nome} ${i.subtipo || ''} ${i.descricao || ''}`.toLowerCase().includes(q);
           return mTipo && mQ;
         });
 
-        listEl.innerHTML = items.length
-          ? items
-              .map(
-                (i, idx) => `
-              <div class="catalog-item">
-                <div>
-                  <div class="catalog-item-title">${escapeHtml(i.nome)}</div>
-                  <div class="catalog-item-meta">
-                    ${escapeHtml(TIPO_LABELS[i.tipo] || i.tipo)} · Cat. ${ROMAN[i.categoria] ?? '0'} · ${i.espacos} espaço(s)
+        if (!items.length) {
+          listEl.innerHTML =
+            sourceMode === 'meus'
+              ? `<div class="empty-state"><strong>Nenhum item seu nesta categoria.</strong><p>Crie um item customizado usando os botões "Novo" na aba Inventário.</p></div>`
+              : `<div class="empty-state">Nenhum item encontrado nesta categoria.</div>`;
+          return;
+        }
+
+        listEl.innerHTML = items
+          .map(
+            (item, idx) => `
+          <div class="catalog-acc-card">
+            <div class="catalog-acc-head" data-acc-toggle>
+              <div class="catalog-acc-left">
+                <span class="catalog-acc-chevron">⌄</span>
+                <div style="min-width:0">
+                  <div class="catalog-acc-title-line">
+                    <span class="catalog-acc-title">${escapeHtml(item.nome)}</span>
+                    ${item.subtipo ? `<span class="catalog-acc-sub">${escapeHtml(item.subtipo)}</span>` : ''}
                   </div>
-                  <p class="catalog-item-desc">${escapeHtml(i.descricao)}</p>
+                  <div class="catalog-acc-meta">${buildItemMeta(item)}</div>
                 </div>
-                <button type="button" class="btn btn-primary btn-sm" data-add-idx="${idx}">Adicionar</button>
               </div>
-            `
-              )
-              .join('')
-          : '<div class="empty-state">Nenhum item encontrado.</div>';
+              <button
+                type="button"
+                class="catalog-add-btn"
+                data-add-idx="${idx}"
+                title="Adicionar à ficha"
+                aria-label="Adicionar ${escapeHtml(item.nome)}"
+                onclick="event.stopPropagation()"
+              >+</button>
+            </div>
+            <div class="catalog-acc-body">${escapeHtml(item.descricao || 'Sem descrição.')}</div>
+          </div>
+        `
+          )
+          .join('');
+
+        listEl.querySelectorAll('[data-acc-toggle]').forEach((head) => {
+          head.addEventListener('click', () => head.parentElement.classList.toggle('open'));
+        });
 
         listEl.querySelectorAll('[data-add-idx]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             const chosen = items[Number(btn.dataset.addIdx)];
             if (!chosen) return;
-            await repository.createItem(agenteId, { ...chosen, equipado: false });
-            btn.textContent = 'Adicionado ✓';
-            btn.disabled = true;
+            const { id: _id, agente_id: _aid, ...clean } = chosen;
+            await repository.createItem(agenteId, { ...clean, equipado: false });
+            btn.textContent = '✓';
+            setTimeout(() => { btn.textContent = '+'; }, 900);
             await refresh();
           });
         });
       };
 
+      el.querySelectorAll('[data-seg]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sourceMode = btn.dataset.seg;
+          el.querySelectorAll('[data-seg]').forEach((b) => b.classList.toggle('active', b === btn));
+          draw();
+        });
+      });
+
+      el.querySelectorAll('[data-cat-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeTipo = btn.dataset.catTab;
+          el.querySelectorAll('[data-cat-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+          draw();
+        });
+      });
+
+      searchEl.addEventListener('input', (e) => {
+        searchText = e.target.value;
+        draw();
+      });
+
       draw();
-      searchEl.addEventListener('input', draw);
-      tipoEl.addEventListener('change', draw);
     },
   });
 }

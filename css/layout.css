@@ -19,6 +19,30 @@
   gap: 20px;
 }
 
+.navbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hamburger-btn {
+  display: none;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: 18px;
+  align-items: center;
+  justify-content: center;
+}
+
+.hamburger-btn:hover {
+  border-color: var(--color-accent-text);
+  color: var(--color-accent-text);
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -42,7 +66,7 @@
 }
 
 .brand-accent {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
 }
 
 .brand-badge {
@@ -97,7 +121,26 @@
 .navbar-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+}
+
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 600;
+  transition: border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.theme-toggle-btn:hover {
+  border-color: var(--color-accent-text);
+  color: var(--color-accent-text);
 }
 
 .storage-pill {
@@ -118,6 +161,83 @@
   height: 7px;
   border-radius: 50%;
   background-color: var(--color-accent);
+}
+
+/* Mobile Drawer Lateral */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.68);
+  z-index: 290;
+}
+
+.mobile-drawer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 280px;
+  max-width: 82vw;
+  background-color: var(--color-bg);
+  border-right: 1px solid var(--color-border-strong);
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  gap: 20px;
+  transform: translateX(-100%);
+  transition: transform 200ms ease;
+  box-shadow: var(--shadow-md);
+}
+
+.mobile-drawer.open {
+  transform: translateX(0);
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.drawer-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+
+.drawer-link {
+  padding: 12px 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.drawer-link.active {
+  color: var(--color-text);
+  border-bottom-color: var(--color-accent);
+}
+
+.drawer-link.is-disabled {
+  opacity: 0.4;
+}
+
+.drawer-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.drawer-meta {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  text-align: center;
 }
 
 /* Main container */
@@ -222,6 +342,15 @@
   padding: 16px;
 }
 
+/* FAB Mobile (oculto no desktop) */
+.mobile-sheet-fab-wrap {
+  display: none;
+}
+
+.mobile-section-banner {
+  display: none;
+}
+
 /* Responsividade */
 @media (max-width: 1220px) {
   .sheet-grid {
@@ -234,19 +363,109 @@
 }
 
 @media (max-width: 900px) {
-  .sheet-topbar {
-    grid-template-columns: 1fr;
+  .navbar-inner {
+    padding: 0 14px;
   }
 
-  .sheet-grid {
-    grid-template-columns: 1fr;
+  .hamburger-btn {
+    display: inline-flex;
   }
 
   .nav-links {
     display: none;
   }
 
+  .storage-pill,
+  .theme-toggle-label {
+    display: none;
+  }
+
   .app-main {
-    padding: 16px;
+    padding: 14px;
+    padding-bottom: 92px;
+  }
+
+  /* Dashboard mobile em 1 coluna */
+  .dashboard-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .dashboard-toolbar {
+    width: 100%;
+  }
+
+  .dashboard-toolbar input[type="search"] {
+    flex: 1 1 100%;
+    order: 3;
+  }
+
+  .agents-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* Ficha Mobile: 1 seção por vez controlada pelo FAB 2x4 */
+  .sheet-topbar {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .sheet-topbar-actions {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+
+  .sheet-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sheet-wrapper .sheet-topbar,
+  .sheet-wrapper .sheet-col-left,
+  .sheet-wrapper .sheet-col-skills,
+  .sheet-wrapper .sheet-col-tabs {
+    display: none;
+  }
+
+  .sheet-wrapper[data-mobile-section="informacoes"] .sheet-topbar {
+    display: grid;
+  }
+
+  .sheet-wrapper[data-mobile-section="atributos"] .sheet-col-left {
+    display: block;
+  }
+
+  .sheet-wrapper[data-mobile-section="pericias"] .sheet-col-skills {
+    display: block;
+  }
+
+  .sheet-wrapper[data-mobile-section="combate"] .sheet-col-tabs,
+  .sheet-wrapper[data-mobile-section="habilidades"] .sheet-col-tabs,
+  .sheet-wrapper[data-mobile-section="rituais"] .sheet-col-tabs,
+  .sheet-wrapper[data-mobile-section="inventario"] .sheet-col-tabs,
+  .sheet-wrapper[data-mobile-section="descricao"] .sheet-col-tabs {
+    display: block;
+  }
+
+  .sheet-wrapper .tabs-bar {
+    display: none;
+  }
+
+  .mobile-section-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .mobile-sheet-fab-wrap {
+    display: block;
   }
 }

@@ -1,5 +1,5 @@
 :root {
-  /* Regra 60 / 30 / 10 — Paleta Oficial kaiser-op */
+  /* Regra 60 / 30 / 10 — Paleta Oficial kaiser-op (Modo Escuro padrão) */
   --color-bg: #0A0A0A;               /* 60% Preto-meia-noite */
   --color-surface: #141414;          /* Superfície de cards/modais derivada do 60% */
   --color-surface-elevated: #1E1E1E; /* Superfície elevada / inputs */
@@ -13,6 +13,7 @@
 
   --color-accent: #C6F432;           /* 10% Verde-limão */
   --color-accent-hover: #D4F85A;
+  --color-accent-text: #C6F432;      /* Texto/ícone de destaque sobre fundo escuro */
   --color-accent-subtle: rgba(198, 244, 50, 0.12);
   --color-accent-border: rgba(198, 244, 50, 0.45);
   --color-on-accent: #0A0A0A;        /* Texto sobre botões/badges verde-limão */
@@ -43,4 +44,33 @@
 
   --transition-fast: 140ms ease;
   --navbar-height: 60px;
+}
+
+/* Modo Claro (opção alternável via [data-theme="light"] + salvo no localStorage) */
+:root[data-theme="light"] {
+  --color-bg: #FFFFFF;               /* 60% Branco-puro */
+  --color-surface: #F5F5F5;
+  --color-surface-elevated: #EBEBEB;
+  --color-surface-hover: #E0E0E0;
+  --color-border: #D4D4D4;
+  --color-border-strong: #B5B5B5;
+
+  --color-text: #0A0A0A;             /* 30% Preto-meia-noite */
+  --color-text-secondary: #262626;
+  --color-text-muted: #525252;
+
+  --color-accent: #C6F432;           /* 10% Verde-limão (botões/badges com texto #0A0A0A) */
+  --color-accent-hover: #B5E420;
+  --color-accent-text: #5C7A00;      /* Verde-oliva escuro para textos/ícones sobre fundo branco */
+  --color-accent-subtle: rgba(92, 122, 0, 0.12);
+  --color-accent-border: rgba(92, 122, 0, 0.45);
+  --color-on-accent: #0A0A0A;
+
+  --color-pv-dark: #E53935;
+  --color-san-dark: #7E57C2;
+  --color-pe-dark: #FB8C00;
+
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.14);
+  --shadow-accent: 0 0 0 2px rgba(92, 122, 0, 0.28);
 }

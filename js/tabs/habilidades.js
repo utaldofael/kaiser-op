@@ -2,10 +2,12 @@
  * Aba 2 — HABILIDADES (Filtro, catálogo oficial + habilidades customizadas)
  */
 
+import { CLASSES } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
 import { closeModal, escapeHtml, openModal } from '../utils/modal.js';
 
 let habilidadesCatalog = null;
+let origensPoderesCache = null;
 
 async function loadHabilidadesCatalog() {
   if (habilidadesCatalog) return habilidadesCatalog;
@@ -16,6 +18,23 @@ async function loadHabilidadesCatalog() {
     habilidadesCatalog = [];
   }
   return habilidadesCatalog;
+}
+
+async function loadOrigensPoderes() {
+  if (origensPoderesCache) return origensPoderesCache;
+  try {
+    const res = await fetch('./data/origens.json');
+    const origens = await res.json();
+    origensPoderesCache = origens.map((o) => ({
+      nome: o.poder,
+      subtipo: `Origem: ${o.nome}`,
+      categoria: 'Origem',
+      descricao: o.poderDescricao || o.descricao || '',
+    }));
+  } catch {
+    origensPoderesCache = [];
+  }
+  return origensPoderesCache;
 }
 
 export function renderHabilidadesTab(container, ctx) {
@@ -112,7 +131,7 @@ export function renderHabilidadesTab(container, ctx) {
   });
 
   container.querySelector('#btn-hab-catalog').addEventListener('click', () => {
-    openHabilidadeCatalogModal(agente.id, refresh);
+    openHabilidadeCatalogModal(agente.id, habilidades, refresh);
   });
 
   container.querySelector('#btn-hab-custom').addEventListener('click', () => {
@@ -120,55 +139,145 @@ export function renderHabilidadesTab(container, ctx) {
   });
 }
 
-async function openHabilidadeCatalogModal(agenteId, refresh) {
-  const catalog = await loadHabilidadesCatalog();
+const HAB_TABS = [
+  { id: 'Combatente', label: 'Combatente' },
+  { id: 'Especialista', label: 'Especialista' },
+  { id: 'Ocultista', label: 'Ocultista' },
+  { id: 'Origem', label: 'Origens' },
+  { id: 'Paranormal', label: 'Poderes Paranormais' },
+];
+
+async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
+  const [baseCatalog, origensPoderes] = await Promise.all([
+    loadHabilidadesCatalog(),
+    loadOrigensPoderes(),
+  ]);
+  const fullCatalog = [...baseCatalog, ...origensPoderes];
+
+  let sourceMode = 'oficial'; // 'oficial' | 'minhas'
+  let activeCat = 'Combatente';
+  let activeChip = 'base';
+  let searchText = '';
 
   openModal({
-    title: 'Catálogo de Habilidades (v1.3)',
+    title: 'Adicionar Habilidades',
     size: 'lg',
     bodyHtml: `
-      <div class="tab-toolbar" style="margin-bottom:0">
-        <input type="search" id="cat-hab-search" placeholder="Buscar por nome ou texto..." />
-        <select id="cat-hab-cat">
-          <option value="">Todas as categorias</option>
-          <option value="Combatente">Combatente</option>
-          <option value="Especialista">Especialista</option>
-          <option value="Ocultista">Ocultista</option>
-          <option value="Paranormal">Paranormal</option>
-        </select>
+      <div class="catalog-segmented" role="tablist">
+        <button type="button" class="catalog-seg-btn active" data-seg="oficial">Habilidades</button>
+        <button type="button" class="catalog-seg-btn" data-seg="minhas">Minhas Habilidades</button>
       </div>
-      <div class="catalog-list" id="cat-hab-list"></div>
+
+      <div class="catalog-tabs" role="tablist">
+        ${HAB_TABS.map(
+          (t) =>
+            `<button type="button" class="catalog-tab-btn ${t.id === activeCat ? 'active' : ''}" data-hab-tab="${t.id}">${t.label}</button>`
+        ).join('')}
+      </div>
+
+      <div class="catalog-chips" id="cat-hab-chips"></div>
+
+      <div class="catalog-search-wrap">
+        <span class="catalog-search-icon" aria-hidden="true">🔍</span>
+        <input type="search" id="cat-hab-search" placeholder="Buscar" aria-label="Buscar habilidades" />
+      </div>
+
+      <div class="catalog-acc-list" id="cat-hab-list"></div>
     `,
     onMount: (el) => {
+      const chipsEl = el.querySelector('#cat-hab-chips');
       const searchEl = el.querySelector('#cat-hab-search');
-      const catEl = el.querySelector('#cat-hab-cat');
       const listEl = el.querySelector('#cat-hab-list');
 
-      const draw = () => {
-        const q = searchEl.value.trim().toLowerCase();
-        const cat = catEl.value;
-        const items = catalog.filter((item) => {
-          const matchCat = !cat || item.categoria === cat;
-          const matchQ = !q || `${item.nome} ${item.descricao}`.toLowerCase().includes(q);
-          return matchCat && matchQ;
+      const drawChips = () => {
+        const cls = CLASSES[activeCat];
+        if (!cls || !cls.trilhas?.length || sourceMode !== 'oficial') {
+          chipsEl.innerHTML = '';
+          chipsEl.classList.add('hidden');
+          return;
+        }
+        chipsEl.classList.remove('hidden');
+        const chipList = [
+          { id: 'base', label: `Poderes de ${cls.nome}` },
+          ...cls.trilhas.map((t) => ({ id: t, label: t })),
+        ];
+
+        chipsEl.innerHTML = chipList
+          .map(
+            (c) =>
+              `<button type="button" class="catalog-chip ${activeChip === c.id ? 'active' : ''}" data-hab-chip="${escapeHtml(c.id)}">${escapeHtml(c.label)}</button>`
+          )
+          .join('');
+
+        chipsEl.querySelectorAll('[data-hab-chip]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            activeChip = btn.dataset.habChip;
+            drawChips();
+            drawList();
+          });
+        });
+      };
+
+      const drawList = () => {
+        const q = searchText.trim().toLowerCase();
+        const pool =
+          sourceMode === 'oficial'
+            ? fullCatalog
+            : agentHabilidades.filter((h) => h.fonte === 'custom');
+
+        const items = pool.filter((item) => {
+          const matchCat = sourceMode === 'minhas' ? true : item.categoria === activeCat;
+          const matchChip =
+            sourceMode === 'minhas' || activeChip === 'base' || !CLASSES[activeCat]
+              ? true
+              : (item.trilha || '').toLowerCase() === activeChip.toLowerCase();
+          const matchQ =
+            !q || `${item.nome} ${item.subtipo || ''} ${item.descricao || ''}`.toLowerCase().includes(q);
+          return matchCat && matchChip && matchQ;
         });
 
-        listEl.innerHTML = items.length
-          ? items
-              .map(
-                (item, idx) => `
-              <div class="catalog-item">
-                <div>
-                  <div class="catalog-item-title">${escapeHtml(item.nome)}</div>
-                  <div class="catalog-item-meta">${escapeHtml(item.categoria)}</div>
-                  <p class="catalog-item-desc">${escapeHtml(item.descricao)}</p>
+        if (!items.length) {
+          listEl.innerHTML =
+            sourceMode === 'minhas'
+              ? `<div class="empty-state"><strong>Nenhuma habilidade customizada ainda.</strong><p>Use "+ Nova Habilidade" na aba Habilidades para criar suas habilidades próprias.</p></div>`
+              : activeChip !== 'base'
+              ? `<div class="empty-state"><strong>Trilha "${escapeHtml(activeChip)}"</strong><p>Poderes desta trilha podem ser adicionados como habilidade customizada ou na próxima expansão do catálogo.</p></div>`
+              : `<div class="empty-state">Nenhuma habilidade encontrada.</div>`;
+          return;
+        }
+
+        listEl.innerHTML = items
+          .map(
+            (item, idx) => `
+          <div class="catalog-acc-card">
+            <div class="catalog-acc-head" data-acc-toggle>
+              <div class="catalog-acc-left">
+                <span class="catalog-acc-chevron">⌄</span>
+                <div style="min-width:0">
+                  <div class="catalog-acc-title-line">
+                    <span class="catalog-acc-title">${escapeHtml(item.nome)}</span>
+                    ${item.subtipo ? `<span class="catalog-acc-sub">${escapeHtml(item.subtipo)}</span>` : ''}
+                  </div>
                 </div>
-                <button type="button" class="btn btn-primary btn-sm" data-add-idx="${idx}">Adicionar</button>
               </div>
-            `
-              )
-              .join('')
-          : '<div class="empty-state">Nenhuma habilidade encontrada no catálogo.</div>';
+              <button
+                type="button"
+                class="catalog-add-btn"
+                data-add-idx="${idx}"
+                title="Adicionar à ficha"
+                aria-label="Adicionar ${escapeHtml(item.nome)}"
+                onclick="event.stopPropagation()"
+              >+</button>
+            </div>
+            <div class="catalog-acc-body">${escapeHtml(item.descricao || 'Sem descrição.')}</div>
+          </div>
+        `
+          )
+          .join('');
+
+        listEl.querySelectorAll('[data-acc-toggle]').forEach((head) => {
+          head.addEventListener('click', () => head.parentElement.classList.toggle('open'));
+        });
 
         listEl.querySelectorAll('[data-add-idx]').forEach((btn) => {
           btn.addEventListener('click', async () => {
@@ -176,21 +285,44 @@ async function openHabilidadeCatalogModal(agenteId, refresh) {
             if (!chosen) return;
             await repository.createHabilidade(agenteId, {
               nome: chosen.nome,
-              fonte: 'oficial',
-              categoria: chosen.categoria,
-              descricao: chosen.descricao,
+              fonte: sourceMode === 'oficial' ? 'oficial' : 'custom',
+              categoria: chosen.categoria || 'Geral',
+              descricao: chosen.descricao || '',
               imagem_url: '',
             });
-            btn.textContent = 'Adicionada ✓';
-            btn.disabled = true;
+            btn.textContent = '✓';
+            setTimeout(() => { btn.textContent = '+'; }, 900);
             await refresh();
           });
         });
       };
 
-      draw();
-      searchEl.addEventListener('input', draw);
-      catEl.addEventListener('change', draw);
+      el.querySelectorAll('[data-seg]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sourceMode = btn.dataset.seg;
+          el.querySelectorAll('[data-seg]').forEach((b) => b.classList.toggle('active', b === btn));
+          drawChips();
+          drawList();
+        });
+      });
+
+      el.querySelectorAll('[data-hab-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeCat = btn.dataset.habTab;
+          activeChip = 'base';
+          el.querySelectorAll('[data-hab-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+          drawChips();
+          drawList();
+        });
+      });
+
+      searchEl.addEventListener('input', (e) => {
+        searchText = e.target.value;
+        drawList();
+      });
+
+      drawChips();
+      drawList();
     },
   });
 }

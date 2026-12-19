@@ -23,11 +23,11 @@ const STEPS = [
 ];
 
 const WIZARD_PENTAGRAM_POS = {
-  agi: { left: 50, top: 16 },
-  for: { left: 16, top: 42 },
-  int: { left: 84, top: 42 },
-  pre: { left: 29, top: 82 },
-  vig: { left: 71, top: 82 },
+  agi: { left: 50, top: 15.5 },
+  for: { left: 18.8, top: 37.5 },
+  int: { left: 81.2, top: 37.5 },
+  pre: { left: 27.6, top: 74.5 },
+  vig: { left: 72.4, top: 74.5 },
 };
 
 let origensCache = null;
@@ -148,12 +148,17 @@ export async function renderWizard(root) {
           </div>
         </div>
 
-        <div class="wizard-pentagram-stage">
-          <svg class="wizard-pentagram-svg" viewBox="0 0 360 350" aria-hidden="true">
-            <circle cx="180" cy="178" r="122" fill="none" stroke="var(--color-border-strong)" stroke-width="1.4" stroke-dasharray="5 5" />
-            <path d="M 180 56 L 256 287 L 58 147 L 302 147 L 104 287 Z" fill="none" stroke="var(--color-border-strong)" stroke-width="1.6" />
-            <text x="180" y="182" text-anchor="middle" fill="var(--color-text-muted)" font-size="13" font-weight="800" letter-spacing="3">ATRIBUTOS</text>
-          </svg>
+        <div class="pentagram-img-stage is-wizard">
+          <img
+            src="./assets/atributos-pentagrama-dark.png"
+            alt="Pentagrama de Atributos"
+            class="pentagram-img pentagram-img-dark"
+          />
+          <img
+            src="./assets/atributos-pentagrama-original.png"
+            alt="Pentagrama de Atributos"
+            class="pentagram-img pentagram-img-light"
+          />
 
           ${ATRIBUTOS_META.map((a) => {
             const pos = WIZARD_PENTAGRAM_POS[a.key];
@@ -161,14 +166,10 @@ export async function renderWizard(root) {
             const canDec = val > 1 || (val === 1 && zeros === 0);
             const canInc = val < 3 && remaining > 0;
             return `
-              <div class="wizard-attr-pill" style="left:${pos.left}%; top:${pos.top}%">
-                <div class="wizard-attr-controls">
-                  <button type="button" class="wizard-attr-step" data-attr-dec="${a.key}" ${canDec ? '' : 'disabled'} aria-label="Diminuir ${a.nome}">−</button>
-                  <span class="wizard-attr-num">${val}</span>
-                  <button type="button" class="wizard-attr-step" data-attr-inc="${a.key}" ${canInc ? '' : 'disabled'} aria-label="Aumentar ${a.nome}">+</button>
-                </div>
-                <span class="wizard-attr-name">${a.nome}</span>
-                <span class="wizard-attr-sigla">${a.sigla}</span>
+              <div class="wizard-hex-controls" style="left:${pos.left}%; top:${pos.top}%">
+                <button type="button" class="wizard-attr-step" data-attr-dec="${a.key}" ${canDec ? '' : 'disabled'} aria-label="Diminuir ${a.nome}">−</button>
+                <span class="wizard-attr-num">${val}</span>
+                <button type="button" class="wizard-attr-step" data-attr-inc="${a.key}" ${canInc ? '' : 'disabled'} aria-label="Aumentar ${a.nome}">+</button>
               </div>
             `;
           }).join('')}

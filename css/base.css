@@ -61,9 +61,15 @@ textarea:focus {
   box-shadow: var(--shadow-accent);
 }
 
+input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
 input[type="number"]::-webkit-inner-spin-button,
 input[type="number"]::-webkit-outer-spin-button {
-  opacity: 0.6;
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 textarea {
@@ -140,8 +146,8 @@ textarea {
 }
 
 .btn-outline:hover {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
+  border-color: var(--color-accent-text);
+  color: var(--color-accent-text);
 }
 
 .btn-ghost {
@@ -167,7 +173,7 @@ textarea {
 }
 
 .btn-accent-text {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   padding: 4px 8px;
   font-size: 12px;
   font-weight: 600;

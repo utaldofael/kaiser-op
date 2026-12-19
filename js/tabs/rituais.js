@@ -133,7 +133,7 @@ export function renderRituaisTab(container, ctx) {
   }
 
   container.querySelector('#btn-ritual-catalog').addEventListener('click', () => {
-    openRitualCatalogModal(agente.id, refresh);
+    openRitualCatalogModal(agente.id, rituais, refresh);
   });
 
   container.querySelector('#btn-ritual-custom').addEventListener('click', () => {
@@ -141,85 +141,157 @@ export function renderRituaisTab(container, ctx) {
   });
 }
 
-async function openRitualCatalogModal(agenteId, refresh) {
+const RITUAL_ELEMENTS = ['Todos', 'Conhecimento', 'Energia', 'Morte', 'Sangue', 'Medo', 'Varia'];
+const RITUAL_CIRCLES = [
+  { id: 'all', label: 'Todos' },
+  { id: '1', label: '1º Círculo' },
+  { id: '2', label: '2º Círculo' },
+  { id: '3', label: '3º Círculo' },
+  { id: '4', label: '4º Círculo' },
+];
+
+async function openRitualCatalogModal(agenteId, agentRituais, refresh) {
   const catalog = await loadRituaisCatalog();
+  let sourceMode = 'oficial'; // 'oficial' | 'meus'
+  let activeElement = 'Todos';
+  let activeCircle = 'all';
+  let searchText = '';
 
   openModal({
-    title: 'Catálogo de Rituais (v1.3)',
+    title: 'Adicionar Rituais',
     size: 'lg',
     bodyHtml: `
-      <div class="tab-toolbar" style="margin-bottom:0">
-        <input type="search" id="cat-rit-search" placeholder="Buscar ritual..." />
-        <select id="cat-rit-el">
-          <option value="">Todos os elementos</option>
-          <option value="Conhecimento">Conhecimento</option>
-          <option value="Energia">Energia</option>
-          <option value="Morte">Morte</option>
-          <option value="Sangue">Sangue</option>
-          <option value="Medo">Medo</option>
-          <option value="Varia">Varia</option>
-        </select>
-        <select id="cat-rit-circ">
-          <option value="">Círculo</option>
-          <option value="1">1º Círculo</option>
-          <option value="2">2º Círculo</option>
-          <option value="3">3º Círculo</option>
-          <option value="4">4º Círculo</option>
-        </select>
+      <div class="catalog-segmented" role="tablist">
+        <button type="button" class="catalog-seg-btn active" data-seg="oficial">Rituais</button>
+        <button type="button" class="catalog-seg-btn" data-seg="meus">Meus Rituais</button>
       </div>
-      <div class="catalog-list" id="cat-rit-list"></div>
+
+      <div class="catalog-tabs" role="tablist">
+        ${RITUAL_ELEMENTS.map(
+          (elem) =>
+            `<button type="button" class="catalog-tab-btn ${elem === activeElement ? 'active' : ''}" data-rit-el="${elem}">${elem}</button>`
+        ).join('')}
+      </div>
+
+      <div class="catalog-chips">
+        ${RITUAL_CIRCLES.map(
+          (c) =>
+            `<button type="button" class="catalog-chip ${c.id === activeCircle ? 'active' : ''}" data-rit-circ="${c.id}">${c.label}</button>`
+        ).join('')}
+      </div>
+
+      <div class="catalog-search-wrap">
+        <span class="catalog-search-icon" aria-hidden="true">🔍</span>
+        <input type="search" id="cat-rit-search" placeholder="Buscar" aria-label="Buscar rituais" />
+      </div>
+
+      <div class="catalog-acc-list" id="cat-rit-list"></div>
     `,
     onMount: (el) => {
       const searchEl = el.querySelector('#cat-rit-search');
-      const elFilter = el.querySelector('#cat-rit-el');
-      const circFilter = el.querySelector('#cat-rit-circ');
       const listEl = el.querySelector('#cat-rit-list');
 
       const draw = () => {
-        const q = searchEl.value.trim().toLowerCase();
-        const elem = elFilter.value;
-        const circ = circFilter.value;
+        const q = searchText.trim().toLowerCase();
+        const pool = sourceMode === 'oficial' ? catalog : agentRituais;
 
-        const items = catalog.filter((r) => {
-          const mEl = !elem || r.elemento === elem;
-          const mCirc = !circ || String(r.circulo) === circ;
-          const mQ = !q || `${r.nome} ${r.descricao}`.toLowerCase().includes(q);
+        const items = pool.filter((r) => {
+          const mEl = activeElement === 'Todos' || r.elemento === activeElement;
+          const mCirc = activeCircle === 'all' || String(r.circulo) === activeCircle;
+          const mQ = !q || `${r.nome} ${r.elemento} ${r.descricao || ''}`.toLowerCase().includes(q);
           return mEl && mCirc && mQ;
         });
 
-        listEl.innerHTML = items.length
-          ? items
-              .map(
-                (r, idx) => `
-              <div class="catalog-item">
-                <div>
-                  <div class="catalog-item-title">${escapeHtml(r.nome)}</div>
-                  <div class="catalog-item-meta">${escapeHtml(r.elemento)} · ${r.circulo}º Círculo · ${escapeHtml(r.execucao)}</div>
-                  <p class="catalog-item-desc">${escapeHtml(r.descricao)}</p>
+        if (!items.length) {
+          listEl.innerHTML =
+            sourceMode === 'meus'
+              ? `<div class="empty-state"><strong>Nenhum ritual seu encontrado.</strong><p>Use "+ Novo Ritual" na aba Rituais para criar rituais customizados.</p></div>`
+              : `<div class="empty-state">Nenhum ritual encontrado com esses filtros.</div>`;
+          return;
+        }
+
+        listEl.innerHTML = items
+          .map(
+            (r, idx) => `
+          <div class="catalog-acc-card">
+            <div class="catalog-acc-head" data-acc-toggle>
+              <div class="catalog-acc-left">
+                <span class="catalog-acc-chevron">⌄</span>
+                <div style="min-width:0">
+                  <div class="catalog-acc-title-line">
+                    <span class="catalog-acc-title">${escapeHtml(r.nome)}</span>
+                    <span class="catalog-acc-sub">${escapeHtml(r.elemento)} · ${r.circulo}º Círculo</span>
+                  </div>
+                  <div class="catalog-acc-meta">
+                    <span><span class="catalog-meta-label">Execução:</span> ${escapeHtml(r.execucao || 'Padrão')}</span>
+                    <span><span class="catalog-meta-label">Alcance:</span> ${escapeHtml(r.alcance || '—')}</span>
+                    <span><span class="catalog-meta-label">Duração:</span> ${escapeHtml(r.duracao || '—')}</span>
+                    ${r.resistencia && r.resistencia !== 'Nenhuma' ? `<span><span class="catalog-meta-label">Resistência:</span> ${escapeHtml(r.resistencia)}</span>` : ''}
+                  </div>
                 </div>
-                <button type="button" class="btn btn-primary btn-sm" data-add-idx="${idx}">Adicionar</button>
               </div>
-            `
-              )
-              .join('')
-          : '<div class="empty-state">Nenhum ritual encontrado.</div>';
+              <button
+                type="button"
+                class="catalog-add-btn"
+                data-add-idx="${idx}"
+                title="Adicionar ritual"
+                aria-label="Adicionar ${escapeHtml(r.nome)}"
+                onclick="event.stopPropagation()"
+              >+</button>
+            </div>
+            <div class="catalog-acc-body">${escapeHtml(r.descricao || 'Sem descrição.')}</div>
+          </div>
+        `
+          )
+          .join('');
+
+        listEl.querySelectorAll('[data-acc-toggle]').forEach((head) => {
+          head.addEventListener('click', () => head.parentElement.classList.toggle('open'));
+        });
 
         listEl.querySelectorAll('[data-add-idx]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             const chosen = items[Number(btn.dataset.addIdx)];
             if (!chosen) return;
-            await repository.createRitual(agenteId, { ...chosen });
-            btn.textContent = 'Adicionado ✓';
-            btn.disabled = true;
+            const { id: _id, agente_id: _aid, ...clean } = chosen;
+            await repository.createRitual(agenteId, clean);
+            btn.textContent = '✓';
+            setTimeout(() => { btn.textContent = '+'; }, 900);
             await refresh();
           });
         });
       };
 
+      el.querySelectorAll('[data-seg]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sourceMode = btn.dataset.seg;
+          el.querySelectorAll('[data-seg]').forEach((b) => b.classList.toggle('active', b === btn));
+          draw();
+        });
+      });
+
+      el.querySelectorAll('[data-rit-el]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeElement = btn.dataset.ritEl;
+          el.querySelectorAll('[data-rit-el]').forEach((b) => b.classList.toggle('active', b === btn));
+          draw();
+        });
+      });
+
+      el.querySelectorAll('[data-rit-circ]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeCircle = btn.dataset.ritCirc;
+          el.querySelectorAll('[data-rit-circ]').forEach((b) => b.classList.toggle('active', b === btn));
+          draw();
+        });
+      });
+
+      searchEl.addEventListener('input', (e) => {
+        searchText = e.target.value;
+        draw();
+      });
+
       draw();
-      searchEl.addEventListener('input', draw);
-      elFilter.addEventListener('change', draw);
-      circFilter.addEventListener('change', draw);
     },
   });
 }

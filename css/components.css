@@ -41,7 +41,7 @@
   justify-content: center;
   font-weight: 800;
   font-size: 16px;
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -344,25 +344,28 @@
 }
 
 .resource-current-input {
-  width: 44px;
-  padding: 2px 4px;
+  width: 38px;
+  padding: 0 2px;
   text-align: right;
   background: transparent;
   border: none;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
   font-family: var(--font-mono);
   font-size: 13px;
   font-weight: 700;
 }
 
 .resource-current-input:focus {
-  background: rgba(10, 10, 10, 0.65);
+  background: transparent;
+  border-bottom-color: var(--color-accent);
   box-shadow: none;
 }
 
 /* Defesa, Bloqueio e Esquiva */
 .defense-panel {
   display: grid;
-  grid-template-columns: 70px 1fr auto auto;
+  grid-template-columns: 60px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   padding: 12px 0;
@@ -372,20 +375,20 @@
 }
 
 .defense-shield {
-  width: 64px;
-  height: 68px;
+  width: 60px;
+  height: 64px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   background-color: var(--color-bg);
   border: 2px solid var(--color-text);
-  border-radius: 8px 8px 32px 32px;
+  border-radius: 8px 8px 30px 30px;
 }
 
 .defense-shield-val {
   font-family: var(--font-mono);
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 800;
   line-height: 1;
 }
@@ -400,9 +403,10 @@
 }
 
 .defense-formula {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   font-size: 11px;
   color: var(--color-text-muted);
 }
@@ -410,27 +414,46 @@
 .defense-inputs {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   font-family: var(--font-mono);
+  flex-wrap: wrap;
+}
+
+.defense-input-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.defense-input-group span {
+  font-size: 10px;
+  color: var(--color-text-muted);
 }
 
 .defense-inputs input {
   width: 38px;
-  padding: 2px 4px;
+  padding: 3px 4px;
   text-align: center;
   font-family: var(--font-mono);
   font-size: 12px;
 }
 
+.defense-reactions {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
 .reaction-box {
+  min-width: 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  padding: 6px 8px;
+  justify-content: space-between;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
   background-color: var(--color-bg);
   border: 1px solid var(--color-border);
-  min-width: 56px;
 }
 
 .reaction-box.is-ready {
@@ -493,7 +516,7 @@
 .skills-table-head,
 .skill-row {
   display: grid;
-  grid-template-columns: 24px 1fr 44px 46px 76px 46px;
+  grid-template-columns: 1fr 44px 46px 76px 46px;
   align-items: center;
   gap: 6px;
 }
@@ -509,7 +532,7 @@
   text-align: center;
 }
 
-.skills-table-head span:nth-child(2) {
+.skills-table-head span:first-child {
   text-align: left;
 }
 
@@ -531,7 +554,7 @@
 
 .skill-row.is-trained .skill-name,
 .skill-row.is-trained .skill-bonus {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   font-weight: 700;
 }
 
@@ -629,7 +652,7 @@
 }
 
 .tab-btn.active {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   border-bottom-color: var(--color-accent);
 }
 
@@ -1332,4 +1355,612 @@
   .stepper-line {
     display: none;
   }
+}
+
+/* Pentagrama interativo inline na Ficha (clicar no círculo rola, clicar no número edita) */
+.sheet-pentagram-stage {
+  position: relative;
+  width: 268px;
+  height: 256px;
+  margin: 0 auto;
+  user-select: none;
+}
+
+.sheet-attr-circle {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background-color: var(--color-bg);
+  border: 2px solid var(--color-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.sheet-attr-circle:hover {
+  border-color: var(--color-accent);
+  background-color: var(--color-surface-elevated);
+}
+
+.sheet-attr-circle:active {
+  transform: translate(-50%, -50%) scale(0.97);
+}
+
+.sheet-attr-input {
+  width: 36px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.1;
+  text-align: center;
+  cursor: text;
+  -moz-appearance: textfield;
+}
+
+.sheet-attr-input::-webkit-inner-spin-button,
+.sheet-attr-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.sheet-attr-input:hover {
+  border-bottom-color: var(--color-border-strong);
+}
+
+.sheet-attr-input:focus {
+  outline: none;
+  box-shadow: none;
+  border-bottom-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.sheet-attr-sigla {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--color-text-muted);
+  margin-top: 2px;
+  pointer-events: none;
+}
+
+.sheet-attr-circle:hover .sheet-attr-sigla {
+  color: var(--color-accent);
+}
+
+/* ==========================================================================
+   PENTAGRAMA OFICIAL COM ASSET PNG (DARK / LIGHT AUTOMÁTICO)
+   ========================================================================== */
+
+.pentagram-img-stage {
+  position: relative;
+  width: 100%;
+  max-width: 280px;
+  aspect-ratio: 1237 / 1247;
+  margin: 0 auto;
+  user-select: none;
+}
+
+.pentagram-img-stage.is-wizard {
+  max-width: 390px;
+}
+
+.pentagram-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.pentagram-img-light {
+  display: none;
+}
+
+:root[data-theme="light"] .pentagram-img-dark {
+  display: none;
+}
+
+:root[data-theme="light"] .pentagram-img-light {
+  display: block;
+}
+
+/* Zona clicável de cada hexágono na Ficha (clicar no hexágono rola; clicar no número edita) */
+.pentagram-hex-hit {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 26%;
+  height: 29%;
+  border-radius: 16px;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 4%;
+  transition: background-color var(--transition-fast);
+}
+
+.pentagram-hex-hit:hover {
+  background-color: var(--color-accent-subtle);
+}
+
+.pentagram-hex-input {
+  width: 58%;
+  padding: 2px 0;
+  margin: 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  cursor: text;
+  -moz-appearance: textfield;
+}
+
+.pentagram-hex-input::-webkit-inner-spin-button,
+.pentagram-hex-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.pentagram-hex-input:hover {
+  border-bottom-color: var(--color-border-strong);
+}
+
+.pentagram-hex-input:focus {
+  outline: none;
+  box-shadow: none;
+  border-bottom-color: var(--color-accent-text);
+  color: var(--color-accent-text);
+}
+
+/* Controles - / valor / + no Wizard sobre cada hexágono */
+.wizard-hex-controls {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 2px 4px;
+  border-radius: 999px;
+}
+
+.wizard-hex-controls .wizard-attr-num {
+  font-size: 24px;
+  min-width: 22px;
+  color: var(--color-text);
+}
+
+.wizard-hex-controls .wizard-attr-step {
+  width: 24px;
+  height: 24px;
+}
+
+/* Ajustes de contraste no Modo Claro para textos de destaque e barras */
+:root[data-theme="light"] .origin-highlight,
+:root[data-theme="light"] .dt-value,
+:root[data-theme="light"] .reaction-box.is-ready .reaction-box-val,
+:root[data-theme="light"] .item-card-sub strong,
+:root[data-theme="light"] .item-chevron,
+:root[data-theme="light"] .stepper-item.active,
+:root[data-theme="light"] .stepper-item.done .stepper-dot,
+:root[data-theme="light"] .points-counter-val,
+:root[data-theme="light"] .catalog-item-meta,
+:root[data-theme="light"] .roll-toast-title {
+  color: var(--color-accent-text);
+}
+
+:root[data-theme="light"] .resource-bar {
+  background-color: #262626;
+  color: #FFFFFF;
+}
+
+:root[data-theme="light"] .resource-step,
+:root[data-theme="light"] .resource-numbers,
+:root[data-theme="light"] .resource-current-input {
+  color: #FFFFFF;
+}
+
+/* ==========================================================================
+   FAB FLUTUANTE (3x3 -> X) + MENU 2x4 DA FICHA MOBILE
+   ========================================================================== */
+
+.mobile-fab-overlay {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(3px);
+  z-index: 240;
+}
+
+.mobile-fab-menu {
+  position: fixed;
+  left: 14px;
+  right: 14px;
+  bottom: 84px;
+  z-index: 250;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mobile-fab-option {
+  padding: 15px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg);
+  border: 1.5px solid var(--color-border-strong);
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.mobile-fab-option:hover,
+.mobile-fab-option.active {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.mobile-fab-btn {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 260;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background-color: var(--color-accent);
+  color: var(--color-on-accent);
+  box-shadow: var(--shadow-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 800;
+  transition: transform var(--transition-fast), background-color var(--transition-fast);
+}
+
+.mobile-fab-btn:hover {
+  background-color: var(--color-accent-hover);
+}
+
+.mobile-fab-btn:active {
+  transform: scale(0.94);
+}
+
+/* ==========================================================================
+   PENTAGRAMA: BOTÃO LÁPIS/CHECK + MODO LEITURA/EDIÇÃO
+   ========================================================================== */
+
+.pentagram-edit-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 5;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-bg);
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.pentagram-edit-btn:hover {
+  border-color: var(--color-accent-text);
+  color: var(--color-accent-text);
+}
+
+.pentagram-edit-btn.is-editing {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+  font-weight: 800;
+}
+
+.pentagram-hex-val {
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--color-text);
+  padding: 2px 0;
+  pointer-events: none;
+}
+
+.pentagram-hex-hit:hover .pentagram-hex-val {
+  color: var(--color-accent-text);
+}
+
+.pentagram-hex-input.is-editing {
+  border-bottom: 2px solid var(--color-accent-text);
+  color: var(--color-accent-text);
+}
+
+/* ==========================================================================
+   PERÍCIAS: ROLAGEM DIRETO NO NOME (SEM DADINHO)
+   ========================================================================== */
+
+.skill-name-btn {
+  text-align: left;
+  padding: 2px 0;
+  color: var(--color-text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: color var(--transition-fast), text-decoration-color var(--transition-fast), opacity var(--transition-fast);
+}
+
+.skill-name-btn:hover {
+  color: var(--color-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.skill-name-btn:active {
+  opacity: 0.72;
+}
+
+.skill-row.is-trained .skill-name-btn {
+  color: var(--color-accent-text);
+  font-weight: 700;
+}
+
+.skill-row.is-trained .skill-name-btn:hover {
+  filter: brightness(1.12);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ==========================================================================
+   MODAIS DE CATÁLOGO (SEGMENTED + ABAS + CHIPS + ACORDEÃO + BOTÃO +)
+   ========================================================================== */
+
+.catalog-segmented {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(120px, auto));
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  align-self: flex-start;
+}
+
+.catalog-seg-btn {
+  padding: 7px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  background-color: transparent;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.catalog-seg-btn:hover {
+  color: var(--color-text);
+}
+
+.catalog-seg-btn.active {
+  background-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.catalog-tabs {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border-bottom: 1px solid var(--color-border);
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.catalog-tab-btn {
+  padding: 6px 2px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+  transition: color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.catalog-tab-btn:hover {
+  color: var(--color-text);
+}
+
+.catalog-tab-btn.active {
+  color: var(--color-text);
+  border-bottom-color: var(--color-accent);
+}
+
+.catalog-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.catalog-chip {
+  padding: 5px 11px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.catalog-chip:hover {
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+}
+
+.catalog-chip.active {
+  border-color: var(--color-accent-border);
+  color: var(--color-accent-text);
+  background-color: var(--color-accent-subtle);
+}
+
+.catalog-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.catalog-search-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+  font-size: 14px;
+}
+
+.catalog-search-wrap input {
+  width: 100%;
+  padding-left: 36px;
+}
+
+.catalog-acc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 400px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.catalog-acc-card {
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.catalog-acc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.catalog-acc-head:hover {
+  background-color: var(--color-surface-elevated);
+}
+
+.catalog-acc-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.catalog-acc-chevron {
+  font-size: 11px;
+  color: var(--color-accent-text);
+  transition: transform var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.catalog-acc-card.open .catalog-acc-chevron {
+  transform: rotate(180deg);
+}
+
+.catalog-acc-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.catalog-acc-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.catalog-acc-sub {
+  font-size: 11px;
+  font-style: italic;
+  color: var(--color-text-muted);
+}
+
+.catalog-acc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.catalog-meta-label {
+  color: var(--color-accent-text);
+  font-weight: 700;
+}
+
+.catalog-add-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-xs);
+  background-color: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: 18px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.catalog-add-btn:hover {
+  background-color: var(--color-accent-hover);
+}
+
+.catalog-add-btn:active {
+  transform: scale(0.94);
+}
+
+.catalog-acc-body {
+  display: none;
+  padding: 10px 14px 12px 34px;
+  border-top: 1px solid var(--color-border);
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
+.catalog-acc-card.open .catalog-acc-body {
+  display: block;
 }

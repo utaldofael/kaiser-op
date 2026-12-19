@@ -33,15 +33,29 @@ const TABS = [
   { id: 'descricao', label: 'Descrição' },
 ];
 
-const PENTAGRAM_COORDS = {
-  agi: { x: 134, y: 42 },
-  for: { x: 46, y: 108 },
-  int: { x: 222, y: 108 },
-  pre: { x: 78, y: 204 },
-  vig: { x: 190, y: 204 },
+const MOBILE_SECTIONS = [
+  { id: 'informacoes', label: 'Informações' },
+  { id: 'descricao', label: 'Descrição' },
+  { id: 'atributos', label: 'Atributos' },
+  { id: 'pericias', label: 'Perícias' },
+  { id: 'combate', label: 'Combate' },
+  { id: 'inventario', label: 'Inventário' },
+  { id: 'habilidades', label: 'Habilidades' },
+  { id: 'rituais', label: 'Rituais' },
+];
+
+const PENTAGRAM_HEX_POS = {
+  agi: { left: 50, top: 19.5 },
+  for: { left: 18.8, top: 41.5 },
+  int: { left: 81.2, top: 41.5 },
+  pre: { left: 27.6, top: 78.5 },
+  vig: { left: 72.4, top: 78.5 },
 };
 
 let currentActiveTab = 'combate';
+let currentMobileSection = 'informacoes';
+let mobileFabOpen = false;
+let isEditingAttrs = false;
 
 export async function renderSheet(root, agenteId) {
   let agente = await repository.getAgente(agenteId);
@@ -97,8 +111,17 @@ export async function renderSheet(root, agenteId) {
       ? `<img src="${escapeHtml(agente.portrait_url)}" alt="${escapeHtml(agente.nome)}" />`
       : escapeHtml(getInitials(agente.nome));
 
+    const activeMobileLabel =
+      MOBILE_SECTIONS.find((s) => s.id === currentMobileSection)?.label || 'Informações';
+
     root.innerHTML = `
-      <section class="sheet-wrapper">
+      <section class="sheet-wrapper" data-mobile-section="${currentMobileSection}">
+        <!-- Banner compacto de seção (visível apenas no mobile <= 900px) -->
+        <div class="mobile-section-banner">
+          <span>${escapeHtml(agente.nome)}</span>
+          <span class="badge badge-accent">${escapeHtml(activeMobileLabel)}</span>
+        </div>
+
         <!-- Cabeçalho da Ficha -->
         <div class="sheet-topbar">
           <div style="display:flex; align-items:center; gap:12px">
@@ -150,15 +173,17 @@ export async function renderSheet(root, agenteId) {
           </div>
 
           <div class="sheet-topbar-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-interludio-modal" title="Cena de Interlúdio / Descanso (recuperar PV e PE)">Interlúdio</button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-bonus-modal" title="Ajustar bônus manuais de PV/SAN/PE">Bônus Máx.</button>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-export-sheet" title="Exportar ficha em JSON">Exportar</button>
+            <button type="button" class="btn-icon" id="btn-copy-summary" title="Copiar resumo da ficha (Discord/WhatsApp)" aria-label="Copiar resumo">⤴</button>
+            <button type="button" class="btn-icon" id="btn-export-sheet" title="Exportar ficha em JSON" aria-label="Exportar JSON">⤓</button>
           </div>
         </div>
 
         <!-- Grid Principal em 3 Colunas -->
         <div class="sheet-grid">
           <!-- COLUNA 1: Atributos, Status e Defesa -->
-          <div class="sheet-col">
+          <div class="sheet-col sheet-col-left">
             ${renderPentagram(agente)}
 
             <div class="nex-row">
@@ -195,23 +220,29 @@ export async function renderSheet(root, agenteId) {
               </div>
 
               <div class="defense-formula">
-                <span>= 10 + AGI(${agente.atributos?.agi ?? 1})${combate.bonusProtecoesEquipadas ? ` + Prot(${combate.bonusProtecoesEquipadas})` : ''}${combate.penalidadeSobrecarga ? ' - 2' : ''}</span>
+                <span>= 10 + AGI(${agente.atributos?.agi ?? 1})${combate.bonusProtecoesEquipadas ? ` + Prot(${combate.bonusProtecoesEquipadas})` : ''}${combate.penalidadeSobrecarga ? ' − 2' : ''}</span>
                 <div class="defense-inputs">
-                  <span>+</span>
-                  <input type="number" data-num-field="defesa_equip" value="${Number(agente.defesa_equip) || 0}" title="Bônus de Equipamento manual" />
-                  <span>+</span>
-                  <input type="number" data-num-field="defesa_outros" value="${Number(agente.defesa_outros) || 0}" title="Outros bônus de Defesa" />
+                  <label class="defense-input-group">
+                    <span>Equip.</span>
+                    <input type="number" data-num-field="defesa_equip" value="${Number(agente.defesa_equip) || 0}" title="Bônus de Equipamento manual" />
+                  </label>
+                  <label class="defense-input-group">
+                    <span>Outros</span>
+                    <input type="number" data-num-field="defesa_outros" value="${Number(agente.defesa_outros) || 0}" title="Outros bônus de Defesa" />
+                  </label>
                 </div>
               </div>
 
-              <div class="reaction-box ${combate.bloqueioDisponivel ? 'is-ready' : ''}" title="${combate.bloqueioDisponivel ? 'RD igual ao bônus de Fortitude' : 'Requer treinamento em Fortitude'}">
-                <span class="reaction-box-lbl">Bloqueio</span>
-                <span class="reaction-box-val">${combate.bloqueioDisponivel ? combate.bloqueioRD : '—'}</span>
-              </div>
+              <div class="defense-reactions">
+                <div class="reaction-box ${combate.bloqueioDisponivel ? 'is-ready' : ''}" title="${combate.bloqueioDisponivel ? 'RD igual ao bônus de Fortitude' : 'Requer treinamento em Fortitude'}">
+                  <span class="reaction-box-lbl">Bloqueio</span>
+                  <span class="reaction-box-val">${combate.bloqueioDisponivel ? combate.bloqueioRD : '—'}</span>
+                </div>
 
-              <div class="reaction-box ${combate.esquivaDisponivel ? 'is-ready' : ''}" title="${combate.esquivaDisponivel ? 'Defesa + Reflexos' : 'Requer treinamento em Reflexos'}">
-                <span class="reaction-box-lbl">Esquiva</span>
-                <span class="reaction-box-val">${combate.esquivaDisponivel ? combate.esquivaTotal : '—'}</span>
+                <div class="reaction-box ${combate.esquivaDisponivel ? 'is-ready' : ''}" title="${combate.esquivaDisponivel ? 'Defesa + Reflexos' : 'Requer treinamento em Reflexos'}">
+                  <span class="reaction-box-lbl">Esquiva</span>
+                  <span class="reaction-box-val">${combate.esquivaDisponivel ? combate.esquivaTotal : '—'}</span>
+                </div>
               </div>
             </div>
 
@@ -232,14 +263,13 @@ export async function renderSheet(root, agenteId) {
           </div>
 
           <!-- COLUNA 2: 28 Perícias -->
-          <div class="sheet-col">
+          <div class="sheet-col sheet-col-skills">
             <div class="skills-header">
               <h2>Perícias</h2>
               ${combate.carga.sobrecarregado ? '<span class="badge badge-danger">Sobrecarga: -5 em (+)</span>' : '<span class="badge">28 Perícias v1.3</span>'}
             </div>
 
             <div class="skills-table-head">
-              <span></span>
               <span>Perícia</span>
               <span>Atrib.</span>
               <span>Bônus</span>
@@ -275,6 +305,46 @@ export async function renderSheet(root, agenteId) {
             <div id="sheet-tab-content"></div>
           </div>
         </div>
+
+        <!-- FAB Flutuante Mobile (Grade 3x3 -> X) + Menu 2x4 -->
+        <div class="mobile-sheet-fab-wrap">
+          <div class="mobile-fab-overlay ${mobileFabOpen ? '' : 'hidden'}" id="mobile-fab-overlay"></div>
+          <div class="mobile-fab-menu ${mobileFabOpen ? '' : 'hidden'}" id="mobile-fab-menu" role="menu">
+            ${MOBILE_SECTIONS.map(
+              (sec) => `
+              <button
+                type="button"
+                class="mobile-fab-option ${currentMobileSection === sec.id ? 'active' : ''}"
+                data-mobile-goto="${sec.id}"
+                role="menuitem"
+              >${sec.label}</button>
+            `
+            ).join('')}
+          </div>
+          <button
+            type="button"
+            class="mobile-fab-btn"
+            id="mobile-fab-toggle"
+            aria-label="${mobileFabOpen ? 'Fechar menu da ficha' : 'Abrir seções da ficha'}"
+            aria-expanded="${mobileFabOpen}"
+          >
+            ${
+              mobileFabOpen
+                ? '✕'
+                : `<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="3" y="3" width="4.5" height="4.5" rx="1"/>
+                    <rect x="9.75" y="3" width="4.5" height="4.5" rx="1"/>
+                    <rect x="16.5" y="3" width="4.5" height="4.5" rx="1"/>
+                    <rect x="3" y="9.75" width="4.5" height="4.5" rx="1"/>
+                    <rect x="9.75" y="9.75" width="4.5" height="4.5" rx="1"/>
+                    <rect x="16.5" y="9.75" width="4.5" height="4.5" rx="1"/>
+                    <rect x="3" y="16.5" width="4.5" height="4.5" rx="1"/>
+                    <rect x="9.75" y="16.5" width="4.5" height="4.5" rx="1"/>
+                    <rect x="16.5" y="16.5" width="4.5" height="4.5" rx="1"/>
+                  </svg>`
+            }
+          </button>
+        </div>
       </section>
     `;
 
@@ -297,32 +367,57 @@ export async function renderSheet(root, agenteId) {
 
 function renderPentagram(agente) {
   const attrs = agente.atributos || { agi: 1, for: 1, int: 1, pre: 1, vig: 1 };
-  const pts = PENTAGRAM_COORDS;
-  const starPath = `M ${pts.agi.x} ${pts.agi.y} L ${pts.vig.x} ${pts.vig.y} L ${pts.for.x} ${pts.for.y} L ${pts.int.x} ${pts.int.y} L ${pts.pre.x} ${pts.pre.y} Z`;
 
   return `
     <div class="pentagram-box">
-      <svg class="pentagram-svg" viewBox="0 0 268 256" aria-label="Pentagrama de Atributos">
-        <circle cx="134" cy="130" r="88" fill="none" stroke="var(--color-border-strong)" stroke-width="1.2" stroke-dasharray="4 4" />
-        <path d="${starPath}" fill="none" stroke="var(--color-border-strong)" stroke-width="1.4" />
-        <text x="134" y="134" text-anchor="middle" fill="var(--color-text-muted)" font-size="11" font-weight="800" letter-spacing="2">ATRIBUTOS</text>
+      <button
+        type="button"
+        class="pentagram-edit-btn ${isEditingAttrs ? 'is-editing' : ''}"
+        id="btn-toggle-attr-edit"
+        title="${isEditingAttrs ? 'Salvar atributos' : 'Editar atributos'}"
+        aria-label="${isEditingAttrs ? 'Salvar atributos' : 'Editar atributos'}"
+      >${isEditingAttrs ? '✓' : '✎'}</button>
+
+      <div class="pentagram-img-stage" aria-label="Pentagrama de Atributos">
+        <img
+          src="./assets/atributos-pentagrama-dark.png"
+          alt="Pentagrama de Atributos"
+          class="pentagram-img pentagram-img-dark"
+        />
+        <img
+          src="./assets/atributos-pentagrama-original.png"
+          alt="Pentagrama de Atributos"
+          class="pentagram-img pentagram-img-light"
+        />
+
         ${ATRIBUTOS_META.map((a) => {
-          const c = pts[a.key];
+          const pos = PENTAGRAM_HEX_POS[a.key];
           const val = Number(attrs[a.key] ?? 1);
           return `
-            <g class="attr-node" data-roll-attr="${a.key}" role="button" tabindex="0">
-              <title>Clique para rolar ${a.nome} (${val})</title>
-              <circle class="attr-circle" cx="${c.x}" cy="${c.y}" r="28" />
-              <text class="attr-val" x="${c.x}" y="${c.y + 4}">${val}</text>
-              <text class="attr-key" x="${c.x}" y="${c.y + 19}">${a.sigla}</text>
-            </g>
+            <div
+              class="pentagram-hex-hit"
+              style="left:${pos.left}%; top:${pos.top}%"
+              data-roll-attr="${a.key}"
+              role="button"
+              tabindex="0"
+              title="${isEditingAttrs ? `Editar ${a.nome}` : `Clique para rolar ${a.nome} (${val})`}"
+            >
+              ${
+                isEditingAttrs
+                  ? `<input
+                      type="number"
+                      min="0"
+                      max="10"
+                      class="pentagram-hex-input is-editing"
+                      data-edit-attr="${a.key}"
+                      value="${val}"
+                      aria-label="Valor de ${a.nome}"
+                    />`
+                  : `<span class="pentagram-hex-val">${val}</span>`
+              }
+            </div>
           `;
         }).join('')}
-      </svg>
-
-      <div class="pentagram-hint">
-        <span>Clique no círculo para rolar</span>
-        <button type="button" class="btn-accent-text" id="btn-edit-attrs">✎ Editar Atributos</button>
       </div>
     </div>
   `;
@@ -364,10 +459,12 @@ function renderSkillRow(agente, pericia, sobrecarregado) {
 
   return `
     <div class="skill-row ${calc.treinada ? 'is-trained' : ''}" data-skill-id="${pericia.id}">
-      <button type="button" class="skill-roll-btn" data-roll-skill="${pericia.id}" title="Rolar ${pericia.nome}">🎲</button>
-      <span class="skill-name" title="${pericia.nome}">
-        ${pericia.nome}<span class="skill-flags">${flags}</span>
-      </span>
+      <button
+        type="button"
+        class="skill-name-btn"
+        data-roll-skill="${pericia.id}"
+        title="Clique para rolar ${pericia.nome}"
+      >${pericia.nome}<span class="skill-flags">${flags}</span></button>
       <span class="skill-attr">${pericia.atributo.toUpperCase()}</span>
       <span class="skill-bonus" title="${calc.penalidadeCarga ? 'Inclui -5 de Sobrecarga' : ''}">${bonusSign}</span>
       <select class="skill-train-select" data-skill-treino="${pericia.id}" aria-label="Treino em ${pericia.nome}">
@@ -437,9 +534,35 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
     });
   });
 
-  // Clique nos nós do Pentagrama para rolar atributo
+  // Botão Lápis (✎) <-> Check (✓) para editar atributos no Pentagrama
+  const commitAttrEdits = async () => {
+    const nextAttrs = { ...(agente.atributos || { agi: 1, for: 1, int: 1, pre: 1, vig: 1 }) };
+    root.querySelectorAll('[data-edit-attr]').forEach((inp) => {
+      nextAttrs[inp.dataset.editAttr] = Math.max(0, Math.min(10, Number(inp.value) || 0));
+    });
+    isEditingAttrs = false;
+    await saveAgentPatch({ atributos: nextAttrs });
+  };
+
+  root.querySelector('#btn-toggle-attr-edit')?.addEventListener('click', async () => {
+    if (isEditingAttrs) {
+      await commitAttrEdits();
+    } else {
+      isEditingAttrs = true;
+      redraw();
+      root.querySelector('[data-edit-attr]')?.focus();
+    }
+  });
+
+  // Clique nos hexágonos do Pentagrama: rola no modo leitura; foca input no modo edição
   root.querySelectorAll('[data-roll-attr]').forEach((node) => {
     node.addEventListener('click', () => {
+      if (isEditingAttrs) {
+        const inp = node.querySelector('[data-edit-attr]');
+        inp?.focus();
+        inp?.select();
+        return;
+      }
       const key = node.dataset.rollAttr;
       const meta = ATRIBUTOS_META.find((a) => a.key === key);
       const val = Number(agente.atributos?.[key] ?? 1);
@@ -447,14 +570,51 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
     });
   });
 
-  // Modal de edição de atributos
-  root.querySelector('#btn-edit-attrs')?.addEventListener('click', () => {
-    openAttributesModal(agente, saveAgentPatch);
+  // Tecla Enter em qualquer atributo no modo edição salva e sai do modo edição
+  root.querySelectorAll('[data-edit-attr]').forEach((inp) => {
+    inp.addEventListener('click', (e) => {
+      e.stopPropagation();
+      inp.select();
+    });
+    inp.addEventListener('keydown', async (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        await commitAttrEdits();
+      } else if (e.key === 'Escape') {
+        isEditingAttrs = false;
+        redraw();
+      }
+    });
+  });
+
+  // Modal de Cena de Interlúdio / Descanso
+  root.querySelector('#btn-interludio-modal')?.addEventListener('click', () => {
+    openInterludioModal(agente, max, saveAgentPatch);
   });
 
   // Modal de bônus máximos de PV/SAN/PE e deslocamento
   root.querySelector('#btn-bonus-modal')?.addEventListener('click', () => {
     openBonusModal(agente, saveAgentPatch);
+  });
+
+  // Copiar resumo da ficha para Discord/WhatsApp
+  root.querySelector('#btn-copy-summary')?.addEventListener('click', async (e) => {
+    const a = agente.atributos || {};
+    const summary = [
+      `**${agente.nome}** — ${agente.classe}${agente.trilha ? ` (${agente.trilha})` : ''} | ${agente.origem || 'Sem origem'} | NEX ${agente.nex}%`,
+      `AGI ${a.agi ?? 1} · FOR ${a.for ?? 1} · INT ${a.int ?? 1} · PRE ${a.pre ?? 1} · VIG ${a.vig ?? 1}`,
+      `PV: ${agente.pv_atual ?? max.pvMax}/${max.pvMax} | SAN: ${agente.san_atual ?? max.sanMax}/${max.sanMax} | PE: ${agente.pe_atual ?? max.peMax}/${max.peMax} (${calcPePorTurno(agente.nex)}/turno)`,
+      `Defesa: ${combate.defesa} | Bloqueio: ${combate.bloqueioDisponivel ? combate.bloqueioRD : '—'} | Esquiva: ${combate.esquivaDisponivel ? combate.esquivaTotal : '—'}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(summary);
+      const btn = e.currentTarget;
+      const orig = btn.textContent;
+      btn.textContent = '✓';
+      setTimeout(() => { btn.textContent = orig; }, 1500);
+    } catch {
+      alert(summary);
+    }
   });
 
   // Modal de URL do avatar
@@ -514,6 +674,30 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
       redraw();
     });
   });
+
+  // FAB Flutuante Mobile (3x3 -> X) + Menu 2x4
+  root.querySelector('#mobile-fab-toggle')?.addEventListener('click', () => {
+    mobileFabOpen = !mobileFabOpen;
+    redraw();
+  });
+
+  root.querySelector('#mobile-fab-overlay')?.addEventListener('click', () => {
+    mobileFabOpen = false;
+    redraw();
+  });
+
+  root.querySelectorAll('[data-mobile-goto]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sec = btn.dataset.mobileGoto;
+      currentMobileSection = sec;
+      if (TABS.some((t) => t.id === sec)) {
+        currentActiveTab = sec;
+      }
+      mobileFabOpen = false;
+      redraw();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
 }
 
 function renderActiveTab(container, ctx) {
@@ -538,40 +722,57 @@ function renderActiveTab(container, ctx) {
   }
 }
 
-function openAttributesModal(agente, saveAgentPatch) {
-  const attrs = agente.atributos || { agi: 1, for: 1, int: 1, pre: 1, vig: 1 };
+function openInterludioModal(agente, max, saveAgentPatch) {
+  const peTurno = calcPePorTurno(agente.nex);
+  const condicoes = [
+    { id: 'precaria', nome: 'Precária', fator: 0.5, desc: `Recupera ${Math.max(1, Math.floor(peTurno * 0.5))} PV e PE` },
+    { id: 'normal', nome: 'Normal', fator: 1, desc: `Recupera ${peTurno} PV e PE` },
+    { id: 'confortavel', nome: 'Confortável', fator: 2, desc: `Recupera ${peTurno * 2} PV e PE` },
+    { id: 'luxuosa', nome: 'Luxuosa', fator: 3, desc: `Recupera ${peTurno * 3} PV e PE` },
+  ];
 
   openModal({
-    title: 'Editar Atributos (v1.3)',
+    title: 'Cena de Interlúdio — Descanso (v1.3)',
     bodyHtml: `
       <p style="margin:0; font-size:12px; color:var(--color-text-muted)">
-        Regra v1.3 (NEX 5%): todos começam em 1, +4 pontos (máx. 3 inicial; pode reduzir 1 atributo para 0 para ganhar +1 ponto). Aumentos em NEX 20%, 50%, 80% e 95%.
+        Escolha a condição de descanso para recuperar PV e PE (baseado no seu limite de PE por turno: <strong>${peTurno}</strong>), ou restaure tudo ao máximo.
       </p>
-      <form id="attrs-form" class="form-grid">
-        ${ATRIBUTOS_META.map(
-          (a) => `
-          <div class="form-group">
-            <label class="form-label">${a.nome} (${a.sigla})</label>
-            <input name="${a.key}" type="number" min="0" max="10" value="${Number(attrs[a.key] ?? 1)}" />
-          </div>
+      <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:10px">
+        ${condicoes
+          .map(
+            (c) => `
+          <button type="button" class="btn btn-outline" data-rest-fator="${c.fator}" style="flex-direction:column; padding:12px; height:auto">
+            <strong>${c.nome}</strong>
+            <span style="font-size:11px; color:var(--color-text-muted); margin-top:4px">${c.desc}</span>
+          </button>
         `
-        ).join('')}
-      </form>
+          )
+          .join('')}
+      </div>
     `,
     footerHtml: `
-      <button type="button" class="btn btn-outline" data-close-modal>Cancelar</button>
-      <button type="submit" form="attrs-form" class="btn btn-primary">Salvar Atributos</button>
+      <button type="button" class="btn btn-outline" data-close-modal>Fechar</button>
+      <button type="button" class="btn btn-primary" id="btn-restore-full">Restaurar Tudo ao Máximo</button>
     `,
     onMount: (el) => {
-      el.querySelector('#attrs-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        const nextAttrs = {};
-        for (const a of ATRIBUTOS_META) {
-          nextAttrs[a.key] = Math.max(0, Number(fd.get(a.key) || 0));
-        }
+      el.querySelectorAll('[data-rest-fator]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const fator = Number(btn.dataset.restFator);
+          const ganho = Math.max(1, Math.floor(peTurno * fator));
+          const nextPv = Math.min(max.pvMax, Number(agente.pv_atual ?? max.pvMax) + ganho);
+          const nextPe = Math.min(max.peMax, Number(agente.pe_atual ?? max.peMax) + ganho);
+          closeModal();
+          await saveAgentPatch({ pv_atual: nextPv, pe_atual: nextPe });
+        });
+      });
+
+      el.querySelector('#btn-restore-full').addEventListener('click', async () => {
         closeModal();
-        await saveAgentPatch({ atributos: nextAttrs });
+        await saveAgentPatch({
+          pv_atual: max.pvMax,
+          san_atual: max.sanMax,
+          pe_atual: max.peMax,
+        });
       });
     },
   });
