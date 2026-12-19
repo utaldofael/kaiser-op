@@ -23,6 +23,7 @@ import { renderDescricaoTab } from '../tabs/descricao.js';
 import { renderHabilidadesTab } from '../tabs/habilidades.js';
 import { renderInventarioTab } from '../tabs/inventario.js';
 import { renderRituaisTab } from '../tabs/rituais.js';
+import { openPortraitPickerModal, showNoticeToast } from '../utils/image.js';
 import { closeModal, escapeHtml, getInitials, openModal } from '../utils/modal.js';
 
 const TABS = [
@@ -175,8 +176,8 @@ export async function renderSheet(root, agenteId) {
           <div class="sheet-topbar-actions">
             <button type="button" class="btn btn-outline btn-sm" id="btn-interludio-modal" title="Cena de Interlúdio / Descanso (recuperar PV e PE)">Interlúdio</button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-bonus-modal" title="Ajustar bônus manuais de PV/SAN/PE">Bônus Máx.</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-export-sheet" title="Baixar ficha completa em JSON">Exportar JSON</button>
             <button type="button" class="btn-icon" id="btn-copy-summary" title="Copiar resumo da ficha (Discord/WhatsApp)" aria-label="Copiar resumo">⤴</button>
-            <button type="button" class="btn-icon" id="btn-export-sheet" title="Exportar ficha em JSON" aria-label="Exportar JSON">⤓</button>
           </div>
         </div>
 
@@ -220,11 +221,11 @@ export async function renderSheet(root, agenteId) {
               </div>
 
               <div class="defense-formula">
-                <span>= 10 + AGI(${agente.atributos?.agi ?? 1})${combate.bonusProtecoesEquipadas ? ` + Prot(${combate.bonusProtecoesEquipadas})` : ''}${combate.penalidadeSobrecarga ? ' − 2' : ''}</span>
+                <span>= 10 + AGI(${agente.atributos?.agi ?? 1})${combate.penalidadeSobrecarga ? ' − 2 (Sobrecarga)' : ''}</span>
                 <div class="defense-inputs">
-                  <label class="defense-input-group">
+                  <label class="defense-input-group" title="${combate.bonusProtecoesEquipadas ? `Inclui +${combate.bonusProtecoesEquipadas} de itens equipados no inventário` : 'Bônus de equipamento'}">
                     <span>Equip.</span>
-                    <input type="number" data-num-field="defesa_equip" value="${Number(agente.defesa_equip) || 0}" title="Bônus de Equipamento manual" />
+                    <input type="number" data-equip-total value="${combate.equipTotal}" />
                   </label>
                   <label class="defense-input-group">
                     <span>Outros</span>
@@ -249,7 +250,12 @@ export async function renderSheet(root, agenteId) {
             <div class="notes-fields">
               <div class="note-field-row">
                 <label>Proteção</label>
-                <input class="line-input" data-field="protecao_texto" value="${escapeHtml(agente.protecao_texto || '')}" placeholder="Ex: Proteção leve (+5)" />
+                <input
+                  class="line-input"
+                  data-field="protecao_texto"
+                  value="${escapeHtml(agente.protecao_texto || combate.protecoesEquipadasResumo || '')}"
+                  placeholder="${escapeHtml(combate.protecoesEquipadasResumo || 'Ex: Proteção leve (+5)')}"
+                />
               </div>
               <div class="note-field-row">
                 <label>Resistências</label>
@@ -397,10 +403,6 @@ function renderPentagram(agente) {
             <div
               class="pentagram-hex-hit"
               style="left:${pos.left}%; top:${pos.top}%"
-              data-roll-attr="${a.key}"
-              role="button"
-              tabindex="0"
-              title="${isEditingAttrs ? `Editar ${a.nome}` : `Clique para rolar ${a.nome} (${val})`}"
             >
               ${
                 isEditingAttrs
@@ -413,7 +415,13 @@ function renderPentagram(agente) {
                       value="${val}"
                       aria-label="Valor de ${a.nome}"
                     />`
-                  : `<span class="pentagram-hex-val">${val}</span>`
+                  : `<button
+                      type="button"
+                      class="pentagram-hex-val-btn"
+                      data-roll-attr="${a.key}"
+                      title="Clique no número para rolar ${a.nome} (${val})"
+                      aria-label="Rolar ${a.nome} (${val})"
+                    >${val}</button>`
               }
             </div>
           `;
@@ -501,7 +509,14 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
     });
   });
 
-  // Campos numéricos de defesa
+  // Campo Equip. sincronizado com itens equipados (salva apenas o delta manual)
+  root.querySelector('[data-equip-total]')?.addEventListener('change', async (e) => {
+    const desiredTotal = Number(e.target.value) || 0;
+    const manualDelta = desiredTotal - (combate.bonusProtecoesEquipadas || 0);
+    await saveAgentPatch({ defesa_equip: manualDelta });
+  });
+
+  // Campos numéricos de defesa (Outros)
   root.querySelectorAll('[data-num-field]').forEach((el) => {
     el.addEventListener('change', async () => {
       await saveAgentPatch({ [el.dataset.numField]: Number(el.value) || 0 });
@@ -617,9 +632,13 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
     }
   });
 
-  // Modal de URL do avatar
+  // Modal de imagem/upload do avatar
   root.querySelector('#btn-edit-portrait')?.addEventListener('click', () => {
-    openPortraitModal(agente, saveAgentPatch);
+    openPortraitPickerModal({
+      currentUrl: agente.portrait_url || '',
+      agentName: agente.nome,
+      onSave: (portrait_url) => saveAgentPatch({ portrait_url }),
+    });
   });
 
   // Exportar JSON da ficha
@@ -629,10 +648,12 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
     const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
+    const filename = `kaiser-op-${(agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.json`;
     a.href = url;
-    a.download = `kaiser-op-${(agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.json`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+    showNoticeToast('Ficha exportada', `Arquivo ${filename} baixado com sucesso.`);
   });
 
   // Rolagem de perícias
@@ -819,32 +840,6 @@ function openBonusModal(agente, saveAgentPatch) {
           pe_max_extra: Number(fd.get('pe_max_extra') || 0),
           deslocamento_m: Number(fd.get('deslocamento_m') || 9),
         });
-      });
-    },
-  });
-}
-
-function openPortraitModal(agente, saveAgentPatch) {
-  openModal({
-    title: 'Imagem do Agente (Portrait)',
-    bodyHtml: `
-      <form id="portrait-form" class="form-grid">
-        <div class="form-group full">
-          <label class="form-label">URL da Imagem</label>
-          <input name="portrait_url" type="url" value="${escapeHtml(agente.portrait_url || '')}" placeholder="https://..." />
-        </div>
-      </form>
-    `,
-    footerHtml: `
-      <button type="button" class="btn btn-outline" data-close-modal>Cancelar</button>
-      <button type="submit" form="portrait-form" class="btn btn-primary">Salvar Imagem</button>
-    `,
-    onMount: (el) => {
-      el.querySelector('#portrait-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        closeModal();
-        await saveAgentPatch({ portrait_url: String(fd.get('portrait_url') || '').trim() });
       });
     },
   });

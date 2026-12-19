@@ -1,11 +1,35 @@
 /**
- * Aba 1 — COMBATE (Filtro, rolador livre, lista e CRUD de ataques)
+ * Aba 1 — COMBATE (Filtro, rolador livre, lista e CRUD de ataques com D20 SVG)
  */
 
 import { PERICIAS_LIST, calcPericiaTotal } from '../rules/ordem-v13.js';
 import { rollFormula, rollOrdemTest } from '../services/dice.js';
 import { repository } from '../services/repository.js';
 import { closeModal, escapeHtml, openModal } from '../utils/modal.js';
+
+export const D20_SVG = `
+  <svg class="d20-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+    <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" />
+    <polygon points="12,6.2 17.6,15.4 6.4,15.4" />
+    <line x1="12" y1="2" x2="12" y2="6.2" />
+    <line x1="21" y1="7" x2="17.6" y2="15.4" />
+    <line x1="3" y1="7" x2="6.4" y2="15.4" />
+    <line x1="12" y1="22" x2="17.6" y2="15.4" />
+    <line x1="12" y1="22" x2="6.4" y2="15.4" />
+    <line x1="21" y1="17" x2="17.6" y2="15.4" />
+    <line x1="3" y1="17" x2="6.4" y2="15.4" />
+    <line x1="12" y1="6.2" x2="21" y2="7" />
+    <line x1="12" y1="6.2" x2="3" y2="7" />
+  </svg>
+`;
+
+const ARMA_ALCANCES = [
+  { value: '-', label: '- (Corpo a corpo)' },
+  { value: 'Curto', label: 'Curto' },
+  { value: 'Médio', label: 'Médio' },
+  { value: 'Longo', label: 'Longo' },
+  { value: 'Extremo', label: 'Extremo' },
+];
 
 export function renderCombateTab(container, ctx) {
   const { agente, ataques, combate, refresh } = ctx;
@@ -24,7 +48,7 @@ export function renderCombateTab(container, ctx) {
         placeholder="Rolar dados (ex: 2d6+4, 1d20+5)..."
         aria-label="Fórmula de rolagem livre"
       />
-      <button type="submit" class="btn btn-outline btn-sm" title="Rolar fórmula">🎲 Rolar</button>
+      <button type="submit" class="d20-btn" title="Rolar fórmula" aria-label="Rolar dados">${D20_SVG}</button>
     </form>
 
     <div id="attacks-list"></div>
@@ -43,7 +67,7 @@ export function renderCombateTab(container, ctx) {
       listEl.innerHTML = `
         <div class="empty-state">
           <strong>${ataques.length ? 'Nenhum ataque encontrado.' : 'Nenhum ataque cadastrado.'}</strong>
-          <p>Clique em "+ Novo Ataque" ou equipe uma arma na aba Inventário.</p>
+          <p>Clique em "+ Novo Ataque" ou marque o checkbox de equipado de uma arma na aba Inventário.</p>
         </div>
       `;
       return;
@@ -66,31 +90,36 @@ export function renderCombateTab(container, ctx) {
           <div class="item-card" data-atk-id="${escapeHtml(atk.id)}">
             <div class="item-card-header" data-toggle-card>
               <div class="item-card-title-wrap">
-                <span class="item-chevron">▼</span>
-                <div>
+                <span class="item-chevron">⌄</span>
+                <div style="min-width:0">
                   <div class="item-card-title">${escapeHtml(atk.nome)}</div>
                   <div class="item-card-sub">
-                    <span>Teste: <strong>+${totalAtkBonus}</strong></span>
                     <span>Dano: <strong>${escapeHtml(danoDisplay)}</strong></span>
                     <span>Crítico: <strong>${escapeHtml(critDisplay)}</strong></span>
+                    <span>Teste: <strong>${totalAtkBonus >= 0 ? '+' + totalAtkBonus : totalAtkBonus}</strong></span>
                   </div>
                 </div>
               </div>
-              <div style="display:flex; gap:4px" onclick="event.stopPropagation()">
-                <button type="button" class="btn btn-outline btn-sm" data-roll-atk title="Rolar teste de ataque">⚔ Atacar</button>
-                <button type="button" class="btn btn-primary btn-sm" data-roll-dmg title="Rolar dano">🎲 Dano</button>
-              </div>
+              <button
+                type="button"
+                class="d20-btn"
+                data-roll-atk
+                title="Rolar ataque e dano de ${escapeHtml(atk.nome)}"
+                aria-label="Rolar ${escapeHtml(atk.nome)}"
+                onclick="event.stopPropagation()"
+              >${D20_SVG}</button>
             </div>
             <div class="item-card-body">
-              <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:8px; font-size:12px">
-                <span><strong>Perícia:</strong> ${escapeHtml(periciaMeta.nome)}</span>
-                <span><strong>Tipo:</strong> ${escapeHtml(atk.tipo_dano || '—')}</span>
-                <span><strong>Alcance:</strong> ${escapeHtml(atk.alcance || '-')}</span>
+              <div class="inv-detail-grid">
+                <span><span class="catalog-meta-label">Perícia:</span> ${escapeHtml(periciaMeta.nome)}</span>
+                <span><span class="catalog-meta-label">Tipo:</span> ${escapeHtml(atk.tipo_dano || '—')}</span>
+                <span><span class="catalog-meta-label">Alcance:</span> ${escapeHtml(atk.alcance || '-')}</span>
               </div>
-              ${atk.descricao ? `<p style="margin:0">${escapeHtml(atk.descricao)}</p>` : ''}
+              ${atk.descricao ? `<p style="margin:0; white-space:pre-line">${escapeHtml(atk.descricao)}</p>` : ''}
               <div class="item-card-actions">
                 <button type="button" class="btn-danger-text" data-del-atk>Remover</button>
-                <div style="display:flex; gap:6px">
+                <div style="display:flex; gap:6px; flex-wrap:wrap">
+                  <button type="button" class="btn-accent-text" data-roll-dmg>Rolar Dano</button>
                   <button type="button" class="btn-accent-text" data-roll-crit>Rolar Crítico</button>
                   <button type="button" class="btn-accent-text" data-edit-atk>Editar</button>
                 </div>
@@ -118,15 +147,29 @@ export function renderCombateTab(container, ctx) {
         ? Number(agente.atributos?.[atk.atributo_dano] ?? 0)
         : 0;
 
+      const buildDanoFormula = () =>
+        attrDanoVal
+          ? `${atk.dano || '1d4'}${attrDanoVal > 0 ? '+' + attrDanoVal : attrDanoVal}`
+          : atk.dano || '1d4';
+
+      // Clique no D20 do card: rola o Teste de Ataque + Dano (ou Crítico se cair na margem!)
       card.querySelector('[data-roll-atk]')?.addEventListener('click', () => {
-        rollOrdemTest(`Ataque: ${atk.nome}`, attrVal, totalAtkBonus);
+        const res = rollOrdemTest(`Ataque: ${atk.nome}`, attrVal, totalAtkBonus);
+        const margem = Number(atk.critico_margem) || 20;
+        if (res.chosen >= margem) {
+          const mult = Number(atk.critico_multiplicador) || 2;
+          const baseCrit = String(atk.dano || '1d4').replace(/(\d+)d(\d+)/gi, (_, c, s) => `${Number(c) * mult}d${s}`);
+          const critFormula = attrDanoVal
+            ? `${baseCrit}${attrDanoVal > 0 ? '+' + attrDanoVal : attrDanoVal}`
+            : baseCrit;
+          rollFormula(`Dano Crítico (x${mult}): ${atk.nome}`, critFormula);
+        } else {
+          rollFormula(`Dano: ${atk.nome}`, buildDanoFormula());
+        }
       });
 
       card.querySelector('[data-roll-dmg]')?.addEventListener('click', () => {
-        const formula = attrDanoVal
-          ? `${atk.dano || '1d4'}${attrDanoVal > 0 ? '+' + attrDanoVal : attrDanoVal}`
-          : atk.dano || '1d4';
-        rollFormula(`Dano: ${atk.nome}`, formula);
+        rollFormula(`Dano: ${atk.nome}`, buildDanoFormula());
       });
 
       card.querySelector('[data-roll-crit]')?.addEventListener('click', () => {
@@ -201,6 +244,11 @@ function openAttackModal(agenteId, existing, refresh) {
     .map((o) => `<option value="${o.val}" ${atk.atributo_dano === o.val ? 'selected' : ''}>${o.label}</option>`)
     .join('');
 
+  const curAlcance = String(atk.alcance || '-').toLowerCase();
+  const alcanceOpts = ARMA_ALCANCES.map(
+    (o) => `<option value="${o.value}" ${o.value.toLowerCase() === curAlcance ? 'selected' : ''}>${o.label}</option>`
+  ).join('');
+
   openModal({
     title: existing ? 'Editar Ataque' : 'Novo Ataque',
     bodyHtml: `
@@ -239,7 +287,7 @@ function openAttackModal(agenteId, existing, refresh) {
         </div>
         <div class="form-group">
           <label class="form-label">Alcance</label>
-          <input name="alcance" type="text" value="${escapeHtml(atk.alcance)}" placeholder="-, Curto, Médio..." />
+          <select name="alcance">${alcanceOpts}</select>
         </div>
         <div class="form-group full">
           <label class="form-label">Observações</label>
@@ -264,7 +312,7 @@ function openAttackModal(agenteId, existing, refresh) {
           critico_margem: Number(fd.get('critico_margem') || 20),
           critico_multiplicador: Number(fd.get('critico_multiplicador') || 2),
           tipo_dano: String(fd.get('tipo_dano') || '').trim(),
-          alcance: String(fd.get('alcance') || '-').trim(),
+          alcance: String(fd.get('alcance') || '-'),
           descricao: String(fd.get('descricao') || '').trim(),
         };
 

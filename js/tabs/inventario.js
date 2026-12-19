@@ -4,7 +4,47 @@
 
 import { calcPatente } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
+import { showNoticeToast } from '../utils/image.js';
 import { closeModal, escapeHtml, openModal } from '../utils/modal.js';
+
+const ARMA_ALCANCES = [
+  { value: '-', label: '- (Corpo a corpo)' },
+  { value: 'Curto', label: 'Curto' },
+  { value: 'Médio', label: 'Médio' },
+  { value: 'Longo', label: 'Longo' },
+  { value: 'Extremo', label: 'Extremo' },
+];
+
+async function syncWeaponWithCombate(agenteId, item, equipado) {
+  if (!item || item.tipo !== 'arma') return;
+  const ataques = await repository.listAtaques(agenteId);
+  const linked = ataques.find((a) => a.source_item_id === item.id);
+
+  if (equipado) {
+    const attackPayload = {
+      source_item_id: item.id,
+      nome: item.nome,
+      dano: item.detalhes?.dano || '1d6',
+      critico_margem: Number(item.detalhes?.critico_margem) || 20,
+      critico_multiplicador: Number(item.detalhes?.critico_multiplicador) || 2,
+      ataque_bonus: 0,
+      tipo_dano: item.detalhes?.tipo_dano || '',
+      alcance: item.detalhes?.alcance || '-',
+      pericia: item.detalhes?.pericia || 'luta',
+      atributo_dano: item.detalhes?.atributo_dano || 'for',
+      descricao: item.descricao || '',
+    };
+    if (linked) {
+      await repository.updateAtaque(linked.id, attackPayload);
+    } else {
+      await repository.createAtaque(agenteId, attackPayload);
+      showNoticeToast('Arma equipada', `"${item.nome}" adicionada à aba Combate.`);
+    }
+  } else if (linked) {
+    await repository.deleteAtaque(linked.id);
+    showNoticeToast('Arma desequipada', `"${item.nome}" removida da aba Combate.`);
+  }
+}
 
 const ROMAN = ['0', 'I', 'II', 'III', 'IV'];
 const TIPO_LABELS = {
@@ -136,12 +176,37 @@ export function renderInventarioTab(container, ctx) {
         subInfo.push(`Cat. ${ROMAN[item.categoria] ?? '0'}`);
         subInfo.push(`${item.espacos ?? 1} esp.`);
 
+        const detailParts = [];
+        detailParts.push(`<span><span class="catalog-meta-label">Categoria:</span> ${ROMAN[item.categoria] ?? '0'}</span>`);
+        if (item.detalhes?.dano) {
+          detailParts.push(`<span><span class="catalog-meta-label">Dano:</span> ${escapeHtml(item.detalhes.dano)}</span>`);
+        }
+        if (item.detalhes?.critico_margem || item.detalhes?.critico_multiplicador) {
+          const m = item.detalhes.critico_margem;
+          const x = item.detalhes.critico_multiplicador;
+          const critTxt = m && m < 20 ? `${m}/x${x || 2}` : `x${x || 2}`;
+          detailParts.push(`<span><span class="catalog-meta-label">Crítico:</span> ${escapeHtml(critTxt)}</span>`);
+        }
+        if (item.detalhes?.alcance && item.detalhes.alcance !== '-') {
+          detailParts.push(`<span><span class="catalog-meta-label">Alcance:</span> ${escapeHtml(item.detalhes.alcance)}</span>`);
+        }
+        if (item.detalhes?.tipo_dano) {
+          detailParts.push(`<span><span class="catalog-meta-label">Tipo:</span> ${escapeHtml(item.detalhes.tipo_dano)}</span>`);
+        }
+        if (item.detalhes?.defesa) {
+          detailParts.push(`<span><span class="catalog-meta-label">Defesa:</span> +${Number(item.detalhes.defesa)}</span>`);
+        }
+        detailParts.push(`<span><span class="catalog-meta-label">Espaços:</span> ${item.espacos ?? 1}</span>`);
+        if (item.detalhes?.municao) {
+          detailParts.push(`<span><span class="catalog-meta-label">Munição:</span> ${escapeHtml(item.detalhes.municao)}</span>`);
+        }
+
         return `
           <div class="item-card" data-item-id="${escapeHtml(item.id)}">
             <div class="item-card-header" data-toggle-card>
               <div class="item-card-title-wrap">
-                <span class="item-chevron">▼</span>
-                <div>
+                <span class="item-chevron">⌄</span>
+                <div style="min-width:0">
                   <div class="item-card-title">${escapeHtml(item.nome)}</div>
                   <div class="item-card-sub">${subInfo.map((s) => `<span>${s}</span>`).join('')}</div>
                 </div>
@@ -151,8 +216,9 @@ export function renderInventarioTab(container, ctx) {
               </label>
             </div>
             <div class="item-card-body">
-              ${item.subtipo ? `<div style="font-style:italic; color:var(--color-text-muted); margin-bottom:6px">${escapeHtml(item.subtipo)}</div>` : ''}
-              <p style="margin:0; white-space:pre-line">${escapeHtml(item.descricao || 'Sem descrição.')}</p>
+              ${item.subtipo ? `<div style="font-style:italic; color:var(--color-text-muted); margin-bottom:8px; font-size:12px">${escapeHtml(item.subtipo)}</div>` : ''}
+              <div class="inv-detail-grid">${detailParts.join('')}</div>
+              <p style="margin:0; white-space:pre-line; line-height:1.55">${escapeHtml(item.descricao || 'Sem descrição.')}</p>
               <div class="item-card-actions">
                 <button type="button" class="btn-danger-text" data-del-item>Remover</button>
                 <div style="display:flex; gap:6px">
@@ -175,24 +241,15 @@ export function renderInventarioTab(container, ctx) {
       if (!item) return;
 
       card.querySelector('[data-equip]')?.addEventListener('change', async (e) => {
-        await repository.updateItem(item.id, { equipado: e.target.checked });
+        const checked = e.target.checked;
+        const updated = await repository.updateItem(item.id, { equipado: checked });
+        await syncWeaponWithCombate(agente.id, updated || item, checked);
         await refresh();
       });
 
       card.querySelector('[data-to-attack]')?.addEventListener('click', async () => {
-        await repository.createAtaque(agente.id, {
-          nome: item.nome,
-          dano: item.detalhes?.dano || '1d6',
-          critico_margem: Number(item.detalhes?.critico_margem) || 20,
-          critico_multiplicador: Number(item.detalhes?.critico_multiplicador) || 2,
-          ataque_bonus: 0,
-          tipo_dano: item.detalhes?.tipo_dano || '',
-          alcance: item.detalhes?.alcance || '-',
-          pericia: item.detalhes?.pericia || 'luta',
-          atributo_dano: item.detalhes?.atributo_dano || 'for',
-          descricao: item.descricao || '',
-        });
-        alert(`"${item.nome}" adicionado à aba Combate!`);
+        const updated = await repository.updateItem(item.id, { equipado: true });
+        await syncWeaponWithCombate(agente.id, updated || item, true);
         await refresh();
       });
 
@@ -202,6 +259,7 @@ export function renderInventarioTab(container, ctx) {
 
       card.querySelector('[data-del-item]')?.addEventListener('click', async () => {
         if (confirm(`Remover "${item.nome}" do inventário?`)) {
+          await syncWeaponWithCombate(agente.id, item, false);
           await repository.deleteItem(item.id);
           await refresh();
         }
@@ -356,9 +414,11 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
           btn.addEventListener('click', async () => {
             const chosen = items[Number(btn.dataset.addIdx)];
             if (!chosen) return;
-            const { id: _id, agente_id: _aid, ...clean } = chosen;
-            await repository.createItem(agenteId, { ...clean, equipado: false });
+            const { id: _id, agente_id: _aid, ...clean } = structuredClone(chosen);
+            const created = await repository.createItem(agenteId, { ...clean, equipado: false });
+            agentItens = [...agentItens, created];
             btn.textContent = '✓';
+            showNoticeToast('Item adicionado', `"${created.nome}" foi adicionado ao inventário.`);
             setTimeout(() => { btn.textContent = '+'; }, 900);
             await refresh();
           });
@@ -444,16 +504,29 @@ function openItemModal(agenteId, tipoDefault, existing, refresh) {
           </div>
           <div class="form-group">
             <label class="form-label">Crítico (Margem)</label>
-            <input name="critico_margem" type="number" value="${Number(item.detalhes?.critico_margem || 20)}" />
+            <input name="critico_margem" type="number" min="1" max="20" value="${Number(item.detalhes?.critico_margem || 20)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Multiplicador Crítico (x)</label>
+            <input name="critico_multiplicador" type="number" min="2" max="6" value="${Number(item.detalhes?.critico_multiplicador || 2)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Alcance</label>
+            <select name="alcance">
+              ${ARMA_ALCANCES.map(
+                (o) =>
+                  `<option value="${o.value}" ${o.value.toLowerCase() === String(item.detalhes?.alcance || '-').toLowerCase() ? 'selected' : ''}>${o.label}</option>`
+              ).join('')}
+            </select>
           </div>`
             : ''
         }
         ${
-          item.tipo === 'protecao'
+          item.tipo === 'protecao' || item.tipo === 'amaldicoado' || item.tipo === 'geral'
             ? `
           <div class="form-group full">
-            <label class="form-label">Bônus de Defesa (somado quando equipado)</label>
-            <input name="defesa" type="number" value="${Number(item.detalhes?.defesa || 5)}" />
+            <label class="form-label">Bônus de Defesa (somado em Equip. quando equipado)</label>
+            <input name="defesa" type="number" min="0" value="${Number(item.detalhes?.defesa ?? (item.tipo === 'protecao' ? 5 : 0))}" />
           </div>`
             : ''
         }
@@ -475,6 +548,8 @@ function openItemModal(agenteId, tipoDefault, existing, refresh) {
         const detalhes = { ...(item.detalhes || {}) };
         if (fd.has('dano')) detalhes.dano = String(fd.get('dano') || '').trim();
         if (fd.has('critico_margem')) detalhes.critico_margem = Number(fd.get('critico_margem') || 20);
+        if (fd.has('critico_multiplicador')) detalhes.critico_multiplicador = Number(fd.get('critico_multiplicador') || 2);
+        if (fd.has('alcance')) detalhes.alcance = String(fd.get('alcance') || '-');
         if (fd.has('defesa')) detalhes.defesa = Number(fd.get('defesa') || 0);
 
         const payload = {
@@ -489,7 +564,10 @@ function openItemModal(agenteId, tipoDefault, existing, refresh) {
         };
 
         if (existing) {
-          await repository.updateItem(existing.id, payload);
+          const updated = await repository.updateItem(existing.id, payload);
+          if (updated?.equipado && updated?.tipo === 'arma') {
+            await syncWeaponWithCombate(agenteId, updated, true);
+          }
         } else {
           await repository.createItem(agenteId, payload);
         }

@@ -86,7 +86,18 @@ export function showRollToast({ label, total, detail, natural = null }) {
 
   toast.innerHTML = `
     <div class="roll-toast-head">
-      <span class="roll-toast-title"></span>
+      <span class="roll-toast-title" style="display:inline-flex; align-items:center; gap:6px">
+        <svg class="d20-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" />
+          <polygon points="12,6.2 17.6,15.4 6.4,15.4" />
+          <line x1="12" y1="2" x2="12" y2="6.2" />
+          <line x1="21" y1="7" x2="17.6" y2="15.4" />
+          <line x1="3" y1="7" x2="6.4" y2="15.4" />
+          <line x1="12" y1="22" x2="17.6" y2="15.4" />
+          <line x1="12" y1="22" x2="6.4" y2="15.4" />
+        </svg>
+        <span class="roll-toast-label"></span>
+      </span>
       ${natBadge}
     </div>
     <div class="roll-toast-body">
@@ -95,7 +106,7 @@ export function showRollToast({ label, total, detail, natural = null }) {
     </div>
   `;
 
-  toast.querySelector('.roll-toast-title').textContent = label;
+  toast.querySelector('.roll-toast-label').textContent = label;
   toast.querySelector('.roll-toast-total').textContent = String(total);
   toast.querySelector('.roll-toast-detail').textContent = detail;
 

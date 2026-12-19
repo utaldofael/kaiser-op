@@ -6,6 +6,9 @@ import { RITUAL_CUSTO_PE, calcDtRituais } from '../rules/ordem-v13.js';
 import { rollFormula } from '../services/dice.js';
 import { repository } from '../services/repository.js';
 import { closeModal, escapeHtml, openModal } from '../utils/modal.js';
+import { D20_SVG } from './combate.js';
+
+const D20_SVG_SM = D20_SVG.replace('class="d20-icon"', 'class="d20-icon-sm"');
 
 let rituaisCatalog = null;
 
@@ -68,7 +71,7 @@ export function renderRituaisTab(container, ctx) {
               </div>
               ${
                 rit.dados_base
-                  ? `<button type="button" class="btn btn-primary btn-sm" data-roll-rit="base" onclick="event.stopPropagation()">🎲 ${escapeHtml(rit.dados_base)}</button>`
+                  ? `<button type="button" class="d20-pill-btn" data-roll-rit="base" title="Rolar ${escapeHtml(rit.dados_base)}" onclick="event.stopPropagation()">${D20_SVG_SM}<span>${escapeHtml(rit.dados_base)}</span></button>`
                   : ''
               }
             </div>
@@ -83,8 +86,8 @@ export function renderRituaisTab(container, ctx) {
               ${
                 rit.dados_discente || rit.dados_verdadeiro
                   ? `<div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap">
-                      ${rit.dados_discente ? `<button type="button" class="btn btn-outline btn-sm" data-roll-rit="discente">🎲 Discente (${escapeHtml(rit.dados_discente)})</button>` : ''}
-                      ${rit.dados_verdadeiro ? `<button type="button" class="btn btn-outline btn-sm" data-roll-rit="verdadeiro">🎲 Verdadeiro (${escapeHtml(rit.dados_verdadeiro)})</button>` : ''}
+                      ${rit.dados_discente ? `<button type="button" class="d20-pill-btn" data-roll-rit="discente">${D20_SVG_SM}<span>Discente (${escapeHtml(rit.dados_discente)})</span></button>` : ''}
+                      ${rit.dados_verdadeiro ? `<button type="button" class="d20-pill-btn" data-roll-rit="verdadeiro">${D20_SVG_SM}<span>Verdadeiro (${escapeHtml(rit.dados_verdadeiro)})</span></button>` : ''}
                     </div>`
                   : ''
               }
@@ -312,6 +315,11 @@ function openRitualModal(agenteId, existing, refresh) {
     descricao: '',
   };
 
+  const EXECUCOES = ['Padrão', 'Movimento', 'Completa', 'Reação', 'Livre'];
+  const ALCANCES = ['Pessoal', 'Toque', 'Curto', 'Médio', 'Longo', 'Extremo', 'Ilimitado'];
+  const curExec = String(rit.execucao || 'Padrão').toLowerCase();
+  const curAlc = String(rit.alcance || 'Curto').toLowerCase();
+
   openModal({
     title: existing ? 'Editar Ritual' : 'Novo Ritual',
     bodyHtml: `
@@ -338,11 +346,15 @@ function openRitualModal(agenteId, existing, refresh) {
         </div>
         <div class="form-group">
           <label class="form-label">Execução</label>
-          <input name="execucao" type="text" value="${escapeHtml(rit.execucao)}" />
+          <select name="execucao">
+            ${EXECUCOES.map((opt) => `<option value="${opt}" ${opt.toLowerCase() === curExec ? 'selected' : ''}>${opt}</option>`).join('')}
+          </select>
         </div>
         <div class="form-group">
           <label class="form-label">Alcance</label>
-          <input name="alcance" type="text" value="${escapeHtml(rit.alcance)}" />
+          <select name="alcance">
+            ${ALCANCES.map((opt) => `<option value="${opt}" ${opt.toLowerCase() === curAlc ? 'selected' : ''}>${opt}</option>`).join('')}
+          </select>
         </div>
         <div class="form-group">
           <label class="form-label">Alvo / Área</label>
