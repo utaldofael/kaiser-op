@@ -1,12 +1,74 @@
 [
   {
-    "nome": "Faca",
+    "nome": "Acha",
     "tipo": "arma",
-    "subtipo": "Armas Simples - Corpo a Corpo - Leve",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "1d12",
+      "critico_margem": 20,
+      "critico_multiplicador": 3,
+      "alcance": "-",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Um machado grande e pesado, usado no corte de árvores largas."
+  },
+  {
+    "nome": "Arco",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Disparo - Duas Mãos",
     "categoria": 0,
-    "espacos": 1,
-    "detalhes": { "dano": "1d4", "critico_margem": 19, "critico_multiplicador": 2, "alcance": "Curto", "tipo_dano": "Corte", "pericia": "luta", "atributo_dano": "for" },
-    "descricao": "Uma lâmina afiada, como uma navalha, faca de cozinha ou canivete. É uma arma ágil e pode ser arremessada."
+    "espacos": 2,
+    "detalhes": {
+      "dano": "1d6",
+      "critico_margem": 20,
+      "critico_multiplicador": 3,
+      "alcance": "Médio",
+      "tipo_dano": "Perfuração",
+      "municao": "Flechas",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Um arco e flecha comum, próprio para tiro ao alvo."
+  },
+  {
+    "nome": "Arco Composto",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Disparo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "1d10",
+      "critico_margem": 20,
+      "critico_multiplicador": 3,
+      "alcance": "Médio",
+      "tipo_dano": "Perfuração",
+      "municao": "Flechas",
+      "pericia": "pontaria",
+      "atributo_dano": "for"
+    },
+    "descricao": "Este arco moderno usa materiais de alta tensão e um sistema de roldanas para gerar mais pressão. Ao contrário de outras armas de disparo, permite que você aplique seu valor de Força às rolagens de dano."
+  },
+  {
+    "nome": "Balestra",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Disparo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "1d12",
+      "critico_margem": 19,
+      "critico_multiplicador": 2,
+      "alcance": "Médio",
+      "tipo_dano": "Perfuração",
+      "municao": "Flechas",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Uma besta pesada, capaz de disparos poderosos. Exige uma ação de movimento para ser recarregada a cada disparo."
   },
   {
     "nome": "Bastão",
@@ -14,44 +76,120 @@
     "subtipo": "Armas Simples - Corpo a Corpo - Uma Mão",
     "categoria": 0,
     "espacos": 1,
-    "detalhes": { "dano": "1d6", "critico_margem": 20, "critico_multiplicador": 2, "alcance": "-", "tipo_dano": "Impacto", "pericia": "luta", "atributo_dano": "for" },
-    "descricao": "Um cilindro de madeira maciça ou metal, como um taco de beisebol ou cassetete. Pode ser empunhado com uma mão (1d6) ou duas mãos (1d8)."
+    "detalhes": {
+      "dano": "1d6",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Impacto",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Um cilindro de madeira maciça. Pode ser um taco de beisebol, um cassetete da polícia, uma tonfa ou apenas uma clava envolta em pregos ou arame farpado. Você pode empunhar um bastão com uma mão (dano 1d6) ou com as duas (dano 1d8)."
   },
   {
-    "nome": "Revólver",
+    "nome": "Bazuca",
     "tipo": "arma",
-    "subtipo": "Armas Simples - Fogo - Leve",
+    "subtipo": "Armas Pesadas - Fogo - Duas Mãos",
+    "categoria": 3,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "10d8",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "Médio",
+      "tipo_dano": "Impacto",
+      "municao": "Foguete",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Este lança-foguetes causa seu dano no alvo atingido e em todos os seres num raio de 3m; esses seres (mas não o alvo atingido diretamente) têm direito a um teste de Reflexos (DT Agi) para reduzir o dano à metade. Exige uma ação de movimento para ser recarregada a cada disparo."
+  },
+  {
+    "nome": "Besta",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Disparo - Duas Mãos",
+    "categoria": 0,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "1d8",
+      "critico_margem": 19,
+      "critico_multiplicador": 2,
+      "alcance": "Médio",
+      "tipo_dano": "Perfuração",
+      "municao": "Flechas",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Esta arma da antiguidade exige uma ação de movimento para ser recarregada a cada disparo."
+  },
+  {
+    "nome": "Cajado",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Corpo a Corpo - Duas Mãos",
+    "categoria": 0,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "1d6",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Impacto",
+      "pericia": "luta",
+      "atributo_dano": "agi"
+    },
+    "descricao": "Um cabo de madeira ou barra de ferro longos. Inclui o bo usado em artes marciais. É uma arma ágil (dano 1d6/1d6). Além disso, pode ser usado com Combater com Duas Armas para fazer ataques adicionais, como se fosse uma arma de uma mão e uma arma leve."
+  },
+  {
+    "nome": "Coronhada",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Corpo a Corpo - Leve",
+    "categoria": 0,
+    "espacos": 0,
+    "detalhes": {
+      "dano": "1d4",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Impacto",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Você pode usar uma arma de fogo como uma arma corpo a corpo. O dano é 1d4 de impacto para armas de fogo leves e de uma mão (como pistolas) e 1d6 para armas de fogo de duas mãos (como fuzis)."
+  },
+  {
+    "nome": "Corrente",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Uma Mão",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d8",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Impacto",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Um pedaço de corrente grossa pode ser usado como uma arma bastante efetiva. A corrente fornece +2 em testes para desarmar e derrubar."
+  },
+  {
+    "nome": "Espada",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Uma Mão",
     "categoria": 1,
     "espacos": 1,
-    "detalhes": { "dano": "2d6", "critico_margem": 19, "critico_multiplicador": 3, "alcance": "Curto", "tipo_dano": "Balístico", "municao": "Balas Curtas", "pericia": "pontaria", "atributo_dano": "nenhum" },
-    "descricao": "A arma de fogo mais comum e confiável. Usa balas curtas."
-  },
-  {
-    "nome": "Pistola",
-    "tipo": "arma",
-    "subtipo": "Armas Táticas - Fogo - Leve",
-    "categoria": 1,
-    "espacos": 1,
-    "detalhes": { "dano": "1d12", "critico_margem": 18, "critico_multiplicador": 2, "alcance": "Curto", "tipo_dano": "Balístico", "municao": "Balas Curtas", "pericia": "pontaria", "atributo_dano": "nenhum" },
-    "descricao": "Uma arma de mão semiautomática comum entre policiais e soldados. Usa balas curtas."
-  },
-  {
-    "nome": "Katana",
-    "tipo": "arma",
-    "subtipo": "Armas Táticas - Corpo a Corpo - Duas Mãos",
-    "categoria": 1,
-    "espacos": 2,
-    "detalhes": { "dano": "1d10", "critico_margem": 19, "critico_multiplicador": 2, "alcance": "-", "tipo_dano": "Corte", "pericia": "luta", "atributo_dano": "agi" },
-    "descricao": "Originária do Japão, esta espada longa e levemente curvada transcendeu os séculos. É uma arma ágil. Se você for veterano em Luta, pode usá-la como uma arma de uma mão."
-  },
-  {
-    "nome": "Fuzil de Assalto",
-    "tipo": "arma",
-    "subtipo": "Armas Táticas - Fogo - Duas Mãos",
-    "categoria": 2,
-    "espacos": 2,
-    "detalhes": { "dano": "2d10", "critico_margem": 19, "critico_multiplicador": 3, "alcance": "Médio", "tipo_dano": "Balístico", "municao": "Balas Longas", "pericia": "pontaria", "atributo_dano": "nenhum" },
-    "descricao": "Arma de fogo padrão da maioria dos exércitos modernos, capaz de disparar rajadas automáticas. Usa balas longas."
+    "detalhes": {
+      "dano": "1d8",
+      "critico_margem": 19,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Uma arma medieval, como uma espada longa dos cavaleiros europeus ou uma cimitarra sarracena. Você pode empunhar uma espada com uma mão (dano 1d8) ou com as duas (dano 1d10)."
   },
   {
     "nome": "Espingarda",
@@ -59,8 +197,416 @@
     "subtipo": "Armas Táticas - Fogo - Duas Mãos",
     "categoria": 1,
     "espacos": 2,
-    "detalhes": { "dano": "4d6", "critico_margem": 20, "critico_multiplicador": 3, "alcance": "Curto", "tipo_dano": "Balístico", "municao": "Cartuchos", "pericia": "pontaria", "atributo_dano": "nenhum" },
-    "descricao": "Arma de fogo longa e com cano liso. Causa apenas metade do dano em alcance médio ou maior. Usa cartuchos."
+    "detalhes": {
+      "dano": "4d6",
+      "critico_margem": 20,
+      "critico_multiplicador": 3,
+      "alcance": "Curto",
+      "tipo_dano": "Balístico",
+      "municao": "Cartuchos",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Arma de fogo longa e com cano liso. A espingarda causa apenas metade do dano em alcance médio ou maior."
+  },
+  {
+    "nome": "Faca",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Corpo a Corpo - Leve",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d4",
+      "critico_margem": 19,
+      "critico_multiplicador": 2,
+      "alcance": "Curto",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "agi"
+    },
+    "descricao": "Uma lâmina afiada, como uma navalha, uma faca de churrasco ou uma faca militar (facas de cozinha pequenas causam apenas 1d3 pontos de dano). É uma arma ágil e pode ser arremessada."
+  },
+  {
+    "nome": "Florete",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Uma Mão",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d6",
+      "critico_margem": 18,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "agi"
+    },
+    "descricao": "Esta espada de lâmina fina e comprida é usada por esgrimistas. É uma arma ágil."
+  },
+  {
+    "nome": "Fuzil de Assalto",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Fogo - Duas Mãos",
+    "categoria": 2,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "2d10",
+      "critico_margem": 19,
+      "critico_multiplicador": 3,
+      "alcance": "Médio",
+      "tipo_dano": "Balístico",
+      "municao": "Balas Longas",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "A arma de fogo padrão da maioria dos exércitos modernos. É uma arma automática."
+  },
+  {
+    "nome": "Fuzil de Caça",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Fogo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "2d8",
+      "critico_margem": 19,
+      "critico_multiplicador": 3,
+      "alcance": "Médio",
+      "tipo_dano": "Balístico",
+      "municao": "Balas Longas",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Esta arma de fogo é bastante popular entre fazendeiros, caçadores e atiradores esportistas."
+  },
+  {
+    "nome": "Fuzil de Precisão",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Fogo - Duas Mãos",
+    "categoria": 3,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "2d10",
+      "critico_margem": 19,
+      "critico_multiplicador": 3,
+      "alcance": "Longo",
+      "tipo_dano": "Balístico",
+      "municao": "Balas Longas",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Esta arma de fogo de uso militar é projetada para disparos longos e precisos. Se for veterano em Pontaria e mirar com um fuzil de precisão, você recebe +5 na margem de ameaça de seu ataque."
+  },
+  {
+    "nome": "Gadanho",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "2d4",
+      "critico_margem": 20,
+      "critico_multiplicador": 4,
+      "alcance": "-",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Uma ferramenta agrícola, o gadanho é uma versão maior da foice, para uso com as duas mãos. Foi criada para ceifar cereais, mas também pode ceifar vidas."
+  },
+  {
+    "nome": "Katana",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "1d10",
+      "critico_margem": 19,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "agi"
+    },
+    "descricao": "Originária do Japão, esta espada longa e levemente curvada transcendeu os séculos. É uma arma ágil. Se você for veterano em Luta pode usá-la como uma arma de uma mão."
+  },
+  {
+    "nome": "Lança",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Corpo a Corpo - Uma Mão",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d6",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "Curto",
+      "tipo_dano": "Perfuração",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Uma haste de madeira com uma ponta metálica afiada, a lança é uma arma arcaica, mas usada ainda hoje por artistas marciais. Pode ser arremessada."
+  },
+  {
+    "nome": "Lança-chamas",
+    "tipo": "arma",
+    "subtipo": "Armas Pesadas - Fogo - Duas Mãos",
+    "categoria": 3,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "6d6",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "Curto",
+      "tipo_dano": "Fogo",
+      "municao": "Combustível",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Equipamento militar que esguicha líquido inflamável incandescente. Atinge todos os seres em uma linha de 1,5m de largura com alcance curto. Faça um único teste de ataque e compare com a Defesa de todos os seres na área. Além de sofrer dano, seres atingidos ficam em chamas."
+  },
+  {
+    "nome": "Machadinha",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Leve",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d6",
+      "critico_margem": 20,
+      "critico_multiplicador": 3,
+      "alcance": "Curto",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Ferramenta útil para cortar madeira, muito comum em fazendas e canteiros de obras. Pode ser arremessada."
+  },
+  {
+    "nome": "Machado",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Uma Mão",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d8",
+      "critico_margem": 20,
+      "critico_multiplicador": 3,
+      "alcance": "-",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Uma ferramenta importante para lenhadores e bombeiros, um machado pode causar ferimentos terríveis."
+  },
+  {
+    "nome": "Machete",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Corpo a Corpo - Uma Mão",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d6",
+      "critico_margem": 19,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Uma lâmina longa e larga, muito usada como ferramenta para abrir trilhas."
+  },
+  {
+    "nome": "Marreta",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "3d4",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Impacto",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Normalmente usada para demolir paredes, também pode ser usada para demolir pessoas. Use estas estatísticas para outras ferramentas de construção civil, como picaretas."
+  },
+  {
+    "nome": "Martelo",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Corpo a Corpo - Leve",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d6",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Impacto",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Esta ferramenta comum pode ser usada como arma na falta de opções melhores."
+  },
+  {
+    "nome": "Maça",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Uma Mão",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "2d4",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Impacto",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Bastão com uma cabeça metálica cheia de protuberâncias."
+  },
+  {
+    "nome": "Metralhadora",
+    "tipo": "arma",
+    "subtipo": "Armas Pesadas - Fogo - Duas Mãos",
+    "categoria": 2,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "2d12",
+      "critico_margem": 19,
+      "critico_multiplicador": 3,
+      "alcance": "Médio",
+      "tipo_dano": "Balístico",
+      "municao": "Balas Longas",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Uma arma de fogo pesada, de uso militar. Para atacar com uma metralhadora, você precisa ter Força 4 ou maior ou gastar uma ação de movimento para apoiá-la em seu tripé ou suporte apropriado; caso contrário, sofre –5 em seus ataques. É uma arma automática."
+  },
+  {
+    "nome": "Montante",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "2d6",
+      "critico_margem": 19,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Enorme e pesada, esta espada de 1,5m de comprimento foi uma das armas mais poderosas em seu tempo."
+  },
+  {
+    "nome": "Motosserra",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {
+      "dano": "3d6",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Corte",
+      "pericia": "luta",
+      "atributo_dano": "for"
+    },
+    "descricao": "Uma ferramenta capaz de causar ferimentos profundos; sempre que rolar um 6 em um dado de dano com uma motosserra, role um dado de dano adicional. Apesar de potente, esta arma é desajeitada e impõe –1d20 nos seus testes de ataque. Ligar uma motosserra gasta uma ação de movimento."
+  },
+  {
+    "nome": "Nunchaku",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Leve",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d8",
+      "critico_margem": 20,
+      "critico_multiplicador": 2,
+      "alcance": "-",
+      "tipo_dano": "Impacto",
+      "pericia": "luta",
+      "atributo_dano": "agi"
+    },
+    "descricao": "Dois bastões curtos de madeira ligados por uma corrente. É uma arma ágil."
+  },
+  {
+    "nome": "Pistola",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Fogo - Leve",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d12",
+      "critico_margem": 18,
+      "critico_multiplicador": 2,
+      "alcance": "Curto",
+      "tipo_dano": "Balístico",
+      "municao": "Balas Curtas",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Uma arma de mão comum entre policiais e militares por ser facilmente recarregável."
+  },
+  {
+    "nome": "Punhal",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Corpo a Corpo - Leve",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "1d4",
+      "critico_margem": 20,
+      "critico_multiplicador": 3,
+      "alcance": "-",
+      "tipo_dano": "Perfuração",
+      "pericia": "luta",
+      "atributo_dano": "agi"
+    },
+    "descricao": "Uma faca de lâmina longa e pontiaguda, usada por cultistas em seus rituais. É uma arma ágil."
+  },
+  {
+    "nome": "Revólver",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Fogo - Leve",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "2d6",
+      "critico_margem": 19,
+      "critico_multiplicador": 3,
+      "alcance": "Curto",
+      "tipo_dano": "Balístico",
+      "municao": "Balas Curtas",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "A arma de fogo mais comum, e uma das mais confiáveis."
+  },
+  {
+    "nome": "Submetralhadora",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Fogo - Uma Mão",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {
+      "dano": "2d6",
+      "critico_margem": 19,
+      "critico_multiplicador": 3,
+      "alcance": "Curto",
+      "tipo_dano": "Balístico",
+      "municao": "Balas Curtas",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
+    "descricao": "Esta arma de fogo automática pode ser empunhada com apenas uma mão."
   },
   {
     "nome": "Balas Curtas",
@@ -69,7 +615,7 @@
     "categoria": 0,
     "espacos": 1,
     "detalhes": {},
-    "descricao": "Munição básica usada em pistolas, revólveres e submetralhadoras. Um pacote dura duas cenas."
+    "descricao": "Munição básica, usada em pistolas, revólveres e submetralhadoras. Um pacote de balas curtas dura duas cenas."
   },
   {
     "nome": "Balas Longas",
@@ -78,7 +624,7 @@
     "categoria": 1,
     "espacos": 1,
     "detalhes": {},
-    "descricao": "Munição mais potente usada em fuzis e metralhadoras. Um pacote dura uma cena."
+    "descricao": "Maior e mais potente, esta munição é usada em fuzis e metralhadoras. Um pacote de balas longas dura uma cena."
   },
   {
     "nome": "Cartuchos",
@@ -87,7 +633,45 @@
     "categoria": 1,
     "espacos": 1,
     "detalhes": {},
-    "descricao": "Usados em espingardas. Um pacote dura uma cena."
+    "descricao": "Usados em espingardas, esses cartuchos são carregados com esferas de chumbo. Um pacote de cartuchos dura uma cena."
+  },
+  {
+    "nome": "Combustível",
+    "tipo": "municao",
+    "subtipo": "Munição",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Um tanque de combustível para lança-chamas. Dura uma cena."
+  },
+  {
+    "nome": "Flechas",
+    "tipo": "municao",
+    "subtipo": "Munição",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Usadas em arcos e bestas, flechas podem ser reaproveitadas após cada combate. Por isso, um pacote de flechas dura uma missão inteira."
+  },
+  {
+    "nome": "Foguete",
+    "tipo": "municao",
+    "subtipo": "Munição",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Disparado por bazucas. Ao contrário de outras munições, cada foguete dura um único disparo, não uma cena. Para fazer vários ataques, você precisará carregar vários foguetes."
+  },
+  {
+    "nome": "Escudo",
+    "tipo": "protecao",
+    "subtipo": "Proteção Pesada (Uma Mão)",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {
+      "defesa": 2
+    },
+    "descricao": "Um escudo medieval ou moderno, como aqueles usados por tropas de choque. Precisa ser empunhado em uma mão e fornece Defesa +2 (acumula com o de uma proteção). Para efeitos de proficiência, conta como proteção pesada."
   },
   {
     "nome": "Proteção Leve",
@@ -95,8 +679,10 @@
     "subtipo": "Proteção Leve",
     "categoria": 1,
     "espacos": 2,
-    "detalhes": { "defesa": 5 },
-    "descricao": "Jaqueta de couro pesada ou colete de kevlar. Fornece +5 na Defesa."
+    "detalhes": {
+      "defesa": 5
+    },
+    "descricao": "Jaqueta de couro pesada ou um colete de kevlar. Essa proteção é tipicamente usada por seguranças e policiais. Fornece Defesa +5."
   },
   {
     "nome": "Proteção Pesada",
@@ -104,26 +690,163 @@
     "subtipo": "Proteção Pesada",
     "categoria": 2,
     "espacos": 5,
-    "detalhes": { "defesa": 10 },
-    "descricao": "Equipamento utilizado por forças especiais da polícia e pelo exército. Fornece +10 na Defesa e resistência a balístico, corte, impacto e perfuração 2. Penalidade de armadura –5."
+    "detalhes": {
+      "defesa": 10
+    },
+    "descricao": "Equipamento usado por forças especiais da polícia e pelo exército (capacete, ombreiras, joelheiras, caneleiras e colete de várias camadas de kevlar). Fornece Defesa +10 e resistência a balístico, corte, impacto e perfuração 2. Impõe –5 em testes de perícias que sofrem penalidade de carga."
   },
   {
-    "nome": "Escudo",
-    "tipo": "protecao",
-    "subtipo": "Proteção Pesada (Uma Mão)",
-    "categoria": 0,
-    "espacos": 2,
-    "detalhes": { "defesa": 2 },
-    "descricao": "Um escudo moderno de policarbonato ou metal usado por tropas de choque. Fornece +2 na Defesa."
-  },
-  {
-    "nome": "Componentes Ritualísticos",
+    "nome": "Algemas",
     "tipo": "geral",
-    "subtipo": "Equipamento Paranormal",
+    "subtipo": "Item Operacional",
     "categoria": 0,
     "espacos": 1,
     "detalhes": {},
-    "descricao": "Um conjunto de objetos usados na conjuração de rituais de um elemento específico (Sangue, Morte, Conhecimento ou Energia)."
+    "descricao": "Um par de algemas de aço. Prende os dois pulsos (–5 em testes com as mãos, impede conjuração) ou um pulso a um objeto imóvel. Escapar exige Acrobacia DT 30 (ou as chaves)."
+  },
+  {
+    "nome": "Amarras de (Elemento)",
+    "tipo": "geral",
+    "subtipo": "Item Paranormal",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Cordas ou correntes feitas de um elemento paranormal para imobilizar criaturas vulneráveis a ele.\n• Armadilha: ação completa e 2 PE para preparar armadilha 3x3m (Reflexos DT Int ou fica imóvel até o fim da cena; mesmo se passar, terreno difícil).\n• Laçar: ação padrão e 1 PE em alcance curto (Vontade DT Agi ou fica paralisada; manter custa 1 PE/rodada)."
+  },
+  {
+    "nome": "Arpéu",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Gancho de aço para amarrar na ponta de uma corda e fixar em muros, janelas ou parapeitos. Prender exige Pontaria (DT 15). Subir com a ajuda de uma corda fornece +5 em Atletismo."
+  },
+  {
+    "nome": "Bandoleira",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Um cinto com bolsos e alças. Uma vez por rodada, você pode sacar ou guardar um item em seu inventário como uma ação livre."
+  },
+  {
+    "nome": "Binóculos",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Estes binóculos militares fornecem +5 em testes de Percepção para observar coisas distantes."
+  },
+  {
+    "nome": "Bloqueador de Sinal",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Dispositivo compacto que emite ondas que impedem celulares em alcance médio de se conectarem."
+  },
+  {
+    "nome": "Cicatrizante",
+    "tipo": "geral",
+    "subtipo": "Medicamento / Operacional",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Um spray contendo um remédio com potente efeito cicatrizante. Você pode gastar uma ação padrão e este item para curar 2d8+2 PV em você ou em um ser adjacente."
+  },
+  {
+    "nome": "Componentes Ritualísticos de (Elemento)",
+    "tipo": "geral",
+    "subtipo": "Item Paranormal",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Conjunto de objetos utilizados na conjuração de rituais de um elemento entre Conhecimento, Energia, Morte ou Sangue (não existem componentes ritualísticos de Medo)."
+  },
+  {
+    "nome": "Corda",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Um rolo com 10 metros de corda resistente. Ajuda a descer buracos ou prédios (+5 em Atletismo nessas situações), amarrar pessoas inconscientes etc."
+  },
+  {
+    "nome": "Câmera de Aura Paranormal",
+    "tipo": "geral",
+    "subtipo": "Item Paranormal",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Câmera amaldiçoada com Energia e sigilos de Conhecimento. Tirar uma foto gasta ação padrão e 1 PE. As fotos instantâneas revelam auras paranormais em pessoas e objetos na cor do elemento."
+  },
+  {
+    "nome": "Emissor de Pulsos Paranormais",
+    "tipo": "geral",
+    "subtipo": "Item Paranormal",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Pequena caixa coberta de sigilos que serve como 'isca' de criaturas. Ação completa e 1 PE: emite pulso de um elemento definido, atraindo criaturas do mesmo elemento e afastando as do elemento oposto (Vontade DT Pre evita)."
+  },
+  {
+    "nome": "Equipamento de Sobrevivência",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 0,
+    "espacos": 2,
+    "detalhes": {},
+    "descricao": "Mochila com saco de dormir, panelas, GPS e outros itens úteis para o mato. Fornece +5 em Sobrevivência para acampar e orientar-se e permite fazer esses testes sem treinamento."
+  },
+  {
+    "nome": "Escuta de Ruídos Paranormais",
+    "tipo": "geral",
+    "subtipo": "Item Paranormal",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Microfone espião que capta ruídos paranormais. Ativar gasta ação completa e 2 PE e grava por até 24 horas. Ouvir a escuta fornece +5 em Ocultismo para identificar criatura."
+  },
+  {
+    "nome": "Granada de Atordoamento",
+    "tipo": "geral",
+    "subtipo": "Explosivo",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Arremessada com ação padrão em alcance médio (raio de 6m). Também chamada de flash-bang. Seres na área ficam atordoados por 1 rodada (Fortitude DT Agi reduz para ofuscado e surdo por uma rodada)."
+  },
+  {
+    "nome": "Granada de Fragmentação",
+    "tipo": "geral",
+    "subtipo": "Explosivo",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Arremessada com ação padrão em alcance médio (raio de 6m). Espalha fragmentos perfurantes: seres na área sofrem 8d6 pontos de dano de perfuração (Reflexos DT Agi reduz à metade)."
+  },
+  {
+    "nome": "Granada de Fumaça",
+    "tipo": "geral",
+    "subtipo": "Explosivo",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Arremessada com ação padrão em alcance médio (raio de 6m). Produz fumaça espessa e escura: seres na área ficam cegos e sob camuflagem total. A fumaça dura 2 rodadas."
+  },
+  {
+    "nome": "Granada Incendiária",
+    "tipo": "geral",
+    "subtipo": "Explosivo",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Arremessada com ação padrão em alcance médio (raio de 6m). Espalha labaredas incandescentes: seres na área sofrem 6d6 pontos de dano de fogo e ficam em chamas (Reflexos DT Agi reduz o dano à metade e evita a condição em chamas)."
   },
   {
     "nome": "Kit de Perícia",
@@ -132,42 +855,465 @@
     "categoria": 0,
     "espacos": 1,
     "detalhes": {},
-    "descricao": "Conjunto de ferramentas necessárias para exercer algumas perícias sem sofrer penalidade de –5 (ex: Medicina, Tecnologia, Crime)."
-  },
-  {
-    "nome": "Cicatrizante",
-    "tipo": "geral",
-    "subtipo": "Medicamento",
-    "categoria": 1,
-    "espacos": 1,
-    "detalhes": {},
-    "descricao": "Spray medicinal que acelera a cicatrização. Você pode gastar uma ação padrão para aplicar em si mesmo ou em um ser adjacente, recuperando 2d8+2 PV."
+    "descricao": "Um conjunto de ferramentas necessárias para algumas perícias ou usos de perícias. Sem o kit, você sofre –5 no teste. Existe um kit de perícia para cada perícia que exige este item."
   },
   {
     "nome": "Lanterna Tática",
     "tipo": "geral",
-    "subtipo": "Acessório",
+    "subtipo": "Item Operacional",
     "categoria": 1,
     "espacos": 1,
     "detalhes": {},
-    "descricao": "Ilumina um cone de 9m. Você pode gastar uma ação de movimento para mirar a luz nos olhos de um ser em alcance curto; ele fica ofuscado por 1 rodada."
+    "descricao": "Ilumina um cone de 9m. Você pode gastar uma ação de movimento para mirar a luz nos olhos de um ser em alcance curto; ele fica ofuscado por 1 rodada (imune pelo resto da cena)."
+  },
+  {
+    "nome": "Medidor de Estabilidade da Membrana",
+    "tipo": "geral",
+    "subtipo": "Item Paranormal",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Dispositivo complexo com medidores de temperatura, campo magnético e dilatação temporal. Um agente treinado em Ocultismo pode usá-lo para avaliar o estado da Membrana em uma área, indicando a chance de manifestação de entidades."
+  },
+  {
+    "nome": "Mina Antipessoal",
+    "tipo": "geral",
+    "subtipo": "Explosivo",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Ativada por controle remoto em até alcance longo (ação padrão). Dispara bolas de aço em um cone de 6m, causando 12d6 pontos de dano de perfuração (Reflexos DT Int reduz à metade). Instalar exige ação completa e teste de Tática (DT 15)."
   },
   {
     "nome": "Mochila Militar",
     "tipo": "geral",
-    "subtipo": "Acessório",
+    "subtipo": "Item Operacional",
     "categoria": 1,
     "espacos": 0,
-    "detalhes": {},
-    "descricao": "Uma mochila leve e de alta qualidade. Não ocupa espaços e aumenta sua capacidade de carga em +2 espaços."
+    "detalhes": {
+      "carga_bonus": 2
+    },
+    "descricao": "Uma mochila leve e de alta qualidade. Ela não usa nenhum espaço e aumenta sua capacidade de carga em +2 espaços (equipar no Inventário soma +2 na Carga Máxima automaticamente)."
   },
   {
-    "nome": "Amuleto Sagrado",
-    "tipo": "amaldicoado",
-    "subtipo": "Item Amaldiçoado - Conhecimento",
+    "nome": "Máscara de Gás",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Uma máscara com filtro que cobre o rosto inteiro. Fornece +10 em testes de Fortitude contra efeitos que dependam de respiração."
+  },
+  {
+    "nome": "Pistola de Dardos",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Arma leve que dispara dardos com sonífero em alcance curto. Se acertar um ataque à distância, o alvo fica inconsciente até o fim da cena (Fortitude DT Agi reduz para desprevenido e lento por 1 rodada). Vem com 2 dardos."
+  },
+  {
+    "nome": "Pistola Sinalizadora",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Dispara um sinalizador luminoso. Pode ser usada como arma de disparo leve com alcance curto que causa 2d6 pontos de dano de fogo. Vem com 2 cargas."
+  },
+  {
+    "nome": "Pé de Cabra",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Esta barra de ferro fornece +5 em testes de Força para arrombar portas. Pode ser usada em combate como um bastão."
+  },
+  {
+    "nome": "Scanner de Manifestação Paranormal de (Elemento)",
+    "tipo": "geral",
+    "subtipo": "Item Paranormal",
     "categoria": 2,
     "espacos": 1,
     "detalhes": {},
-    "descricao": "Um símbolo de fé imbuído com energia do Outro Lado. Fornece +2 em testes de Religião e Vontade."
+    "descricao": "Dispositivo conectado a objetos amaldiçoados e sigilos. Ativar é ação padrão e consome 1 PE por rodada: você sabe a direção de todas as manifestações paranormais ativas (rituais, criaturas, itens amaldiçoados) do elemento escolhido em alcance longo."
+  },
+  {
+    "nome": "Soqueira",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Peça de metal usada entre os dedos: fornece +1 em rolagens de dano desarmado e os torna letais. Pode receber modificações e maldições de armas corpo a corpo."
+  },
+  {
+    "nome": "Spray de Pimenta",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Ação padrão para atingir um ser adjacente: fica cego por 1d4 rodadas (Fortitude DT Agi evita). Dura dois usos."
+  },
+  {
+    "nome": "Taser",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Ação padrão para atingir um ser adjacente: sofre 1d6 pontos de dano de eletricidade e fica atordoado por 1 rodada (Fortitude DT Agi evita). Dura dois usos."
+  },
+  {
+    "nome": "Traje Hazmat",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": {},
+    "descricao": "Roupa impermeável que cobre o corpo inteiro. Fornece +5 em testes de resistência contra efeitos ambientais e resistência a químico 10."
+  },
+  {
+    "nome": "Utensílio",
+    "tipo": "geral",
+    "subtipo": "Acessório",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Um item comum com utilidade específica (canivete, lupa, smartphone, notebook...). Fornece +2 em uma perícia (exceto Luta e Pontaria). Precisa ser empunhado para que o bônus seja aplicado."
+  },
+  {
+    "nome": "Vestimenta",
+    "tipo": "geral",
+    "subtipo": "Acessório",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Uma peça de vestuário que fornece +2 em uma perícia (exceto Luta ou Pontaria). Você pode receber os bônus de no máximo duas vestimentas ao mesmo tempo. Vestir ou despir é uma ação completa."
+  },
+  {
+    "nome": "Óculos de Visão Térmica",
+    "tipo": "geral",
+    "subtipo": "Item Operacional",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Estes óculos eliminam a penalidade em testes por camuflagem."
+  },
+  {
+    "nome": "Amarras Mortais",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Morte",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Morte"
+    },
+    "descricao": "Par de correntes de ferro negro nos antebraços. Uma vez por rodada, gaste ação padrão e 2 PE para usar agarrar em um alvo Grande ou menor em alcance curto (+10 no teste oposto). Ação de movimento para puxar um alvo agarrado até ficar adjacente."
+  },
+  {
+    "nome": "Anéis do Elo Mental",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Conhecimento",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Conhecimento"
+    },
+    "descricao": "Par de anéis dourados (requer 24h de uso por duas pessoas). Conecta os usuários por Invadir Mente (ligação telepática): ambos rolam Vontade usando a melhor quantidade de dados e bônus entre os dois, mas todo dano mental ou condição mental/medo sofrido por um afeta também o outro."
+  },
+  {
+    "nome": "Arcabuz dos Moretti",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Energia",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Energia",
+      "dano": "2d8",
+      "critico_margem": 20,
+      "critico_multiplicador": 3,
+      "alcance": "Curto",
+      "tipo_dano": "Energia"
+    },
+    "descricao": "Arma simples de fogo de uma mão do século XV que fornece +2 em ataques, alcance curto, crítico x3, dano de Energia e não precisa de munição. Ao disparar, role 1d6 para definir o dano: 1) 2d4, 2) 2d6, 3) 2d8, 4) 2d10, 5) 2d12, 6) 2d20."
+  },
+  {
+    "nome": "Bateria Reversa",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Energia",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Energia"
+    },
+    "descricao": "Bateria com sigilos. Ação padrão e 2 PE para drenar toda a carga de um eletrônico em alcance curto, ou ação padrão para reenergizar um aparelho. Faça Ocultismo (DT 15 + 5 por uso adicional no dia) ou explode causando 12d6 de dano de Energia em 3m."
+  },
+  {
+    "nome": "Casaco de Lodo",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Morte",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Morte"
+    },
+    "descricao": "Sobretudo preto fosco feito de Lodo ativo. Fornece resistência a corte, impacto, Morte e perfuração 5, mas impõe vulnerabilidade a dano balístico e de Energia."
+  },
+  {
+    "nome": "Coletora",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Morte",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Morte"
+    },
+    "descricao": "Punhal negro com empunhadura em espiral. Ação completa para apunhalar alguém morrendo: mata o alvo e armazena 1d8 PE (máx. 20 PE) que você pode gastar se portá-la há pelo menos uma semana. Impõe pesadelos e condições de descanso sempre ruins."
+  },
+  {
+    "nome": "Coração Pulsante",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Sangue",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Sangue"
+    },
+    "descricao": "Um coração humano banhado em Sangue, pulsando como se estivesse vivo. Ao empunhá-lo e sofrer dano, gaste uma reação para espremê-lo e reduzir esse dano pela metade. Faça Fortitude (DT 15 + 5 por uso adicional no mesmo dia) ou o item é destruído."
+  },
+  {
+    "nome": "Coroa de Espinhos",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Sangue",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Sangue"
+    },
+    "descricao": "Coroa, colar ou pulseira de espinhos banhados em Sangue. Uma vez por rodada, gaste uma reação para transformar qualquer dano mental em dano de Sangue, mas não recupera Sanidade por descanso enquanto vestir o item. Precisa vestir por uma semana para ativar."
+  },
+  {
+    "nome": "Crânio Espiral",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Morte",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Morte"
+    },
+    "descricao": "Crânio distorcido em espiral vertendo Lodo. Uma vez por rodada, se empunhando, ação livre para receber uma ação padrão adicional na rodada. Faça Vontade (DT 15 + 5 por uso adicional no dia): se falhar, envelhece 1d4 anos e não pode usá-lo mais naquele dia."
+  },
+  {
+    "nome": "Dedo Decepado",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Varia",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Varia"
+    },
+    "descricao": "Dedo seco de alguém com alto NEX (requer vestir por 1 semana). Concede um poder paranormal que o dono possuía (elemento define a maldição). Ao dormir/relaxar, role 1d4: em 1, não recupera PV/PE/SAN. Ser visto usando impõe –10 em Diplomacia."
+  },
+  {
+    "nome": "Frasco de Lodo",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Morte",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Morte"
+    },
+    "descricao": "Pequeno frasco com Lodo da Morte (uso único, ação padrão). Em ferimento recente (até 1 rodada atrás), recupera 6d8+20 PV. Em ferida mais antiga, role um dado: par recupera 3d8+10 PV; ímpar infecciona e causa 3d8+10 de dano de Morte."
+  },
+  {
+    "nome": "Frasco de Vitalidade",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Sangue",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Sangue"
+    },
+    "descricao": "Recipiente de vidro com selo de Sangue. Gaste 1 minuto e sofra até 20 pontos de dano para enchê-lo com seu sangue. Gaste uma ação padrão para beber e recuperar a mesma quantidade de PV (Fortitude DT 20 ou fica enjoado por 1 rodada)."
+  },
+  {
+    "nome": "Jaqueta de Veríssimo",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Medo",
+    "categoria": 4,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Medo"
+    },
+    "descricao": "Jaqueta aviador de couro marrom com gola de pele branca (item único, categoria IV). Você recebe resistência a dano paranormal 15 e, quando um aliado adjacente for sofrer dano, pode gastar uma reação e 2 PE para se tornar o alvo do dano no lugar."
+  },
+  {
+    "nome": "Lanterna Reveladora",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Conhecimento",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Conhecimento"
+    },
+    "descricao": "Lanterna dourada com sigilos. Ação padrão e 1 PE: fica ligada pela cena emitindo luz com propriedades de Terceiro Olho. Criaturas de Sangue iluminadas por ela priorizam atacar o portador."
+  },
+  {
+    "nome": "Munição Jurada",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Conhecimento",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Conhecimento"
+    },
+    "descricao": "Bala com sigilo vinculável em 1 hora a um ser conhecido. Contra esse ser, fornece +10 no ataque, dobra a margem de ameaça e causa +6d12 de dano de Conhecimento. Enquanto possuir a bala, sofre –2 em Defesa e em ataques contra outros alvos."
+  },
+  {
+    "nome": "Máscara das Pessoas nas Sombras",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Conhecimento",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Conhecimento"
+    },
+    "descricao": "Ferramenta da Seita das Máscaras. Concede resistência a Conhecimento 10 e permite gastar ação de movimento e 2 PE para entrar em uma sombra adjacente e sair em outra visível em alcance médio."
+  },
+  {
+    "nome": "Peitoral da Segunda Chance",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Energia",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Energia"
+    },
+    "descricao": "Colete eletrônico sobre o coração. Se for reduzido a 0 PV, gasta automaticamente 5 PE para reanimá-lo com 4d10 PV. A cada ativação, há 1 em 1d10 de chance da descarga matá-lo instantaneamente em plasma de Energia."
+  },
+  {
+    "nome": "Pergaminho da Pertinácia",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Conhecimento",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Conhecimento"
+    },
+    "descricao": "Pergaminho com sigilos dourados. Ação padrão para receber 5 PE temporários até o fim da cena. A cada uso, faça Ocultismo (DT 15 + 5 por uso adicional no dia) ou o pergaminho se desfaz."
+  },
+  {
+    "nome": "Punhos Enraivecidos",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Sangue",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Sangue"
+    },
+    "descricao": "Par de soqueiras de metal vermelho gravadas com símbolos de Sangue. Seus ataques desarmados causam +1d8 de dano de Sangue e se tornam letais. Ao acertar, pode fazer ataques desarmados adicionais contra o mesmo alvo pagando 2 PE por cada ataque já realizado no turno."
+  },
+  {
+    "nome": "Pérola de Sangue",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Sangue",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Sangue"
+    },
+    "descricao": "Esfera vermelho-vivo de 2cm. Ação de movimento para absorvê-la e receber +5 em testes de Agilidade, Força e Vigor até o fim da cena. No fim da cena, faça Fortitude (DT 20): se falhar, fica fatigado até o fim do dia; se falhar por 5 ou mais, sofre parada cardíaca e fica morrendo."
+  },
+  {
+    "nome": "Relógio de Arnaldo",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Energia",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Energia"
+    },
+    "descricao": "Relógio de ouro único. Uma vez por rodada, gaste 1 PE (+1 PE por ativação prévia no mesmo dia) para rolar novamente qualquer dado com resultado 1. Item único (apenas um agente pode escolhê-lo)."
+  },
+  {
+    "nome": "Selos Paranormais",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Varia",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Varia"
+    },
+    "descricao": "Sigilos gravados em objeto pequeno contendo um ritual (categoria igual ao círculo do ritual: I a IV). Ação padrão ou execução do ritual (o que for maior) para ativar sem componentes ritualísticos (requer conhecer o ritual ou Ocultismo DT 20 + custo em PE). Desfaz-se em cinzas após o uso."
+  },
+  {
+    "nome": "Seringa de Transfiguração",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Sangue",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Sangue"
+    },
+    "descricao": "Seringa orgânica cheia de veias pulsantes. Ação padrão para sugar sangue de um alvo adjacente e outra ação padrão para injetar em outra pessoa, transfigurando sua aparência como Distorcer Aparência (duração 1 dia). Ao terminar, role 1d6: em 1, perde 1 PV permanentemente."
+  },
+  {
+    "nome": "Talismã da Sorte",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Energia",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Energia"
+    },
+    "descricao": "Ao sofrer dano vestindo o talismã, gaste uma reação e 3 PE e role 1d4: 2–3 evita todo o dano; 4 evita o dano e o talismã vira cinzas; 1 sofre o dobro do dano e o talismã vira cinzas."
+  },
+  {
+    "nome": "Teclado de Conexão Neural",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Energia",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Energia"
+    },
+    "descricao": "Teclado USB com glifos de Energia (ação de movimento para plugar). Usa o computador sem impedimento tecnológico ou de idioma, recebe +10 para hackear e gasta metade do tempo para localizar arquivos, mas sofre 1d6 de dano mental por rodada de uso."
+  },
+  {
+    "nome": "Tela do Pesadelo",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Energia",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Energia"
+    },
+    "descricao": "Dispositivo com tela e sigilos. Ação padrão e 2 PE para ativar: a próxima pessoa que tocá-la faz Vontade (DT +5) ou fica atordoada e sofre 4d6 de dano mental por rodada até passar ou enlouquecer."
+  },
+  {
+    "nome": "Veículo Energizado",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Energia",
+    "categoria": 2,
+    "espacos": 0,
+    "detalhes": {
+      "elemento": "Energia"
+    },
+    "descricao": "Motor modificado paranormalmente para não precisar de combustível. O motorista pode gastar uma reação e passar em Pilotagem (DT 25) para tornar o veículo e ocupantes incorpóreos por um instante, evitando colisões."
+  },
+  {
+    "nome": "Vislumbre do Fim",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado Especial · Morte",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {
+      "elemento": "Morte"
+    },
+    "descricao": "Óculos escuros com espirais metálicas. Ação de movimento para focar em um ser visível e descobrir sua pior resistência (Fortitude, Reflexos ou Vontade) e quaisquer vulnerabilidades que possua."
   }
 ]

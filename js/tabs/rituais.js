@@ -24,8 +24,8 @@ async function loadRituaisCatalog() {
 }
 
 export function renderRituaisTab(container, ctx) {
-  const { agente, rituais, refresh } = ctx;
-  const dt = calcDtRituais(agente);
+  const { agente, rituais, habilidades = [], refresh } = ctx;
+  const dt = calcDtRituais(agente, habilidades);
 
   container.innerHTML = `
     <div class="tab-subbar">
@@ -199,7 +199,10 @@ async function openRitualCatalogModal(agenteId, agentRituais, refresh) {
         const pool = sourceMode === 'oficial' ? catalog : agentRituais;
 
         const items = pool.filter((r) => {
-          const mEl = activeElement === 'Todos' || r.elemento === activeElement;
+          const mEl =
+            activeElement === 'Todos' ||
+            r.elemento === activeElement ||
+            (r.elemento === 'Varia' && activeElement !== 'Medo');
           const mCirc = activeCircle === 'all' || String(r.circulo) === activeCircle;
           const mQ = !q || `${r.nome} ${r.elemento} ${r.descricao || ''}`.toLowerCase().includes(q);
           return mEl && mCirc && mQ;

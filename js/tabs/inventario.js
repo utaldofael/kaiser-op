@@ -2,7 +2,7 @@
  * Aba 4 — INVENTÁRIO (Prestígio, Patente, Limite de Itens/Crédito, Carga/Sobrecarga e CRUD)
  */
 
-import { calcPatente } from '../rules/ordem-v13.js';
+import { PATENTES, calcPatente } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
 import { showNoticeToast } from '../utils/image.js';
 import { closeModal, escapeHtml, openModal } from '../utils/modal.js';
@@ -94,7 +94,15 @@ export function renderInventarioTab(container, ctx) {
         </div>
         <div class="inv-metric">
           <span class="inv-label">Patente</span>
-          <span class="inv-box">${escapeHtml(patente.nome)}</span>
+          <select id="inv-patente" class="inv-patente-select" aria-label="Patente">
+            ${[...PATENTES]
+              .reverse()
+              .map(
+                (p) =>
+                  `<option value="${p.minPrestigio}" ${patente.nome === p.nome ? 'selected' : ''}>${escapeHtml(p.nome)}</option>`
+              )
+              .join('')}
+          </select>
         </div>
       </div>
 
@@ -279,6 +287,11 @@ export function renderInventarioTab(container, ctx) {
     await saveAgentPatch({ pontos_prestigio: val }, true);
   });
 
+  container.querySelector('#inv-patente').addEventListener('change', async (e) => {
+    const basePrestigio = Number(e.target.value) || 0;
+    await saveAgentPatch({ pontos_prestigio: basePrestigio }, true);
+  });
+
   container.querySelector('#btn-inv-catalog').addEventListener('click', () => {
     openItemCatalogModal(agente.id, itens, refresh);
   });
@@ -303,6 +316,12 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
   let sourceMode = 'oficial'; // 'oficial' | 'meus'
   let activeTipo = 'arma';
   let searchText = '';
+  const filters = {
+    proficiencia: '',
+    tipoArma: '',
+    empunhadura: '',
+    categoria: '',
+  };
 
   openModal({
     title: 'Adicionar Itens',
@@ -325,11 +344,73 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
         <input type="search" id="cat-item-search" placeholder="Buscar" aria-label="Buscar itens" />
       </div>
 
+      <div class="catalog-filters-bar" id="cat-item-filters">
+        <select class="catalog-filter-select" id="flt-proficiencia" data-weapon-only aria-label="Filtrar por Proficiência">
+          <option value="">Proficiência: Todas</option>
+          <option value="Armas Simples">Armas Simples</option>
+          <option value="Armas Táticas">Armas Táticas</option>
+          <option value="Armas Pesadas">Armas Pesadas</option>
+        </select>
+
+        <select class="catalog-filter-select" id="flt-tipo-arma" data-weapon-only aria-label="Filtrar por Tipo">
+          <option value="">Tipo: Todos</option>
+          <option value="Corpo a Corpo">Corpo a Corpo</option>
+          <option value="Arremesso">Arremesso</option>
+          <option value="Disparo">Disparo</option>
+          <option value="Fogo">Fogo</option>
+        </select>
+
+        <select class="catalog-filter-select" id="flt-empunhadura" data-weapon-only aria-label="Filtrar por Empunhadura">
+          <option value="">Empunhadura: Todas</option>
+          <option value="Leve">Leve</option>
+          <option value="Uma Mão">Uma Mão</option>
+          <option value="Duas Mãos">Duas Mãos</option>
+        </select>
+
+        <select class="catalog-filter-select" id="flt-categoria" aria-label="Filtrar por Categoria">
+          <option value="">Categoria: Todas</option>
+          <option value="0">Categoria 0</option>
+          <option value="1">Categoria I</option>
+          <option value="2">Categoria II</option>
+          <option value="3">Categoria III</option>
+          <option value="4">Categoria IV</option>
+        </select>
+
+        <button type="button" class="btn-accent-text hidden" id="btn-clear-item-filters">Limpar</button>
+      </div>
+
       <div class="catalog-acc-list" id="cat-item-list"></div>
     `,
     onMount: (el) => {
       const searchEl = el.querySelector('#cat-item-search');
       const listEl = el.querySelector('#cat-item-list');
+      const fltProf = el.querySelector('#flt-proficiencia');
+      const fltTipo = el.querySelector('#flt-tipo-arma');
+      const fltEmp = el.querySelector('#flt-empunhadura');
+      const fltCat = el.querySelector('#flt-categoria');
+      const btnClear = el.querySelector('#btn-clear-item-filters');
+
+      const syncFilterUI = () => {
+        const isArma = activeTipo === 'arma';
+        el.querySelectorAll('[data-weapon-only]').forEach((node) => {
+          node.classList.toggle('hidden', !isArma);
+        });
+
+        fltProf.value = filters.proficiencia;
+        fltTipo.value = filters.tipoArma;
+        fltEmp.value = filters.empunhadura;
+        fltCat.value = filters.categoria;
+
+        fltProf.classList.toggle('is-active', Boolean(filters.proficiencia));
+        fltTipo.classList.toggle('is-active', Boolean(filters.tipoArma));
+        fltEmp.classList.toggle('is-active', Boolean(filters.empunhadura));
+        fltCat.classList.toggle('is-active', Boolean(filters.categoria));
+
+        const hasActive = isArma
+          ? Boolean(filters.proficiencia || filters.tipoArma || filters.empunhadura || filters.categoria)
+          : Boolean(filters.categoria);
+        btnClear.classList.toggle('hidden', !hasActive);
+      };
 
       const buildItemMeta = (item) => {
         const parts = [];
@@ -360,12 +441,37 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
       };
 
       const draw = () => {
+        syncFilterUI();
         const q = searchText.trim().toLowerCase();
         const pool = sourceMode === 'oficial' ? catalog : agentItens;
         const items = pool.filter((i) => {
-          const mTipo = i.tipo === activeTipo;
+          if (i.tipo !== activeTipo) return false;
+          if (filters.categoria !== '' && String(i.categoria ?? 0) !== filters.categoria) {
+            return false;
+          }
+          if (activeTipo === 'arma') {
+            const sub = String(i.subtipo || '');
+            const subLow = sub.toLowerCase();
+            const descLow = String(i.descricao || '').toLowerCase();
+
+            if (filters.proficiencia && !subLow.includes(filters.proficiencia.toLowerCase())) {
+              return false;
+            }
+            if (filters.tipoArma) {
+              if (filters.tipoArma === 'Arremesso') {
+                if (!subLow.includes('arremesso') && !descLow.includes('pode ser arremessada')) {
+                  return false;
+                }
+              } else if (!subLow.includes(filters.tipoArma.toLowerCase())) {
+                return false;
+              }
+            }
+            if (filters.empunhadura && !subLow.includes(filters.empunhadura.toLowerCase())) {
+              return false;
+            }
+          }
           const mQ = !q || `${i.nome} ${i.subtipo || ''} ${i.descricao || ''}`.toLowerCase().includes(q);
-          return mTipo && mQ;
+          return mQ;
         });
 
         if (!items.length) {
@@ -439,6 +545,34 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
           el.querySelectorAll('[data-cat-tab]').forEach((b) => b.classList.toggle('active', b === btn));
           draw();
         });
+      });
+
+      fltProf.addEventListener('change', (e) => {
+        filters.proficiencia = e.target.value;
+        draw();
+      });
+
+      fltTipo.addEventListener('change', (e) => {
+        filters.tipoArma = e.target.value;
+        draw();
+      });
+
+      fltEmp.addEventListener('change', (e) => {
+        filters.empunhadura = e.target.value;
+        draw();
+      });
+
+      fltCat.addEventListener('change', (e) => {
+        filters.categoria = e.target.value;
+        draw();
+      });
+
+      btnClear.addEventListener('click', () => {
+        filters.proficiencia = '';
+        filters.tipoArma = '';
+        filters.empunhadura = '';
+        filters.categoria = '';
+        draw();
       });
 
       searchEl.addEventListener('input', (e) => {

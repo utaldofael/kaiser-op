@@ -103,9 +103,11 @@ export async function renderSheet(root, agenteId) {
 
   const draw = () => {
     if (!agente) return;
-    const max = calcRecursosMax(agente);
-    const combate = calcCombateStats(agente, itens);
-    const peTurno = calcPePorTurno(agente.nex);
+    const max = calcRecursosMax(agente, habilidades);
+    const combate = calcCombateStats(agente, itens, habilidades);
+    const passivos = combate.passivos;
+    const peTurnoBase = calcPePorTurno(agente.nex);
+    const peTurno = peTurnoBase + (passivos.peTurnoExtra || 0);
     const cls = CLASSES[agente.classe] || CLASSES.Combatente;
 
     const avatarHtml = agente.portrait_url
@@ -150,25 +152,29 @@ export async function renderSheet(root, agenteId) {
             </div>
             <div class="sheet-id-row">
               <span class="sheet-id-label">Classe / Trilha</span>
-              <div style="display:flex; gap:8px">
-                <select class="line-input" data-field="classe" style="width:auto; min-width:120px">
+              <div class="sheet-class-trilha">
+                <select class="line-input" data-field="classe" aria-label="Classe">
                   ${Object.keys(CLASSES)
                     .map(
                       (c) =>
-                        `<option value="${c}" ${agente.classe === c ? 'selected' : ''} style="background:var(--color-surface)">${c}</option>`
+                        `<option value="${c}" ${agente.classe === c ? 'selected' : ''} style="background:var(--color-surface); color:var(--color-text)">${c}</option>`
                     )
                     .join('')}
                 </select>
-                <input
+                <select
                   class="line-input"
                   data-field="trilha"
-                  list="trilhas-datalist"
-                  value="${escapeHtml(agente.trilha || '')}"
-                  placeholder="Trilha (NEX 10%+)"
-                />
-                <datalist id="trilhas-datalist">
-                  ${cls.trilhas.map((t) => `<option value="${escapeHtml(t)}"></option>`).join('')}
-                </datalist>
+                  aria-label="Trilha"
+                  ${cls.trilhas.length ? '' : 'disabled'}
+                >
+                  <option value="" style="background:var(--color-surface); color:var(--color-text)">Sem trilha</option>
+                  ${cls.trilhas
+                    .map(
+                      (t) =>
+                        `<option value="${escapeHtml(t)}" ${agente.trilha === t ? 'selected' : ''} style="background:var(--color-surface); color:var(--color-text)">${escapeHtml(t)}</option>`
+                    )
+                    .join('')}
+                </select>
               </div>
             </div>
           </div>
@@ -194,9 +200,9 @@ export async function renderSheet(root, agenteId) {
                   ${NEX_OPTIONS.map((n) => `<option value="${n}" ${Number(agente.nex) === n ? 'selected' : ''}>${n}%</option>`).join('')}
                 </select>
               </div>
-              <div class="stat-box" title="Limite de PE por turno">
+              <div class="stat-box" title="${passivos.peTurnoRituaisExtra ? `Limite de PE/turno (${peTurno}) · +${passivos.peTurnoRituaisExtra} p/ rituais (Presença Poderosa)` : 'Limite de PE por turno'}">
                 <span class="stat-box-label">PE/Turno</span>
-                <span class="stat-box-value" style="color:var(--color-accent)">${peTurno}</span>
+                <span class="stat-box-value" style="color:var(--color-accent-text)">${peTurno}${passivos.peTurnoRituaisExtra ? ` (+${passivos.peTurnoRituaisExtra})` : ''}</span>
               </div>
               <div class="stat-box" title="${combate.carga.sobrecarregado ? 'Sobrecarga ativa (-3m)' : 'Deslocamento base editável em metros'}">
                 <span class="stat-box-label">Deslocamento</span>
@@ -221,7 +227,7 @@ export async function renderSheet(root, agenteId) {
               </div>
 
               <div class="defense-formula">
-                <span>= 10 + AGI(${agente.atributos?.agi ?? 1})${combate.penalidadeSobrecarga ? ' − 2 (Sobrecarga)' : ''}</span>
+                <span>= 10 + AGI(${agente.atributos?.agi ?? 1})${combate.bonusHabilidadesDefesa ? ` + Hab(${combate.bonusHabilidadesDefesa})` : ''}${combate.penalidadeSobrecarga ? ' − 2 (Sobrecarga)' : ''}</span>
                 <div class="defense-inputs">
                   <label class="defense-input-group" title="${combate.bonusProtecoesEquipadas ? `Inclui +${combate.bonusProtecoesEquipadas} de itens equipados no inventário` : 'Bônus de equipamento'}">
                     <span>Equip.</span>
@@ -259,7 +265,12 @@ export async function renderSheet(root, agenteId) {
               </div>
               <div class="note-field-row">
                 <label>Resistências</label>
-                <input class="line-input" data-field="resistencias" value="${escapeHtml(agente.resistencias || '')}" placeholder="Ex: Corte 5, Sangue 5" />
+                <input
+                  class="line-input"
+                  data-field="resistencias"
+                  value="${escapeHtml(agente.resistencias || passivos.resistenciasAuto.join(', ') || '')}"
+                  placeholder="${escapeHtml(passivos.resistenciasAuto.join(', ') || 'Ex: Corte 5, Sangue 5')}"
+                />
               </div>
               <div class="note-field-row">
                 <label>Proficiências</label>
@@ -284,7 +295,7 @@ export async function renderSheet(root, agenteId) {
             </div>
 
             <div class="skills-list">
-              ${PERICIAS_LIST.map((p) => renderSkillRow(agente, p, combate.carga.sobrecarregado)).join('')}
+              ${PERICIAS_LIST.map((p) => renderSkillRow(agente, p, combate.carga.sobrecarregado, habilidades)).join('')}
             </div>
 
             <div class="skills-legend">
@@ -354,7 +365,7 @@ export async function renderSheet(root, agenteId) {
       </section>
     `;
 
-    bindSheetEvents(root, { agente, combate, max, saveAgentPatch, refresh, redraw: draw });
+    bindSheetEvents(root, { agente, combate, max, habilidades, saveAgentPatch, refresh, redraw: draw });
     renderActiveTab(root.querySelector('#sheet-tab-content'), {
       agente,
       ataques,
@@ -460,10 +471,14 @@ function renderResourceBar(key, label, atual, max) {
   `;
 }
 
-function renderSkillRow(agente, pericia, sobrecarregado) {
-  const calc = calcPericiaTotal(agente, pericia.id, sobrecarregado);
+function renderSkillRow(agente, pericia, sobrecarregado, habilidades = []) {
+  const calc = calcPericiaTotal(agente, pericia.id, sobrecarregado, habilidades);
   const flags = `${pericia.somenteTreinada ? '*' : ''}${pericia.carga ? '+' : ''}`;
   const bonusSign = calc.total >= 0 ? `+${calc.total}` : `${calc.total}`;
+  const isCustomAttr = calc.atributo !== pericia.atributo;
+  const bonusTips = [];
+  if (calc.bonusHabilidades) bonusTips.push(`+${calc.bonusHabilidades} de habilidades`);
+  if (calc.penalidadeCarga) bonusTips.push('-5 de Sobrecarga');
 
   return `
     <div class="skill-row ${calc.treinada ? 'is-trained' : ''}" data-skill-id="${pericia.id}">
@@ -471,10 +486,19 @@ function renderSkillRow(agente, pericia, sobrecarregado) {
         type="button"
         class="skill-name-btn"
         data-roll-skill="${pericia.id}"
-        title="Clique para rolar ${pericia.nome}"
+        title="Clique para rolar ${pericia.nome} (${calc.atributo.toUpperCase()})"
       >${pericia.nome}<span class="skill-flags">${flags}</span></button>
-      <span class="skill-attr">${pericia.atributo.toUpperCase()}</span>
-      <span class="skill-bonus" title="${calc.penalidadeCarga ? 'Inclui -5 de Sobrecarga' : ''}">${bonusSign}</span>
+      <select
+        class="skill-attr-select ${isCustomAttr ? 'is-custom' : ''}"
+        data-skill-attr="${pericia.id}"
+        title="Alterar atributo-base de ${pericia.nome} (padrão: ${pericia.atributo.toUpperCase()})"
+        aria-label="Atributo de ${pericia.nome}"
+      >
+        ${ATRIBUTOS_META.map(
+          (a) => `<option value="${a.key}" ${calc.atributo === a.key ? 'selected' : ''}>${a.sigla}</option>`
+        ).join('')}
+      </select>
+      <span class="skill-bonus" title="${escapeHtml(bonusTips.join(' · '))}">${bonusSign}</span>
       <select class="skill-train-select" data-skill-treino="${pericia.id}" aria-label="Treino em ${pericia.nome}">
         ${TREINO_OPTIONS.map(
           (opt) => `<option value="${opt.value}" ${calc.treino === opt.value ? 'selected' : ''}>${opt.value === 0 ? '0' : '+' + opt.value}</option>`
@@ -491,7 +515,7 @@ function renderSkillRow(agente, pericia, sobrecarregado) {
   `;
 }
 
-function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw }) {
+function bindSheetEvents(root, { agente, combate, max, habilidades = [], saveAgentPatch, redraw }) {
   // Campos de texto do cabeçalho e notas
   root.querySelectorAll('[data-field]').forEach((el) => {
     el.addEventListener('change', async () => {
@@ -499,12 +523,14 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
       const value = el.value;
       if (field === 'classe') {
         const cls = CLASSES[value];
+        const validTrilha = cls?.trilhas?.includes(agente.trilha) ? agente.trilha : '';
         await saveAgentPatch({
           classe: value,
+          trilha: validTrilha,
           proficiencias: cls ? cls.proficiencias : agente.proficiencias,
         });
       } else {
-        await saveAgentPatch({ [field]: value }, field === 'nome');
+        await saveAgentPatch({ [field]: value }, field === 'nome' || field === 'trilha');
       }
     });
   });
@@ -656,15 +682,25 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
     showNoticeToast('Ficha exportada', `Arquivo ${filename} baixado com sucesso.`);
   });
 
-  // Rolagem de perícias
+  // Rolagem de perícias (usa o atributo selecionado na linha)
   root.querySelectorAll('[data-roll-skill]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const pid = btn.dataset.rollSkill;
       const meta = PERICIAS_LIST.find((p) => p.id === pid);
       if (!meta) return;
-      const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado);
-      const attrVal = Number(agente.atributos?.[meta.atributo] ?? 1);
-      rollOrdemTest(`Perícia: ${meta.nome}`, attrVal, calc.total);
+      const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado, habilidades);
+      const attrVal = Number(agente.atributos?.[calc.atributo] ?? 1);
+      rollOrdemTest(`Perícia: ${meta.nome} (${calc.atributo.toUpperCase()})`, attrVal, calc.total);
+    });
+  });
+
+  // Alteração de atributo-base de uma perícia
+  root.querySelectorAll('[data-skill-attr]').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      const pid = sel.dataset.skillAttr;
+      const pericias = structuredClone(agente.pericias || {});
+      pericias[pid] = { ...(pericias[pid] || { treino: 0, outros: 0 }), atributo: sel.value };
+      await saveAgentPatch({ pericias });
     });
   });
 

@@ -516,7 +516,7 @@
 .skills-table-head,
 .skill-row {
   display: grid;
-  grid-template-columns: 1fr 44px 46px 76px 46px;
+  grid-template-columns: 1fr 58px 46px 76px 46px;
   align-items: center;
   gap: 6px;
 }
@@ -2133,4 +2133,139 @@
   border-color: var(--color-accent-border);
   color: var(--color-accent-text);
   background-color: var(--color-accent-subtle);
+}
+
+/* ==========================================================================
+   ATRIBUTO EDITÁVEL POR PERÍCIA (HOVER/CLIQUE) + TOGGLE DE AFINIDADE
+   ========================================================================== */
+
+select.skill-attr-select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 1px solid transparent !important;
+  border-radius: var(--radius-xs);
+  padding: 3px 4px !important;
+  width: 100%;
+  min-width: 52px;
+  text-align: center;
+  text-align-last: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+select.skill-attr-select:hover {
+  border-color: var(--color-border-strong) !important;
+  background-color: var(--color-surface-elevated) !important;
+  color: var(--color-accent-text);
+}
+
+select.skill-attr-select:focus {
+  outline: none;
+  box-shadow: none;
+  border-color: var(--color-accent-text) !important;
+  background-color: var(--color-surface-elevated) !important;
+  color: var(--color-accent-text);
+}
+
+select.skill-attr-select.is-custom {
+  color: var(--color-accent-text);
+  font-weight: 800;
+}
+
+select.skill-attr-select option {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+.afinidade-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.afinidade-toggle input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.afinidade-toggle.is-active {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-subtle);
+  color: var(--color-accent-text);
+}
+
+.inv-patente-select {
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.inv-patente-select option {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+/* ==========================================================================
+   FILTROS COMBINÁVEIS NO MODAL DE ITENS (ARMAS + CATEGORIA)
+   ========================================================================== */
+
+.catalog-filters-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.catalog-filter-select {
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  min-width: 112px;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.catalog-filter-select:hover {
+  border-color: var(--color-accent-text);
+  color: var(--color-text);
+}
+
+.catalog-filter-select.is-active {
+  border-color: var(--color-accent-text);
+  background-color: var(--color-accent-subtle);
+  color: var(--color-accent-text);
+}
+
+.catalog-filter-select option {
+  background-color: var(--color-surface);
+  color: var(--color-text);
 }

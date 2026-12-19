@@ -32,7 +32,7 @@ const ARMA_ALCANCES = [
 ];
 
 export function renderCombateTab(container, ctx) {
-  const { agente, ataques, combate, refresh } = ctx;
+  const { agente, ataques, habilidades = [], combate, refresh } = ctx;
   let filterText = '';
 
   container.innerHTML = `
@@ -76,7 +76,7 @@ export function renderCombateTab(container, ctx) {
     listEl.innerHTML = filtered
       .map((atk) => {
         const periciaMeta = PERICIAS_LIST.find((p) => p.id === atk.pericia) || PERICIAS_LIST.find((p) => p.id === 'luta');
-        const periciaCalc = calcPericiaTotal(agente, periciaMeta.id, combate.carga.sobrecarregado);
+        const periciaCalc = calcPericiaTotal(agente, periciaMeta.id, combate.carga.sobrecarregado, habilidades);
         const totalAtkBonus = periciaCalc.total + (Number(atk.ataque_bonus) || 0);
         const attrDanoVal = atk.atributo_dano && atk.atributo_dano !== 'nenhum'
           ? Number(agente.atributos?.[atk.atributo_dano] ?? 0)
@@ -140,9 +140,9 @@ export function renderCombateTab(container, ctx) {
       if (!atk) return;
 
       const periciaMeta = PERICIAS_LIST.find((p) => p.id === atk.pericia) || PERICIAS_LIST.find((p) => p.id === 'luta');
-      const periciaCalc = calcPericiaTotal(agente, periciaMeta.id, combate.carga.sobrecarregado);
+      const periciaCalc = calcPericiaTotal(agente, periciaMeta.id, combate.carga.sobrecarregado, habilidades);
       const totalAtkBonus = periciaCalc.total + (Number(atk.ataque_bonus) || 0);
-      const attrVal = Number(agente.atributos?.[periciaMeta.atributo] ?? 1);
+      const attrVal = Number(agente.atributos?.[periciaCalc.atributo] ?? 1);
       const attrDanoVal = atk.atributo_dano && atk.atributo_dano !== 'nenhum'
         ? Number(agente.atributos?.[atk.atributo_dano] ?? 0)
         : 0;

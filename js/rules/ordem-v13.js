@@ -199,33 +199,172 @@ export function calcPePorTurno(nex) {
 }
 
 /**
- * Calcula PV, PE e SAN máximos com base em Classe, NEX, VIG, PRE e bônus extras.
+ * Calcula todos os bônus passivos automáticos provenientes de:
+ * - Habilidades de Trilha (ex: Casca Grossa, Inventário Otimizado, Iniciativa Aprimorada, Rituais Eficientes, Mente Sã, Inabalável, Inquebrável)
+ * - Poderes Paranormais com suporte a Afinidade (ex: Sangue de Ferro, Potencial Aprimorado, Encarar a Morte, Visão do Oculto, Sensitivo, Precognição, Resistir a <Elemento>)
+ * - Poderes de Origem / Classe passivos (ex: Calejado, Cicatrizes Psicológicas, Patrulha, Reflexos Defensivos, Dedicação)
  */
-export function calcRecursosMax(agente) {
+export function calcPassivosHabilidades(agente, habilidades = []) {
+  const n = agente.classe === 'Mundano' || Number(agente.nex) === 0 ? 0 : calcNivelExposicao(agente.nex);
+  const vig = Number(agente.atributos?.vig ?? 1);
+  const intAttr = Number(agente.atributos?.int ?? 1);
+  const pre = Number(agente.atributos?.pre ?? 1);
+
+  const bonus = {
+    pvExtra: 0,
+    peExtra: 0,
+    sanExtra: 0,
+    peTurnoExtra: 0,
+    peTurnoRituaisExtra: 0,
+    defesaExtra: 0,
+    bloqueioExtra: 0,
+    cargaForcaExtra: 0,
+    dtRituaisExtra: 0,
+    pericias: {},
+    resistenciasAuto: [],
+    ativos: [],
+  };
+
+  const addPericia = (pid, val) => {
+    bonus.pericias[pid] = (bonus.pericias[pid] || 0) + val;
+  };
+
+  const seen = new Set();
+  for (const hab of habilidades || []) {
+    const rawName = String(hab?.nome || '').trim();
+    const norm = rawName.toLowerCase();
+    if (!norm) continue;
+    const af = Boolean(hab?.afinidade);
+    const key = `${norm}|${af}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    // --- HABILIDADES DE TRILHA ---
+    if (norm === 'casca grossa') {
+      bonus.pvExtra += n;
+      bonus.bloqueioExtra += vig;
+      bonus.ativos.push(`Casca Grossa (+${n} PV, +${vig} Bloqueio)`);
+    } else if (norm === 'inventário otimizado' || norm === 'inventario otimizado') {
+      bonus.cargaForcaExtra += Math.max(0, intAttr);
+      bonus.ativos.push(`Inventário Otimizado (+${Math.max(0, intAttr) * 5} Carga)`);
+    } else if (norm === 'iniciativa aprimorada') {
+      addPericia('iniciativa', 5);
+      bonus.ativos.push('Iniciativa Aprimorada (+5 Iniciativa)');
+    } else if (norm === 'rituais eficientes') {
+      bonus.dtRituaisExtra += 5;
+      bonus.ativos.push('Rituais Eficientes (+5 DT Rituais)');
+    } else if (norm === 'mente sã' || norm === 'mente sa') {
+      bonus.resistenciasAuto.push('Resistência Paranormal +5');
+    } else if (norm === 'presença poderosa' || norm === 'presenca poderosa') {
+      bonus.peTurnoRituaisExtra += Math.max(0, pre);
+      bonus.ativos.push(`Presença Poderosa (+${Math.max(0, pre)} PE/turno p/ rituais)`);
+    } else if (norm === 'inabalável' || norm === 'inabalavel') {
+      bonus.resistenciasAuto.push('Mental 10, Paranormal 10');
+    } else if (norm === 'inquebrável' || norm === 'inquebravel') {
+      // Ativo automaticamente quando machucado (PV <= 50%)
+      bonus._inquebravel = true;
+    }
+
+    // --- PODERES PARANORMAIS ---
+    else if (norm === 'sangue de ferro') {
+      bonus.pvExtra += 2 * n;
+      if (af) {
+        addPericia('fortitude', 5);
+        bonus.resistenciasAuto.push('Imune a venenos e doenças');
+        bonus.ativos.push(`Sangue de Ferro [Afinidade] (+${2 * n} PV, +5 Fortitude)`);
+      } else {
+        bonus.ativos.push(`Sangue de Ferro (+${2 * n} PV)`);
+      }
+    } else if (norm === 'potencial aprimorado') {
+      const mult = af ? 2 : 1;
+      bonus.peExtra += mult * n;
+      bonus.ativos.push(`Potencial Aprimorado${af ? ' [Afinidade]' : ''} (+${mult * n} PE)`);
+    } else if (norm === 'visão do oculto' || norm === 'visao do oculto') {
+      addPericia('percepcao', 5);
+      bonus.ativos.push('Visão do Oculto (+5 Percepção)');
+    } else if (norm === 'sensitivo') {
+      addPericia('diplomacia', 5);
+      addPericia('intimidacao', 5);
+      addPericia('intuicao', 5);
+      bonus.ativos.push('Sensitivo (+5 Dipl/Intim/Intui)');
+    } else if (norm === 'precognição' || norm === 'precognicao') {
+      bonus.defesaExtra += 2;
+      addPericia('fortitude', 2);
+      addPericia('reflexos', 2);
+      addPericia('vontade', 2);
+      bonus.ativos.push('Precognição (+2 Def, +2 Resistências)');
+    } else if (norm === 'encarar a morte') {
+      const extra = af ? 3 : 1;
+      bonus.peTurnoExtra += extra;
+      bonus.ativos.push(`Encarar a Morte (+${extra} PE/turno)`);
+    } else if (norm.startsWith('resistir a')) {
+      bonus.resistenciasAuto.push(`Resistência Elemental ${af ? 20 : 10}`);
+    }
+
+    // --- PODERES DE ORIGEM / CLASSE PASSIVOS ---
+    else if (norm === 'calejado') {
+      bonus.pvExtra += n;
+    } else if (norm === 'cicatrizes psicológicas' || norm === 'cicatrizes psicologicas') {
+      bonus.sanExtra += n;
+    } else if (norm === 'patrulha') {
+      bonus.defesaExtra += 2;
+    } else if (norm === 'reflexos defensivos') {
+      bonus.defesaExtra += 2;
+      addPericia('fortitude', 2);
+      addPericia('reflexos', 2);
+      addPericia('vontade', 2);
+    } else if (norm === 'dedicação' || norm === 'dedicacao') {
+      const impares = Math.max(0, Math.floor((Number(agente.nex) || 5) / 10));
+      bonus.peExtra += 1 + impares;
+      bonus.peTurnoExtra += 1;
+    }
+  }
+
+  return bonus;
+}
+
+/**
+ * Calcula PV, PE e SAN máximos com base em Classe, NEX, VIG, PRE, bônus extras e habilidades passivas.
+ */
+export function calcRecursosMax(agente, habilidades = []) {
   const cls = CLASSES[agente.classe] || CLASSES.Combatente;
   const isMundano = agente.classe === 'Mundano' || Number(agente.nex) === 0;
   const n = isMundano ? 1 : calcNivelExposicao(agente.nex);
   const vig = Number(agente.atributos?.vig ?? 1);
   const pre = Number(agente.atributos?.pre ?? 1);
+  const passivos = calcPassivosHabilidades(agente, habilidades);
 
   const pvBase = cls.pvInicial + vig + (n - 1) * (cls.pvPorNex + vig);
   const peBase = cls.peInicial + pre + (n - 1) * (cls.pePorNex + pre);
   const sanBase = cls.sanInicial + (n - 1) * cls.sanPorNex;
 
   return {
-    pvMax: Math.max(1, pvBase + (Number(agente.pv_max_extra) || 0)),
-    peMax: Math.max(1, peBase + (Number(agente.pe_max_extra) || 0)),
-    sanMax: Math.max(1, sanBase + (Number(agente.san_max_extra) || 0)),
+    pvMax: Math.max(1, pvBase + (Number(agente.pv_max_extra) || 0) + passivos.pvExtra),
+    peMax: Math.max(1, peBase + (Number(agente.pe_max_extra) || 0) + passivos.peExtra),
+    sanMax: Math.max(1, sanBase + (Number(agente.san_max_extra) || 0) + passivos.sanExtra),
+    passivos,
   };
 }
 
 /**
  * Calcula Carga Máxima, Carga Atual e estado de Sobrecarga.
- * Regra v1.3: 5 * FOR (mínimo 2 se FOR = 0). Sobrecarga: > max até 2 * max.
+ * Regra v1.3: 5 * FOR (mínimo 2 se FOR = 0).
+ * - Inventário Otimizado: 5 * (FOR + INT)
+ * - Mochila Militar (equipada ou com carga_bonus): +2 espaços na carga máxima (e ocupa 0 espaços).
  */
-export function calcCarga(agente, itens = []) {
-  const forca = Number(agente.atributos?.for ?? 1);
-  const max = forca <= 0 ? 2 : forca * 5;
+export function calcCarga(agente, itens = [], habilidades = []) {
+  const passivos = calcPassivosHabilidades(agente, habilidades);
+  const forcaEfetiva = Number(agente.atributos?.for ?? 1) + passivos.cargaForcaExtra;
+  const bonusCargaItens = itens.reduce((sum, item) => {
+    const bonus = Number(item.detalhes?.carga_bonus) || 0;
+    const isMochila = String(item.nome || '').toLowerCase().includes('mochila militar');
+    if (item.equipado && (bonus > 0 || isMochila)) {
+      return sum + (bonus || 2);
+    }
+    return sum;
+  }, 0);
+
+  const max = (forcaEfetiva <= 0 ? 2 : forcaEfetiva * 5) + bonusCargaItens;
   const atual = itens.reduce((sum, item) => sum + (Number(item.espacos) || 0), 0);
   const sobrecarregado = atual > max;
   const limiteAbsoluto = max * 2;
@@ -234,6 +373,7 @@ export function calcCarga(agente, itens = []) {
   return {
     atual: Math.round(atual * 10) / 10,
     max,
+    bonusCargaItens,
     limiteAbsoluto,
     sobrecarregado,
     excedeuLimite,
@@ -264,20 +404,25 @@ export function calcPatente(pontosPrestigio, itens = []) {
 }
 
 /**
- * Calcula bônus total de uma perícia (Treino + Outros - 5 se sobrecarregado e perícia com '+').
+ * Calcula bônus total de uma perícia (Treino + Outros + Passivos - 5 se sobrecarregado e perícia com '+').
  */
-export function calcPericiaTotal(agente, periciaId, sobrecarregado = false) {
+export function calcPericiaTotal(agente, periciaId, sobrecarregado = false, habilidades = []) {
   const meta = PERICIAS_LIST.find((p) => p.id === periciaId);
   const state = agente.pericias?.[periciaId] || { treino: 0, outros: 0 };
+  const passivos = calcPassivosHabilidades(agente, habilidades);
   const treino = Number(state.treino) || 0;
   const outros = Number(state.outros) || 0;
+  const bonusHabilidades = passivos.pericias[periciaId] || 0;
   const penalidadeCarga = sobrecarregado && meta?.carga ? -5 : 0;
+  const atributo = state.atributo || meta?.atributo || 'int';
 
   return {
     treino,
     outros,
+    bonusHabilidades,
     penalidadeCarga,
-    total: treino + outros + penalidadeCarga,
+    atributo,
+    total: treino + outros + bonusHabilidades + penalidadeCarga,
     treinada: treino > 0,
   };
 }
@@ -285,8 +430,9 @@ export function calcPericiaTotal(agente, periciaId, sobrecarregado = false) {
 /**
  * Calcula Defesa, Bloqueio (RD), Esquiva e Deslocamento efetivo.
  */
-export function calcCombateStats(agente, itens = []) {
-  const carga = calcCarga(agente, itens);
+export function calcCombateStats(agente, itens = [], habilidades = []) {
+  const passivos = calcPassivosHabilidades(agente, habilidades);
+  const carga = calcCarga(agente, itens, habilidades);
   const agi = Number(agente.atributos?.agi ?? 1);
 
   const itensComDefesaEquipados = itens.filter(
@@ -305,13 +451,22 @@ export function calcCombateStats(agente, itens = []) {
   const outros = Number(agente.defesa_outros) || 0;
   const penalidadeSobrecarga = carga.sobrecarregado ? -2 : 0;
 
-  const defesa = 10 + agi + equipTotal + outros + penalidadeSobrecarga;
+  // Inquebrável (Tropa de Choque 99%): +5 Defesa quando machucado (PV <= metade do máx)
+  let bonusInquebravel = 0;
+  if (passivos._inquebravel) {
+    const rec = calcRecursosMax(agente, habilidades);
+    if (Number(agente.pv_atual ?? rec.pvMax) <= Math.floor(rec.pvMax / 2)) {
+      bonusInquebravel = 5;
+    }
+  }
 
-  const fort = calcPericiaTotal(agente, 'fortitude', carga.sobrecarregado);
-  const refl = calcPericiaTotal(agente, 'reflexos', carga.sobrecarregado);
+  const defesa = 10 + agi + equipTotal + outros + passivos.defesaExtra + bonusInquebravel + penalidadeSobrecarga;
+
+  const fort = calcPericiaTotal(agente, 'fortitude', carga.sobrecarregado, habilidades);
+  const refl = calcPericiaTotal(agente, 'reflexos', carga.sobrecarregado, habilidades);
 
   const bloqueioDisponivel = fort.treinada;
-  const bloqueioRD = bloqueioDisponivel ? fort.total : 0;
+  const bloqueioRD = bloqueioDisponivel ? fort.total + passivos.bloqueioExtra : 0;
 
   const esquivaDisponivel = refl.treinada;
   const esquivaTotal = esquivaDisponivel ? defesa + refl.total : defesa;
@@ -325,6 +480,7 @@ export function calcCombateStats(agente, itens = []) {
     equipManual,
     equipTotal,
     bonusProtecoesEquipadas,
+    bonusHabilidadesDefesa: passivos.defesaExtra + bonusInquebravel,
     protecoesEquipadasResumo,
     penalidadeSobrecarga,
     bloqueioDisponivel,
@@ -334,16 +490,18 @@ export function calcCombateStats(agente, itens = []) {
     deslocEfetivo,
     quadrados,
     carga,
+    passivos,
   };
 }
 
 /**
- * DT de Rituais = 10 + Limite de PE/turno + PRE
+ * DT de Rituais = 10 + Limite de PE/turno base + PRE + bônus passivos (ex: Rituais Eficientes +5)
  */
-export function calcDtRituais(agente) {
+export function calcDtRituais(agente, habilidades = []) {
   const peTurno = calcPePorTurno(agente.nex);
   const pre = Number(agente.atributos?.pre ?? 1);
-  return 10 + peTurno + pre;
+  const passivos = calcPassivosHabilidades(agente, habilidades);
+  return 10 + peTurno + pre + passivos.dtRituaisExtra;
 }
 
 /**
