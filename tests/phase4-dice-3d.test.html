@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Fase 4 — Experiência de Rolagem 3D (#dice-overlay)</title>
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #sandbox { position: fixed; left: -9999px; top: 0; width: 1000px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Fase 4 — Experiência de Rolagem 3D (#dice-overlay)</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+  <div id="sandbox"></div>
+  <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+    <div id="modal-container" class="modal-container" role="dialog" aria-modal="true" tabindex="-1"></div>
+  </div>
+  <div id="dice-overlay" class="dice-overlay hidden" aria-hidden="true"></div>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module">
+    const origFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (typeof input === 'string' && input.startsWith('./data/')) {
+        return origFetch('../data/' + input.slice('./data/'.length), init);
+      }
+      return origFetch(input, init);
+    };
+
+    import { rollDie, rollOrdemTest, rollFormula } from '../js/services/dice.js';
+    import { closeDiceOverlay, revealDiceOverlay, getDiceOverlayState } from '../js/utils/diceStage.js';
+    import { createDieMesh, computeTargetQuaternion, getActiveAnimationCount } from '../js/utils/dice3dRenderer.js';
+    import { showErrorToast, closeModal } from '../js/utils/modal.js';
+    import { showNoticeToast } from '../js/utils/image.js';
+    import { renderCombateTab } from '../js/tabs/combate.js';
+    import { renderRituaisTab } from '../js/tabs/rituais.js';
+    import { calcCombateStats } from '../js/rules/ordem-v13.js';
+    import { repository } from '../js/services/repository.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const sandbox = document.getElementById('sandbox');
+    const overlay = document.getElementById('dice-overlay');
+    const toastRoot = document.getElementById('toast-stack');
+
+    const DB_KEY = 'kaiser_op_db_v1';
+    const backupDb = localStorage.getItem(DB_KEY);
+    const results = [];
+    const wait = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function resetEnv() {
+      closeDiceOverlay();
+      closeModal();
+      localStorage.removeItem(DB_KEY);
+      toastRoot.innerHTML = '';
+      sandbox.innerHTML = '';
+    }
+
+    async function createAgent() {
+      return await repository.createAgente({
+        nome: 'Agente 3D',
+        classe: 'Combatente',
+        origem: 'Militar',
+        nex: 15,
+        atributos: { agi: 3, for: 2, int: 2, pre: 2, vig: 2 },
+        pericias: { luta: { treino: 5, outros: 2 }, pontaria: { treino: 5, outros: 0 } },
+      });
+    }
+
+    async function runTest(num, name, fn) {
+      resetEnv();
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      }
+    }
+
+    // 1. Abertura e fechamento do overlay
+    await runTest(1, 'Overlay: Abertura centralizada, ARIA dialog e fechamento por botão/backdrop', async () => {
+      rollOrdemTest('Teste Simples', 1, 5);
+      assert(!overlay.classList.contains('hidden'), 'Overlay não abriu');
+      const panel = overlay.querySelector('.dice-modal-panel');
+      assert(panel.getAttribute('role') === 'dialog', 'role="dialog" ausente');
+      assert(panel.getAttribute('aria-modal') === 'true', 'aria-modal="true" ausente');
+
+      revealDiceOverlay();
+      overlay.querySelector('.dice-modal-footer [data-dice-close]').click();
+      assert(overlay.classList.contains('hidden'), 'Overlay não fechou pelo botão Fechar');
+
+      // Fechamento por backdrop após revelado
+      rollOrdemTest('Teste Backdrop', 1, 0);
+      revealDiceOverlay();
+      overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      assert(overlay.classList.contains('hidden'), 'Overlay não fechou ao clicar no backdrop');
+    });
+
+    // 2. Rolagens de d20
+    await runTest(2, 'Rolagem d20: Renderiza poliedro 3D d20 e revela resultado exato', async () => {
+      const origRand = Math.random;
+      Math.random = () => 0.7; // floor(0.7*20)+1 = 15
+      let res;
+      try {
+        res = rollOrdemTest('Perícia: Investigação', 1, 5);
+      } finally {
+        Math.random = origRand;
+      }
+      assert(res.chosen === 15 && res.total === 20, `Cálculo incorreto: ${JSON.stringify(res)}`);
+      revealDiceOverlay();
+      assert(overlay.querySelector('.die-kind-d20'), 'Dado 3D d20 não renderizado');
+      assert(overlay.querySelector('[data-roll-total]').textContent.trim() === '20', 'Total 20 não exibido');
+      assert(overlay.querySelector('[data-roll-detail]').textContent.includes('1d20'), 'Detalhe da fórmula ausente');
+    });
+
+    // 3. Rolagens com vantagem (attr >= 2) e desvantagem (attr <= 0)
+    await runTest(3, 'Vantagem e Desvantagem: Destaca dado escolhido e atenua descartados', async () => {
+      const seq = [0.2, 0.85, 0.4]; // 5, 18, 9 -> maior = 18
+      let i = 0;
+      const origRand = Math.random;
+      Math.random = () => seq[i++ % seq.length];
+      try {
+        const resAdv = rollOrdemTest('Vantagem', 3, 2);
+        assert(resAdv.chosen === 18 && resAdv.total === 20, 'Vantagem falhou no cálculo');
+        revealDiceOverlay();
+        const chosen = overlay.querySelectorAll('.die-unit.is-chosen');
+        const discarded = overlay.querySelectorAll('.die-unit.is-discarded');
+        assert(chosen.length === 1 && chosen[0].dataset.dieValue === '18', 'Dado escolhido 18 não destacado');
+        assert(discarded.length === 2, `Esperado 2 dados descartados, obtido ${discarded.length}`);
+      } finally {
+        Math.random = origRand;
+      }
+
+      closeDiceOverlay();
+      const seqDis = [0.8, 0.15]; // 17, 4 -> menor = 4
+      let j = 0;
+      Math.random = () => seqDis[j++ % seqDis.length];
+      try {
+        const resDis = rollOrdemTest('Desvantagem', 0, 5);
+        assert(resDis.chosen === 4 && resDis.total === 9, 'Desvantagem falhou no cálculo');
+        revealDiceOverlay();
+        const chosen = overlay.querySelectorAll('.die-unit.is-chosen');
+        assert(chosen.length === 1 && chosen[0].dataset.dieValue === '4', 'Dado menor (4) não destacado na desvantagem');
+      } finally {
+        Math.random = origRand;
+      }
+    });
+
+    // 4. Fórmula 2d6+4 (geometria 3D cubo real de 6 faces no Canvas)
+    await runTest(4, 'Fórmula 2d6+4: Renderiza cubos 3D reais de 6 faces no Canvas e calcula total corretamente', async () => {
+      const seq = [0.5, 0.85]; // 4, 6 -> 4+6+4 = 14
+      let i = 0;
+      const origRand = Math.random;
+      Math.random = () => seq[i++ % seq.length];
+      let res;
+      try {
+        res = rollFormula('Dano Espada', '2d6+4');
+      } finally {
+        Math.random = origRand;
+      }
+      assert(res && res.total === 14, `Esperado total 14, obtido ${res?.total}`);
+      revealDiceOverlay();
+      const canvas = overlay.querySelector('canvas.dice-3d-canvas');
+      assert(canvas && canvas.width > 0 && canvas.height > 0, 'Canvas 3D não foi renderizado');
+      const d6Mesh = createDieMesh(6);
+      assert(d6Mesh.faces.length === 6 && d6Mesh.faces.every((f) => f.indices.length === 4), 'd6 deve ter 6 faces quadradas');
+      assert(overlay.querySelectorAll('.die-kind-d6').length === 2, 'Esperado 2 dados d6');
+      assert(overlay.querySelector('[data-roll-total]').textContent.trim() === '14', 'Total 14 não exibido');
+    });
+
+    // 5. Suporte visual e geométrico real a d4, d6, d8, d10, d12, d20, d100 e modo compacto
+    await runTest(5, 'Geometrias 3D: d4, d6, d8, d10, d12, d20, d100 com poliedros reais e modo compacto', async () => {
+      const expectedFaces = { 4: 4, 6: 6, 8: 8, 10: 10, 12: 12, 20: 20, 100: 10 };
+      for (const [sides, faceCount] of Object.entries(expectedFaces)) {
+        const mesh = createDieMesh(Number(sides));
+        assert(mesh.faces.length === faceCount, `d${sides} deveria ter ${faceCount} faces, obtido ${mesh.faces.length}`);
+      }
+      assert(createDieMesh(12).faces.every((f) => f.indices.length === 5), 'd12 deve ter faces pentagonais');
+      assert(createDieMesh(20).faces.every((f) => f.indices.length === 3), 'd20 deve ter faces triangulares');
+
+      rollFormula('Todos Poliedros', '1d4+1d6+1d8+1d10+1d12+1d20+1d100');
+      revealDiceOverlay();
+      for (const kind of ['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd100']) {
+        assert(overlay.querySelector(`.die-kind-${kind}`), `Tipo visual ${kind} não renderizado`);
+      }
+      assert(overlay.querySelector('.dice-stage.is-compact'), 'Modo compacto deveria ativar para 7+ dados');
+
+      closeDiceOverlay();
+      rollFormula('Muitos Dados', '20d6');
+      revealDiceOverlay();
+      assert(overlay.querySelectorAll('.die-unit').length === 16, 'Limite visual de 16 dados 3D não aplicado');
+      assert(overlay.querySelector('.dice-overflow-pill')?.textContent.includes('+4'), 'Pill +4 dados ausente');
+    });
+
+    // 6. Ataque combinado com dano (agrupado sem sobrescrever)
+    await runTest(6, 'Ataque combinado: Agrupa Ataque + Dano no mesmo overlay sem sobrescrever', async () => {
+      const ag = await createAgent();
+      const atk = await repository.createAtaque(ag.id, {
+        nome: 'Katana',
+        dano: '1d10',
+        critico_margem: 19,
+        critico_multiplicador: 2,
+        pericia: 'luta',
+        atributo_dano: 'agi',
+      });
+      const ataques = [atk];
+      const combate = calcCombateStats(ag, []);
+      renderCombateTab(sandbox, {
+        agente: ag,
+        ataques,
+        combate,
+        getLatestState: () => ({ agente: ag, ataques, combate }),
+        refresh: async () => {},
+      });
+
+      const origRand = Math.random;
+      Math.random = () => 0.5; // d20 = 11 (não crítico), d10 = 6
+      try {
+        sandbox.querySelector('[data-roll-atk]').click();
+      } finally {
+        Math.random = origRand;
+      }
+
+      revealDiceOverlay();
+      const entries = overlay.querySelectorAll('.dice-entry');
+      assert(entries.length === 2, `Esperado 2 seções (Ataque + Dano) no mesmo overlay, encontrado ${entries.length}`);
+      assert(entries[0].textContent.includes('Ataque: Katana'), 'Primeira seção não contém Ataque');
+      assert(entries[1].textContent.includes('Dano: Katana'), 'Segunda seção não contém Dano');
+    });
+
+    // 7. Dano crítico automático
+    await runTest(7, 'Dano Crítico: Disparo automático preserva multiplicador e classificação CRÍTICO', async () => {
+      const ag = await createAgent();
+      const atk = await repository.createAtaque(ag.id, {
+        nome: 'Machado Crítico',
+        dano: '1d8',
+        critico_margem: 19,
+        critico_multiplicador: 3,
+        pericia: 'luta',
+        atributo_dano: 'for',
+      });
+      const ataques = [atk];
+      const combate = calcCombateStats(ag, []);
+      renderCombateTab(sandbox, {
+        agente: ag,
+        ataques,
+        combate,
+        getLatestState: () => ({ agente: ag, ataques, combate }),
+        refresh: async () => {},
+      });
+
+      const origRand = Math.random;
+      Math.random = () => 0.99; // d20 = 20 -> CRÍTICO x3 (3d8 + 2)
+      try {
+        sandbox.querySelector('[data-roll-atk]').click();
+      } finally {
+        Math.random = origRand;
+      }
+
+      revealDiceOverlay();
+      const entries = overlay.querySelectorAll('.dice-entry');
+      assert(entries.length === 2, 'Ataque crítico combinado deveria ter 2 seções');
+      assert(entries[0].querySelector('[data-roll-classification="crit-20"]'), 'Badge CRÍTICO 20 ausente no ataque');
+      assert(entries[1].textContent.includes('Dano Crítico (x3)'), 'Dano Crítico (x3) ausente');
+      assert(entries[1].querySelectorAll('.die-kind-d8').length === 3, 'Multiplicador x3 deveria rolar 3d8');
+    });
+
+    // 8. Preservação dos contratos de retorno (rollDie, rollOrdemTest, rollFormula)
+    await runTest(8, 'Contratos: rollDie, rollOrdemTest e rollFormula preservam assinaturas e retornos', async () => {
+      const d = rollDie(20);
+      assert(Number.isInteger(d) && d >= 1 && d <= 20, `rollDie(20) fora do intervalo: ${d}`);
+      const t = rollOrdemTest('Contrato', 2, 3);
+      assert(Array.isArray(t.rolls) && t.rolls.length === 2 && t.mod === 3 && t.total === t.chosen + 3, 'Retorno de rollOrdemTest alterado');
+      closeDiceOverlay();
+      const f = rollFormula('Fórmula', '2d6+1');
+      assert(typeof f.total === 'number' && typeof f.detail === 'string', 'Retorno de rollFormula alterado');
+      closeDiceOverlay();
+      const inv = rollFormula('Inválida', 'abc');
+      assert(inv === null, 'Fórmula inválida deveria continuar retornando null');
+    });
+
+    // 9. Movimento físico, desaceleração, parada natural e encerramento do loop rAF
+    await runTest(9, 'Animação e Física: Inicia em rolling, desacelera até parada natural e encerra loop rAF', async () => {
+      rollFormula('Animação Natural', '2d6+3');
+      assert(getDiceOverlayState().state === 'rolling', 'Deveria iniciar no estado rolling');
+      assert(getActiveAnimationCount() >= 1, 'Loop rAF deveria estar ativo durante rolling');
+      assert(overlay.querySelector('.dice-modal-panel.is-rolling'), 'Classe is-rolling ausente');
+      await wait(1650);
+      assert(getDiceOverlayState().state === 'revealed', 'Deveria transicionar para revealed após parada natural');
+      assert(getActiveAnimationCount() === 0, `Loop rAF não foi encerrado após parada natural: ${getActiveAnimationCount()}`);
+      assert(overlay.querySelector('.dice-modal-panel.is-revealed'), 'Classe is-revealed ausente');
+      const bodies = getDiceOverlayState().scenes[0]?.getBodies() || [];
+      assert(bodies.length === 2 && bodies.every((b) => b.settled && b.z === 0), 'Corpos 3D não assentaram em z=0');
+    });
+
+    // 10. Pular animação
+    await runTest(10, 'Pular animação: Botão "Pular animação" revela imediatamente sem perder o resultado', async () => {
+      const res = rollOrdemTest('Pular', 2, 4);
+      assert(getDiceOverlayState().state === 'rolling', 'Deveria estar em rolling');
+      overlay.querySelector('[data-dice-skip]').click();
+      assert(getDiceOverlayState().state === 'revealed', 'Botão pular não revelou imediatamente');
+      assert(!overlay.classList.contains('hidden'), 'Overlay não deve fechar ao pular');
+      assert(overlay.querySelector('[data-roll-total]').textContent.trim() === String(res.total), 'Resultado perdido ao pular');
+    });
+
+    // 11. Escape (revela primeiro, fecha depois) e restauração de foco
+    await runTest(11, 'Escape e Foco: 1º Escape revela, 2º Escape fecha e restaura foco ao acionador', async () => {
+      const trigger = document.createElement('button');
+      trigger.textContent = 'Rolar';
+      sandbox.appendChild(trigger);
+      trigger.focus();
+
+      rollOrdemTest('Teste Esc', 2, 0);
+      assert(getDiceOverlayState().state === 'rolling', 'Pré-condição: rolling');
+
+      // 1º Escape -> revela sem fechar
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      assert(getDiceOverlayState().state === 'revealed', '1º Escape deveria revelar resultado');
+      assert(!overlay.classList.contains('hidden'), '1º Escape não deveria fechar durante animação');
+
+      // 2º Escape -> fecha e restaura foco
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      assert(overlay.classList.contains('hidden'), '2º Escape deveria fechar overlay');
+      assert(document.activeElement === trigger, 'Foco não retornou ao acionador');
+    });
+
+    // 12. Reduced motion
+    await runTest(12, 'Reduced Motion: Revela imediatamente sem aguardar animação quando prefers-reduced-motion está ativo', async () => {
+      const origMatchMedia = window.matchMedia;
+      window.matchMedia = (q) => ({
+        matches: q.includes('prefers-reduced-motion'),
+        media: q,
+        addListener() {},
+        removeListener() {},
+      });
+      try {
+        rollOrdemTest('Reduced Motion', 2, 5);
+        assert(getDiceOverlayState().state === 'revealed', 'Com prefers-reduced-motion deveria abrir já em revealed');
+        assert(overlay.querySelector('.dice-modal-panel.is-revealed'), 'Painel não está em is-revealed');
+      } finally {
+        window.matchMedia = origMatchMedia;
+      }
+    });
+
+    // 13. Rolagens de rituais + compatibilidade com toasts de erro e aviso
+    await runTest(13, 'Rituais e Toasts: Ritual abre overlay 3D e #toast-stack continua funcional para erros/avisos', async () => {
+      const ag = await createAgent();
+      const rit = await repository.createRitual(ag.id, {
+        nome: 'Decadência',
+        elemento: 'Morte',
+        circulo: 1,
+        dados_base: '2d8+2',
+      });
+      renderRituaisTab(sandbox, {
+        agente: ag,
+        rituais: [rit],
+        combate: calcCombateStats(ag, []),
+        refresh: async () => {},
+      });
+
+      sandbox.querySelector('[data-roll-rit="base"]').click();
+      revealDiceOverlay();
+      assert(!overlay.classList.contains('hidden'), 'Rolagem de ritual não abriu overlay 3D');
+      assert(overlay.textContent.includes('Decadência'), 'Nome do ritual ausente no overlay');
+      assert(overlay.querySelectorAll('.die-kind-d8').length === 2, 'Ritual 2d8+2 não renderizou 2 dados d8');
+
+      // Confirma que #toast-stack segue funcionando para erros e avisos
+      showErrorToast('Erro de teste', 'Erro');
+      showNoticeToast('Aviso de teste', 'Salvo.');
+      const sysToasts = toastRoot.querySelectorAll('.roll-toast');
+      assert(sysToasts.length === 2, `Esperado 2 toasts no #toast-stack, encontrado ${sysToasts.length}`);
+      assert(sysToasts[0].getAttribute('role') === 'alert', 'Toast de erro perdeu role="alert"');
+      assert(sysToasts[1].getAttribute('role') === 'status', 'Toast de aviso perdeu role="status"');
+    });
+
+    // 14. Orientação final determinística (face sorteada voltada para +Z) e zero loops após fechar
+    await runTest(14, 'Orientação Final e Ciclo de Vida: Face sorteada aponta para a câmera (+Z) e fechar encerra loops', async () => {
+      for (const sides of [4, 6, 8, 10, 12, 20, 100]) {
+        const mesh = createDieMesh(sides);
+        const q = computeTargetQuaternion(mesh, 0);
+        const [qx, qy, qz, qw] = q;
+        const [vx, vy, vz] = mesh.faces[0].normal;
+        const tx = 2 * (qy * vz - qz * vy);
+        const ty = 2 * (qz * vx - qx * vz);
+        const tz = 2 * (qx * vy - qy * vx);
+        const nz = vz + qw * tz + (qx * ty - qy * tx);
+        assert(nz > 0.95, `d${sides} face 0 não foi orientada para a câmera (+Z): nz=${nz.toFixed(3)}`);
+      }
+
+      rollOrdemTest('Fechar Durante Rolling', 3, 2);
+      assert(getActiveAnimationCount() >= 1, 'Loop deveria estar ativo');
+      closeDiceOverlay();
+      assert(getActiveAnimationCount() === 0, `Loop rAF vazou após closeDiceOverlay(): ${getActiveAnimationCount()}`);
+    });
+
+    // 15. Alinhamento horizontal rigoroso (0° inclinação), zero espelhamento e paridade ao pular
+    await runTest(15, 'Alinhamento Final Reto: 70/70 faces com número horizontal (0°), sem inversão e paridade ao pular', async () => {
+      const rotVec = (q, v) => {
+        const [qx, qy, qz, qw] = q;
+        const [vx, vy, vz] = v;
+        const tx = 2 * (qy * vz - qz * vy);
+        const ty = 2 * (qz * vx - qx * vz);
+        const tz = 2 * (qx * vy - qy * vx);
+        return [
+          vx + qw * tx + (qy * tz - qz * ty),
+          vy + qw * ty + (qz * tx - qx * tz),
+          vz + qw * tz + (qx * ty - qy * tx),
+        ];
+      };
+
+      for (const sides of [4, 6, 8, 10, 12, 20, 100]) {
+        const mesh = createDieMesh(sides);
+        for (let fIdx = 0; fIdx < mesh.faces.length; fIdx++) {
+          const face = mesh.faces[fIdx];
+          const q = computeTargetQuaternion(mesh, fIdx, sides);
+          const rN = rotVec(q, face.normal);
+          const rU = rotVec(q, face.tangentU);
+          const rV = rotVec(q, face.tangentV);
+          const det = rU[0] * rV[1] - rU[1] * rV[0];
+          assert(rN[2] > 0.98, `d${sides} face ${fIdx}: normal não voltada para câmera (nz=${rN[2].toFixed(4)})`);
+          assert(rU[0] > 0.999 && Math.abs(rU[1]) < 1e-5, `d${sides} face ${fIdx}: número inclinado (rU=${rU.map((n) => n.toFixed(4))})`);
+          assert(rV[1] > 0.98 && Math.abs(rV[0]) < 1e-5, `d${sides} face ${fIdx}: cisalhamento/inversão vertical (rV=${rV.map((n) => n.toFixed(4))})`);
+          assert(det > 0.98, `d${sides} face ${fIdx}: número espelhado (det=${det.toFixed(4)})`);
+        }
+      }
+
+      // Paridade entre parada natural e pular animação
+      rollFormula('Paridade Skip', '1d4+1d6+1d8+1d10+1d12+1d20+1d100');
+      revealDiceOverlay();
+      const bodies = getDiceOverlayState().scenes[0]?.getBodies() || [];
+      assert(bodies.length === 7, `Esperado 7 corpos 3D, encontrado ${bodies.length}`);
+      for (const b of bodies) {
+        assert(b.settled && b.z === 0, `d${b.sides} não assentou ao pular`);
+        for (let k = 0; k < 4; k++) {
+          assert(Math.abs(b.currentQ[k] - b.targetQ[k]) < 1e-6, `d${b.sides} currentQ difere de targetQ ao pular`);
+        }
+      }
+    });
+
+    // 16. Temas visuais condicionais (Normal = padrão, Crítico = dourado, Desastre = vermelho)
+    await runTest(16, 'Temas Condicionais: Normal mantém padrão, Crítico ativa dourado, Desastre ativa vermelho somente após revelação', async () => {
+      const origRand = Math.random;
+      try {
+        // 1. Resultado normal (d20 = 12) -> padrão durante e após revelação
+        Math.random = () => 0.56;
+        rollOrdemTest('Perícia: Furtividade', 1, 5);
+        assert(getDiceOverlayState().activeTheme === 'default', 'Rolagem normal deveria iniciar em default');
+        revealDiceOverlay();
+        assert(getDiceOverlayState().activeTheme === 'default', 'Resultado normal deveria manter tema default');
+        assert(!overlay.querySelector('[data-roll-inscription]'), 'Resultado normal não deve exibir inscrição especial');
+
+        // 2. Fórmula 3d6 com valores 1 não é desastre (regra real do sistema)
+        closeDiceOverlay();
+        Math.random = () => 0.01; // d6 = 1
+        rollFormula('Dano Espada', '3d6');
+        revealDiceOverlay();
+        assert(getDiceOverlayState().activeTheme === 'default', '3d6 tirando 1 não deve ativar tema de desastre');
+
+        // 3. Crítico 20 (d20 = 20) -> default durante rolagem, gold após revelação
+        closeDiceOverlay();
+        Math.random = () => 0.99;
+        rollOrdemTest('Perícia: Luta', 1, 5);
+        assert(getDiceOverlayState().activeTheme === 'default', 'Crítico 20 não deve antecipar tema gold durante rolling');
+        revealDiceOverlay();
+        assert(getDiceOverlayState().activeTheme === 'gold', 'Crítico 20 deveria transicionar para tema gold');
+        assert(overlay.querySelector('[data-roll-classification="crit-20"]'), 'Badge crit-20 ausente');
+        assert(overlay.querySelector('[data-roll-inscription]')?.textContent.includes('20 NATURAL'), 'Inscrição de 20 natural ausente');
+
+        // 4. Desastre 1 (d20 = 1) -> restaura default ao iniciar, transiciona para crimson após revelação
+        Math.random = () => 0.01;
+        rollOrdemTest('Perícia: Vontade', 1, 2);
+        assert(getDiceOverlayState().activeTheme === 'default', 'Nova rolagem após Crítico 20 deveria resetar para default');
+        revealDiceOverlay();
+        assert(getDiceOverlayState().activeTheme === 'crimson', 'Desastre 1 deveria transicionar para tema crimson');
+        assert(overlay.querySelector('[data-roll-classification="disaster-1"]'), 'Badge disaster-1 ausente');
+        assert(overlay.querySelector('[data-roll-inscription]')?.textContent.includes('1 NATURAL'), 'Inscrição de 1 natural ausente');
+
+        // 5. Nova rolagem normal após desastre restaura default
+        Math.random = () => 0.5;
+        rollOrdemTest('Perícia: Reflexos', 1, 0);
+        assert(getDiceOverlayState().activeTheme === 'default', 'Nova rolagem após Desastre deveria iniciar em default');
+        revealDiceOverlay();
+        assert(getDiceOverlayState().activeTheme === 'default', 'Resultado normal após Desastre não pode herdar tema crimson');
+      } finally {
+        Math.random = origRand;
+      }
+    });
+
+    // 17. Redimensionamento da janela (resize) e limpeza de recursos
+    await runTest(17, 'Resize e Limpeza: Redimensionar janela mantém Canvas íntegro e fechar limpa loops', async () => {
+      rollFormula('Teste Resize', '3d6+2');
+      revealDiceOverlay();
+      const canvas = overlay.querySelector('canvas.dice-3d-canvas');
+      assert(canvas && canvas.width > 0 && canvas.height > 0, 'Canvas inválido antes do resize');
+      window.dispatchEvent(new Event('resize'));
+      assert(canvas.width > 0 && canvas.height > 0, 'Canvas inválido após resize');
+      const bodies = getDiceOverlayState().scenes[0]?.getBodies() || [];
+      assert(bodies.length === 3 && bodies.every((b) => b.settled), 'Corpos perderam estado settled no resize');
+      closeDiceOverlay();
+      assert(getActiveAnimationCount() === 0, 'Loop ativo após fechar');
+    });
+
+    // Restaurar ambiente
+    closeDiceOverlay();
+    if (backupDb !== null) localStorage.setItem(DB_KEY, backupDb);
+    else localStorage.removeItem(DB_KEY);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

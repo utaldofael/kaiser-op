@@ -40,6 +40,7 @@
     import { calcCombateStats } from '../js/rules/ordem-v13.js';
     import { repository } from '../js/services/repository.js';
     import { closeModal } from '../js/utils/modal.js';
+    import { closeDiceOverlay } from '../js/utils/diceStage.js';
 
     const resultsEl = document.getElementById('results');
     const summaryEl = document.getElementById('summary');
@@ -64,6 +65,7 @@
       localStorage.removeItem(DB_KEY);
       toastRoot.innerHTML = '';
       closeModal();
+      closeDiceOverlay();
       sandbox.innerHTML = '';
     }
 
@@ -150,10 +152,10 @@
       mountCombate(ag, ataques);
       sandbox.querySelector('[data-roll-atk]').click();
       await wait(20);
-      const toast = toastRoot.querySelector('.roll-toast');
-      assert(toast, 'Toast de rolagem de ataque não apareceu');
-      assert(toast.textContent.includes('Ataque: Faca'), 'Toast não contém título "Ataque: Faca"');
-      assert(toast.textContent.includes('+10'), `Toast deveria incluir bônus +10 (Luta 7 + bônus 3), obtido: ${toast.textContent}`);
+      const entry = document.querySelector('#dice-overlay .dice-entry');
+      assert(entry, 'Overlay 3D de rolagem de ataque não apareceu');
+      assert(entry.textContent.includes('Ataque: Faca'), 'Overlay não contém título "Ataque: Faca"');
+      assert(entry.textContent.includes('+10'), `Overlay deveria incluir bônus +10 (Luta 7 + bônus 3), obtido: ${entry.textContent}`);
     });
 
     await runTest(3, 'Combate: Rolagem combinada de ataque e dano', async () => {
@@ -176,11 +178,11 @@
       } finally {
         Math.random = origRand;
       }
-      const toasts = toastRoot.querySelectorAll('.roll-toast');
-      assert(toasts.length >= 2, `Esperado 2 toasts (ataque + dano combinado), encontrado ${toasts.length}`);
+      const entries = document.querySelectorAll('#dice-overlay .dice-entry');
+      assert(entries.length >= 2, `Esperado 2 seções (ataque + dano combinado) no overlay, encontrado ${entries.length}`);
       assert(
-        Array.from(toasts).some((t) => t.textContent.includes('Dano')),
-        'Toast de dano combinado não encontrado'
+        Array.from(entries).some((t) => t.textContent.includes('Dano')),
+        'Seção de dano combinado não encontrada'
       );
     });
 
@@ -204,8 +206,8 @@
       } finally {
         Math.random = origRand;
       }
-      const texts = Array.from(toastRoot.querySelectorAll('.roll-toast')).map((t) => t.textContent);
-      assert(texts.some((t) => t.includes('CRÍTICO')), `Toast de crítico automático não foi exibido: ${texts.join(' | ')}`);
+      const texts = Array.from(document.querySelectorAll('#dice-overlay .dice-entry')).map((t) => t.textContent);
+      assert(texts.some((t) => t.includes('CRÍTICO')), `Crítico automático não foi exibido no overlay: ${texts.join(' | ')}`);
       assert(texts.some((t) => t.includes('x3')), `Multiplicador x3 não aplicado no crítico automático: ${texts.join(' | ')}`);
     });
 
@@ -238,8 +240,8 @@
       } finally {
         Math.random = origRand;
       }
-      const atkToast = toastRoot.querySelector('.roll-toast');
-      assert(atkToast && atkToast.textContent.includes('31'), `Esperado total 31 com bônus atualizado, obtido: ${atkToast?.textContent}`);
+      const atkEntry = document.querySelector('#dice-overlay .dice-entry');
+      assert(atkEntry && atkEntry.textContent.includes('31'), `Esperado total 31 com bônus atualizado, obtido: ${atkEntry?.textContent}`);
     });
 
     await runTest(6, 'Combate: Alcance selecionável e valor customizado preservado', async () => {

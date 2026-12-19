@@ -141,9 +141,11 @@
           rollBtn.click();
           await wait(30);
 
-          const detail = toastStack.querySelector('.roll-toast-detail')?.textContent || '';
+          const detail = document.querySelector('#dice-overlay [data-roll-detail]')?.textContent || '';
           assert(detail.includes('+15'), `Detalhe da rolagem deveria conter +15, obtido: "${detail}"`);
           assert(!detail.includes('+7'), `Detalhe usou bônus antigo +7: "${detail}"`);
+          document.querySelector('#dice-overlay [data-dice-close]')?.click();
+          document.querySelector('#dice-overlay [data-dice-close]')?.click();
           return `Rolagem da Katana executada com detalhe "${detail}" (bônus atualizado +15).`;
         },
       },
