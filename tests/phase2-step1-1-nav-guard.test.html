@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaiser-OP — Testes Isolados Fase 2 / Etapa 1.1 (Bloqueio de Navegação)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0A0A0A; color: #FFF; padding: 24px; margin: 0; }
+    .summary { padding: 12px 16px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; font-weight: 700; margin-bottom: 16px; }
+    .summary.ok { border-color: #C6F432; color: #C6F432; }
+    .summary.fail { border-color: #EF5350; color: #EF5350; }
+    .test-item { padding: 10px 14px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; margin-bottom: 8px; }
+    .test-item.pass { border-left: 4px solid #C6F432; }
+    .test-item.fail { border-left: 4px solid #EF5350; }
+    .test-head { display: flex; justify-content: space-between; font-weight: 700; }
+    .test-detail { color: #A3A3A3; font-size: 12px; font-family: monospace; margin-top: 4px; }
+    .sandbox { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Kaiser-OP — Fase 2 / Etapa 1.1 (Bloqueio de Navegação em Falha)</h1>
+  <div id="summary" class="summary">Executando testes...</div>
+  <div id="results"></div>
+
+  <!-- Contêineres exigidos por app.js, sheet.js e toasts -->
+  <main id="app" class="sandbox"></main>
+  <div id="toast-stack" class="sandbox"></div>
+  <div id="modal-backdrop" class="sandbox"><div id="modal-container"></div></div>
+
+  <script type="module">
+    // Instrumenta listeners ANTES de importar app.js e sheet.js
+    const origWinAdd = window.addEventListener.bind(window);
+    const origWinRemove = window.removeEventListener.bind(window);
+    const activeListeners = { pagehide: new Set(), hashchange: new Set() };
+    let hashchangeFiredCount = 0;
+
+    window.addEventListener = function (type, fn, opts) {
+      if (activeListeners[type]) activeListeners[type].add(fn);
+      return origWinAdd(type, fn, opts);
+    };
+    window.removeEventListener = function (type, fn, opts) {
+      if (activeListeners[type]) activeListeners[type].delete(fn);
+      return origWinRemove(type, fn, opts);
+    };
+    origWinAdd('hashchange', () => { hashchangeFiredCount += 1; });
+
+    // Isolamento total do localStorage em memória ANTES de importar app.js
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    const realRem = Storage.prototype.removeItem;
+    const realClr = Storage.prototype.clear;
+    const mem = new Map();
+    let forceQuota = false;
+
+    Storage.prototype.getItem = (k) => (mem.has(String(k)) ? mem.get(String(k)) : null);
+    Storage.prototype.setItem = (k, v) => {
+      if (forceQuota) throw new DOMException('Quota exceeded (simulado)', 'QuotaExceededError');
+      mem.set(String(k), String(v));
+    };
+    Storage.prototype.removeItem = (k) => mem.delete(String(k));
+    Storage.prototype.clear = () => mem.clear();
+
+    const { localAdapter } = await import('../js/services/localAdapter.js');
+    const { flushActiveTab, renderSheet } = await import('../js/views/sheet.js');
+    await import('../js/app.js');
+
+    const appRoot = document.getElementById('app');
+    const toastStack = document.getElementById('toast-stack');
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+
+    async function navigateHash(hash) {
+      window.location.hash = hash;
+      await wait(80);
+    }
+
+    async function clickTab(tabId) {
+      const btn = appRoot.querySelector(`[data-tab-id="${tabId}"]`);
+      assert(btn, `Aba ${tabId} não encontrada`);
+      btn.click();
+      await wait(50);
+    }
+
+    // Cria 2 agentes isolados em memória
+    const ag1 = await localAdapter.createAgente({
+      nome: 'Agente Alfa',
+      classe: 'Especialista',
+      nex: 10,
+      atributos: { agi: 2, for: 1, int: 3, pre: 2, vig: 1 },
+      descricao: { anotacoes: 'Nota inicial', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+    });
+    const ag2 = await localAdapter.createAgente({
+      nome: 'Agente Beta',
+      classe: 'Combatente',
+      nex: 15,
+      atributos: { agi: 2, for: 3, int: 1, pre: 1, vig: 2 },
+      descricao: { anotacoes: 'Nota Beta', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+    });
+
+    const draftText = 'Rascunho crítico que não pode ser perdido';
+
+    const tests = [
+      {
+        name: '1. Digitar na Descrição e trocar de aba sob falha: troca bloqueada',
+        run: async () => {
+          await navigateHash(`#/agente/${encodeURIComponent(ag1.id)}`);
+          await clickTab('descricao');
+          toastStack.innerHTML = '';
+
+          const ta = appRoot.querySelector('#desc-anotacoes');
+          assert(ta, 'Textarea da Descrição não montado');
+          ta.value = draftText;
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+          forceQuota = true;
+          await clickTab('combate');
+
+          assert(appRoot.querySelector('#desc-anotacoes'), 'Aba Descrição foi desmontada apesar da falha!');
+          assert(toastStack.querySelector('[role="alert"]'), 'Toast de erro não foi exibido');
+          return 'Troca de aba bloqueada com sucesso; aba Descrição permaneceu ativa.';
+        },
+      },
+      {
+        name: '2. Digitar na Descrição e usar menu mobile sob falha: navegação bloqueada',
+        run: async () => {
+          const mobBtn = appRoot.querySelector('[data-mobile-goto="inventario"]');
+          assert(mobBtn, 'Botão do menu mobile não encontrado');
+          mobBtn.click();
+          await wait(50);
+
+          assert(appRoot.querySelector('#desc-anotacoes'), 'Menu mobile desmontou a aba Descrição apesar da falha!');
+          return 'Navegação pelo menu mobile bloqueada com sucesso.';
+        },
+      },
+      {
+        name: '3. Digitar na Descrição e trocar de agente via renderSheet() sob falha: bloqueada',
+        run: async () => {
+          const result = await renderSheet(appRoot, ag2.id);
+          assert(result === false, `Esperava retorno false de renderSheet, obteve ${result}`);
+          assert(appRoot.querySelector('#desc-anotacoes'), 'renderSheet() substituiu a ficha apesar da falha!');
+          assert(appRoot.querySelector('[data-field="nome"]')?.value === 'Agente Alfa', 'Agente Alfa foi substituído pelo Beta!');
+          return 'Troca direta de agente via renderSheet() foi bloqueada.';
+        },
+      },
+      {
+        name: '4. Digitar na Descrição e sair da ficha pela rota (#/agentes) sob falha: bloqueada',
+        run: async () => {
+          const hashBefore = window.location.hash;
+          const countBefore = hashchangeFiredCount;
+          await navigateHash('#/agentes');
+
+          assert(window.location.hash === hashBefore, `Hash não foi restaurado! Atual: ${window.location.hash}, esperado: ${hashBefore}`);
+          assert(appRoot.querySelector('#desc-anotacoes'), 'Roteador desmontou a ficha apesar da falha!');
+          assert(hashchangeFiredCount - countBefore <= 2, `Muitos eventos hashchange disparados (${hashchangeFiredCount - countBefore})!`);
+          return `Saída pela rota bloqueada e hash restaurado para ${window.location.hash} sem loop.`;
+        },
+      },
+      {
+        name: '5. Confirmar que o texto continua nos campos depois de cada tentativa bloqueada',
+        run: async () => {
+          const ta = appRoot.querySelector('#desc-anotacoes');
+          assert(ta && ta.value === draftText, `Texto perdido! Valor atual: "${ta?.value}"`);
+          const persisted = await localAdapter.getAgente(ag1.id);
+          assert(persisted.descricao.anotacoes === 'Nota inicial', 'Storage não deveria ter alterado durante a falha');
+          return 'Texto do rascunho permaneceu 100% intacto no textarea após os 4 bloqueios.';
+        },
+      },
+      {
+        name: '6. Restaurar armazenamento e salvar novamente sem digitar nada',
+        run: async () => {
+          forceQuota = false;
+          const ok = await flushActiveTab();
+          assert(ok === true, 'flushActiveTab() deveria retornar true após restaurar armazenamento');
+          const persisted = await localAdapter.getAgente(ag1.id);
+          assert(persisted.descricao.anotacoes === draftText, `Texto não foi salvo no retry! Obtido: "${persisted.descricao.anotacoes}"`);
+          return 'Retry imediato sem digitar nenhum caractere extra salvou o rascunho com sucesso.';
+        },
+      },
+      {
+        name: '7. Após salvar, confirmar que todas as navegações funcionam normalmente',
+        run: async () => {
+          await clickTab('combate');
+          assert(appRoot.querySelector('#combate-filter'), 'Não conseguiu trocar para aba Combate após salvar');
+
+          await clickTab('descricao');
+          assert(appRoot.querySelector('#desc-anotacoes')?.value === draftText, 'Texto salvo não apareceu ao voltar na Descrição');
+
+          appRoot.querySelector('[data-mobile-goto="inventario"]').click();
+          await wait(50);
+          assert(appRoot.querySelector('#inv-filter'), 'Navegação pelo menu mobile falhou após salvar');
+
+          await navigateHash(`#/agente/${encodeURIComponent(ag2.id)}`);
+          assert(appRoot.querySelector('[data-field="nome"]')?.value === 'Agente Beta', 'Troca de agente falhou após salvar');
+
+          await navigateHash('#/agentes');
+          assert(appRoot.querySelector('.dashboard-view'), 'Saída para Dashboard falhou após salvar');
+          return 'Aba, menu mobile, troca de agente e troca de rota funcionaram normalmente.';
+        },
+      },
+      {
+        name: '8. Confirmar que navegações sem alterações pendentes funcionam normalmente',
+        run: async () => {
+          await navigateHash(`#/agente/${encodeURIComponent(ag1.id)}`);
+          await clickTab('descricao');
+          // Mesmo com storage bloqueado, sem alterações pendentes a navegação deve prosseguir!
+          forceQuota = true;
+          try {
+            await clickTab('habilidades');
+            assert(appRoot.querySelector('#hab-filter'), 'Troca de aba sem pendências foi bloqueada indevidamente!');
+            await navigateHash('#/agentes');
+            assert(appRoot.querySelector('.dashboard-view'), 'Saída de rota sem pendências foi bloqueada indevidamente!');
+          } finally {
+            forceQuota = false;
+          }
+          return 'Navegações sem alterações pendentes prosseguem sem disparar gravação desnecessária.';
+        },
+      },
+      {
+        name: '9. Confirmar ausência de listeners duplicados e de ciclos de hashchange',
+        run: async () => {
+          await navigateHash(`#/agente/${encodeURIComponent(ag1.id)}`);
+          for (let i = 0; i < 3; i++) {
+            await clickTab('descricao');
+            assert(activeListeners.pagehide.size === 1, `pagehide duplicado na Descrição: ${activeListeners.pagehide.size}`);
+            await clickTab('combate');
+            assert(activeListeners.pagehide.size === 0, `pagehide vazou fora da Descrição: ${activeListeners.pagehide.size}`);
+          }
+          assert(activeListeners.hashchange.size === 1, `Esperava exatamente 1 listener hashchange (em app.js), obteve ${activeListeners.hashchange.size}`);
+          return `Listeners limpos: pagehide=${activeListeners.pagehide.size} (fora da aba), hashchange=${activeListeners.hashchange.size}.`;
+        },
+      },
+    ];
+
+    async function runAll() {
+      const resultsEl = document.getElementById('results');
+      const summaryEl = document.getElementById('summary');
+      let passed = 0;
+
+      try {
+        for (const t of tests) {
+          const item = document.createElement('div');
+          item.className = 'test-item';
+          try {
+            const detail = await t.run();
+            passed += 1;
+            item.classList.add('pass');
+            item.innerHTML = `<div class="test-head"><span></span><span>PASS</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = detail;
+          } catch (err) {
+            item.classList.add('fail');
+            item.innerHTML = `<div class="test-head"><span></span><span>FAIL</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = err?.stack || err?.message || String(err);
+          }
+          resultsEl.appendChild(item);
+        }
+      } finally {
+        forceQuota = false;
+        Storage.prototype.getItem = realGet;
+        Storage.prototype.setItem = realSet;
+        Storage.prototype.removeItem = realRem;
+        Storage.prototype.clear = realClr;
+      }
+
+      summaryEl.textContent = `${passed}/${tests.length} testes aprovados`;
+      summaryEl.className = `summary ${passed === tests.length ? 'ok' : 'fail'}`;
+    }
+
+    runAll();
+  </script>
+</body>
+</html>

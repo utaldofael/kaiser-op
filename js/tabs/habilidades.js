@@ -4,7 +4,8 @@
 
 import { CLASSES } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
-import { closeModal, escapeHtml, openModal } from '../utils/modal.js';
+import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
+import { closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
 
 let habilidadesCatalog = null;
 let origensPoderesCache = null;
@@ -75,22 +76,29 @@ export function renderHabilidadesTab(container, ctx) {
     }
 
     listEl.innerHTML = filtered
-      .map(
-        (hab) => `
+      .map((hab) => {
+        const bodyId = `hab-body-${escapeHtml(hab.id)}`;
+        return `
         <div class="item-card" data-hab-id="${escapeHtml(hab.id)}">
-          <div class="item-card-header" data-toggle-card>
-            <div class="item-card-title-wrap">
-              <span class="item-chevron">▼</span>
+          <div class="item-card-header">
+            <button
+              type="button"
+              class="item-card-title-wrap accordion-trigger"
+              data-toggle-card
+              aria-expanded="false"
+              aria-controls="${bodyId}"
+            >
+              <span class="item-chevron" aria-hidden="true">▼</span>
               <div>
                 <div class="item-card-title">${escapeHtml(hab.nome)}</div>
                 <div class="item-card-sub">
                   <span>${escapeHtml(hab.categoria || 'Geral')}</span>
                 </div>
               </div>
-            </div>
+            </button>
             <span class="badge">${hab.fonte === 'oficial' ? 'v1.3' : 'Custom'}</span>
           </div>
-          <div class="item-card-body">
+          <div class="item-card-body" id="${bodyId}">
             <p style="margin:0; white-space:pre-line">${escapeHtml(hab.descricao || 'Sem descrição.')}</p>
             <div class="item-card-actions">
               <button type="button" class="btn-danger-text" data-del-hab>Remover</button>
@@ -98,12 +106,17 @@ export function renderHabilidadesTab(container, ctx) {
             </div>
           </div>
         </div>
-      `
-      )
+      `;
+      })
       .join('');
 
-    listEl.querySelectorAll('[data-toggle-card]').forEach((h) => {
-      h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
+    listEl.querySelectorAll('[data-toggle-card]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('.item-card');
+        if (!card) return;
+        const isOpen = card.classList.toggle('open');
+        btn.setAttribute('aria-expanded', String(isOpen));
+      });
     });
 
     listEl.querySelectorAll('[data-hab-id]').forEach((card) => {
@@ -114,11 +127,20 @@ export function renderHabilidadesTab(container, ctx) {
         openHabilidadeModal(agente.id, hab, refresh);
       });
 
-      card.querySelector('[data-del-hab]')?.addEventListener('click', async () => {
-        if (confirm(`Remover habilidade "${hab.nome}"?`)) {
-          await repository.deleteHabilidade(hab.id);
-          await refresh();
-        }
+      const delHabBtn = card.querySelector('[data-del-hab]');
+      delHabBtn?.addEventListener('click', async () => {
+        await runWithButtonLock(delHabBtn, () =>
+          runWithKeyLock(`hab:delete:${hab.id}`, async () => {
+            if (confirm(`Remover habilidade "${hab.nome}"?`)) {
+              try {
+                await repository.deleteHabilidade(hab.id);
+                await refresh();
+              } catch (err) {
+                showErrorToast(err.message || 'Não foi possível remover a habilidade.', 'Erro ao Salvar');
+              }
+            }
+          })
+        );
       });
     });
   };
@@ -163,15 +185,15 @@ async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
     title: 'Adicionar Habilidades',
     size: 'lg',
     bodyHtml: `
-      <div class="catalog-segmented" role="tablist">
-        <button type="button" class="catalog-seg-btn active" data-seg="oficial">Habilidades</button>
-        <button type="button" class="catalog-seg-btn" data-seg="minhas">Minhas Habilidades</button>
+      <div class="catalog-segmented" role="tablist" aria-label="Origem das habilidades">
+        <button type="button" role="tab" aria-selected="true" class="catalog-seg-btn active" data-seg="oficial">Habilidades</button>
+        <button type="button" role="tab" aria-selected="false" class="catalog-seg-btn" data-seg="minhas">Minhas Habilidades</button>
       </div>
 
-      <div class="catalog-tabs" role="tablist">
+      <div class="catalog-tabs" role="tablist" aria-label="Categorias de habilidades">
         ${HAB_TABS.map(
           (t) =>
-            `<button type="button" class="catalog-tab-btn ${t.id === activeCat ? 'active' : ''}" data-hab-tab="${t.id}">${t.label}</button>`
+            `<button type="button" role="tab" aria-selected="${t.id === activeCat ? 'true' : 'false'}" class="catalog-tab-btn ${t.id === activeCat ? 'active' : ''}" data-hab-tab="${t.id}">${t.label}</button>`
         ).join('')}
       </div>
 
@@ -250,49 +272,65 @@ async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
           .map(
             (item, idx) => `
           <div class="catalog-acc-card">
-            <div class="catalog-acc-head" data-acc-toggle>
-              <div class="catalog-acc-left">
-                <span class="catalog-acc-chevron">⌄</span>
+            <div class="catalog-acc-head">
+              <button
+                type="button"
+                class="catalog-acc-left accordion-trigger"
+                data-acc-toggle
+                aria-expanded="false"
+                aria-controls="cat-hab-body-${idx}"
+              >
+                <span class="catalog-acc-chevron" aria-hidden="true">⌄</span>
                 <div style="min-width:0">
                   <div class="catalog-acc-title-line">
                     <span class="catalog-acc-title">${escapeHtml(item.nome)}</span>
                     ${item.subtipo ? `<span class="catalog-acc-sub">${escapeHtml(item.subtipo)}</span>` : ''}
                   </div>
                 </div>
-              </div>
+              </button>
               <button
                 type="button"
                 class="catalog-add-btn"
                 data-add-idx="${idx}"
                 title="Adicionar à ficha"
                 aria-label="Adicionar ${escapeHtml(item.nome)}"
-                onclick="event.stopPropagation()"
               >+</button>
             </div>
-            <div class="catalog-acc-body">${escapeHtml(item.descricao || 'Sem descrição.')}</div>
+            <div class="catalog-acc-body" id="cat-hab-body-${idx}">${escapeHtml(item.descricao || 'Sem descrição.')}</div>
           </div>
         `
           )
           .join('');
 
-        listEl.querySelectorAll('[data-acc-toggle]').forEach((head) => {
-          head.addEventListener('click', () => head.parentElement.classList.toggle('open'));
+        listEl.querySelectorAll('[data-acc-toggle]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const card = btn.closest('.catalog-acc-card');
+            if (!card) return;
+            const isOpen = card.classList.toggle('open');
+            btn.setAttribute('aria-expanded', String(isOpen));
+          });
         });
 
         listEl.querySelectorAll('[data-add-idx]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             const chosen = items[Number(btn.dataset.addIdx)];
             if (!chosen) return;
-            await repository.createHabilidade(agenteId, {
-              nome: chosen.nome,
-              fonte: sourceMode === 'oficial' ? 'oficial' : 'custom',
-              categoria: chosen.categoria || 'Geral',
-              descricao: chosen.descricao || '',
-              imagem_url: '',
+            await runWithButtonLock(btn, async () => {
+              try {
+                await repository.createHabilidade(agenteId, {
+                  nome: chosen.nome,
+                  fonte: sourceMode === 'oficial' ? 'oficial' : 'custom',
+                  categoria: chosen.categoria || 'Geral',
+                  descricao: chosen.descricao || '',
+                  imagem_url: '',
+                });
+                await refresh();
+                btn.textContent = '✓';
+                setTimeout(() => { if (btn.isConnected) btn.textContent = '+'; }, 900);
+              } catch (err) {
+                showErrorToast(err.message || 'Não foi possível adicionar a habilidade.', 'Erro ao Salvar');
+              }
             });
-            btn.textContent = '✓';
-            setTimeout(() => { btn.textContent = '+'; }, 900);
-            await refresh();
           });
         });
       };
@@ -300,7 +338,10 @@ async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
       el.querySelectorAll('[data-seg]').forEach((btn) => {
         btn.addEventListener('click', () => {
           sourceMode = btn.dataset.seg;
-          el.querySelectorAll('[data-seg]').forEach((b) => b.classList.toggle('active', b === btn));
+          el.querySelectorAll('[data-seg]').forEach((b) => {
+            b.classList.toggle('active', b === btn);
+            b.setAttribute('aria-selected', String(b === btn));
+          });
           drawChips();
           drawList();
         });
@@ -310,7 +351,10 @@ async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
         btn.addEventListener('click', () => {
           activeCat = btn.dataset.habTab;
           activeChip = 'base';
-          el.querySelectorAll('[data-hab-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+          el.querySelectorAll('[data-hab-tab]').forEach((b) => {
+            b.classList.toggle('active', b === btn);
+            b.setAttribute('aria-selected', String(b === btn));
+          });
           drawChips();
           drawList();
         });
@@ -357,22 +401,32 @@ function openHabilidadeModal(agenteId, existing, refresh) {
       <button type="submit" form="hab-form" class="btn btn-primary">Salvar</button>
     `,
     onMount: (el) => {
-      el.querySelector('#hab-form').addEventListener('submit', async (e) => {
+      const form = el.querySelector('#hab-form');
+      const submitBtn = el.querySelector('button[type="submit"][form="hab-form"]');
+      form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const fd = new FormData(e.target);
-        const payload = {
-          nome: String(fd.get('nome') || '').trim(),
-          categoria: String(fd.get('categoria') || 'Geral'),
-          descricao: String(fd.get('descricao') || '').trim(),
-          fonte: existing?.fonte || 'custom',
-        };
-        if (existing) {
-          await repository.updateHabilidade(existing.id, payload);
-        } else {
-          await repository.createHabilidade(agenteId, payload);
-        }
-        closeModal();
-        await refresh();
+        await runWithButtonLock(submitBtn, () =>
+          runWithKeyLock(`hab:save:${existing?.id || 'new'}`, async () => {
+            const fd = new FormData(form);
+            const payload = {
+              nome: String(fd.get('nome') || '').trim(),
+              categoria: String(fd.get('categoria') || 'Geral'),
+              descricao: String(fd.get('descricao') || '').trim(),
+              fonte: existing?.fonte || 'custom',
+            };
+            try {
+              if (existing) {
+                await repository.updateHabilidade(existing.id, payload);
+              } else {
+                await repository.createHabilidade(agenteId, payload);
+              }
+              closeModal();
+              await refresh();
+            } catch (err) {
+              showErrorToast(err.message || 'Não foi possível salvar a habilidade.', 'Erro ao Salvar');
+            }
+          })
+        );
       });
     },
   });

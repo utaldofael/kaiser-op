@@ -23,8 +23,10 @@ import { renderDescricaoTab } from '../tabs/descricao.js';
 import { renderHabilidadesTab } from '../tabs/habilidades.js';
 import { renderInventarioTab } from '../tabs/inventario.js';
 import { renderRituaisTab } from '../tabs/rituais.js';
+import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { openPortraitPickerModal, showNoticeToast } from '../utils/image.js';
-import { closeModal, escapeHtml, getInitials, openModal } from '../utils/modal.js';
+import { closeModal, escapeHtml, getInitials, openModal, showErrorToast } from '../utils/modal.js';
+import { sanitizeImageUrl, toSafeNumber } from '../utils/sanitize.js';
 
 const TABS = [
   { id: 'combate', label: 'Combate' },
@@ -57,9 +59,61 @@ let currentActiveTab = 'combate';
 let currentMobileSection = 'informacoes';
 let mobileFabOpen = false;
 let isEditingAttrs = false;
+let activeTabController = null;
+let sheetRenderSeq = 0;
 
-export async function renderSheet(root, agenteId) {
-  let agente = await repository.getAgente(agenteId);
+export async function flushActiveTab() {
+  if (!activeTabController?.flush) return true;
+  return Boolean(await activeTabController.flush());
+}
+
+export function destroyActiveTab() {
+  if (activeTabController?.destroy) {
+    activeTabController.destroy();
+  }
+  activeTabController = null;
+}
+
+export async function beforeLeaveSheet({ isStale = () => false } = {}) {
+  const ok = await flushActiveTab();
+  if (!ok || isStale()) return false;
+  destroyActiveTab();
+  return true;
+}
+
+export async function renderSheet(root, agenteId, { isStale = () => false } = {}) {
+  const mySeq = ++sheetRenderSeq;
+  const stale = () => mySeq !== sheetRenderSeq || isStale();
+
+  const ok = await flushActiveTab();
+  if (!ok || stale()) return false;
+  destroyActiveTab();
+
+  // Isolamento de estado visual entre agentes: sempre inicia no estado padrão ao montar uma ficha
+  currentActiveTab = 'combate';
+  currentMobileSection = 'informacoes';
+  mobileFabOpen = false;
+  isEditingAttrs = false;
+
+  let agente;
+  try {
+    agente = await repository.getAgente(agenteId);
+  } catch (err) {
+    if (stale()) return false;
+    root.innerHTML = `
+      <div class="empty-state" style="border-color: var(--color-danger)">
+        <strong style="color: var(--color-danger)">Falha de integridade no armazenamento local</strong>
+        <p>${escapeHtml(err.message || 'Não foi possível carregar esta ficha.')}</p>
+        <div style="margin-top:16px">
+          <a href="#/agentes" class="btn btn-outline">Voltar para Agentes</a>
+        </div>
+      </div>
+    `;
+    showErrorToast(err.message || 'Erro ao carregar ficha.', 'Erro de Armazenamento');
+    return;
+  }
+
+  if (stale()) return false;
 
   if (!agente) {
     root.innerHTML = `
@@ -90,26 +144,255 @@ export async function renderSheet(root, agenteId) {
   };
 
   const saveAgentPatch = async (patch, rerender = true) => {
-    agente = await repository.updateAgente(agenteId, patch);
-    if (rerender) {
-      draw();
+    try {
+      const updated = await repository.updateAgente(agenteId, patch);
+      if (updated) {
+        agente = updated;
+      }
+      if (rerender) {
+        draw();
+      }
+      return true;
+    } catch (err) {
+      showErrorToast(err.message || 'Não foi possível salvar a alteração.', 'Erro ao Salvar');
+      if (rerender) {
+        draw();
+      }
+      return false;
     }
   };
 
   const refresh = async () => {
-    await loadSubData();
-    draw();
+    try {
+      await loadSubData();
+      draw();
+    } catch (err) {
+      showErrorToast(err.message || 'Não foi possível recarregar os dados da ficha.', 'Erro de Armazenamento');
+    }
+  };
+
+  const getLatestState = () => ({
+    agente,
+    ataques,
+    habilidades,
+    rituais,
+    itens,
+    max: calcRecursosMax(agente),
+    combate: calcCombateStats(agente, itens),
+  });
+
+  const updateResourceBarDom = (key) => {
+    const max = calcRecursosMax(agente);
+    const field = `${key}_atual`;
+    const safeMax = toSafeNumber(max[`${key}Max`], 1, { min: 1, integer: true });
+    const safeAtual = toSafeNumber(agente[field], safeMax, { min: 0, integer: true });
+    const pct = Math.max(0, Math.min(100, Math.round((safeAtual / safeMax) * 100)));
+
+    const bar = root.querySelector(`.resource-bar.${key}`);
+    if (!bar) return;
+    const fill = bar.querySelector('.resource-fill');
+    if (fill) fill.style.width = `${pct}%`;
+
+    const pctEl = bar.closest('.resource-block')?.querySelector('.resource-header span:last-child');
+    if (pctEl) pctEl.textContent = `${pct}%`;
+
+    const input = bar.querySelector(`[data-res-input="${key}"]`);
+    if (input && input.value !== String(safeAtual)) {
+      input.value = String(safeAtual);
+    }
+  };
+
+  const updateDefenseAndReactionsDom = () => {
+    const combate = calcCombateStats(agente, itens);
+    const safeAgi = toSafeNumber(agente.atributos?.agi, 1, { integer: true });
+
+    const shieldEl = root.querySelector('.defense-shield');
+    if (shieldEl) {
+      shieldEl.title = combate.carga.sobrecarregado
+        ? 'Inclui -2 por Sobrecarga'
+        : '10 + AGI + Equip + Outros';
+    }
+
+    const shieldVal = root.querySelector('.defense-shield-val');
+    if (shieldVal) shieldVal.textContent = String(combate.defesa);
+
+    const formulaSpan = root.querySelector('.defense-formula > span');
+    if (formulaSpan) {
+      formulaSpan.textContent = `= 10 + AGI(${safeAgi})${combate.penalidadeSobrecarga ? ' − 2 (Sobrecarga)' : ''}`;
+    }
+
+    const equipGroup = root.querySelector('[data-equip-group]');
+    if (equipGroup) {
+      equipGroup.title = combate.bonusProtecoesEquipadas
+        ? `Inclui +${combate.bonusProtecoesEquipadas} de itens equipados no inventário`
+        : 'Bônus de equipamento';
+    }
+
+    const equipInput = root.querySelector('[data-equip-total]');
+    if (equipInput && equipInput.value !== String(combate.equipTotal)) {
+      equipInput.value = String(combate.equipTotal);
+    }
+
+    const protInput = root.querySelector('[data-field="protecao_texto"]');
+    if (protInput) {
+      protInput.placeholder = combate.protecoesEquipadasResumo || 'Ex: Proteção leve (+5)';
+      if (!agente.protecao_texto) {
+        protInput.value = combate.protecoesEquipadasResumo || '';
+      }
+    }
+
+    const reactions = root.querySelectorAll('.defense-reactions .reaction-box');
+    if (reactions[0]) {
+      reactions[0].classList.toggle('is-ready', combate.bloqueioDisponivel);
+      const valEl = reactions[0].querySelector('.reaction-box-val');
+      if (valEl) valEl.textContent = combate.bloqueioDisponivel ? String(combate.bloqueioRD) : '—';
+    }
+    if (reactions[1]) {
+      reactions[1].classList.toggle('is-ready', combate.esquivaDisponivel);
+      const valEl = reactions[1].querySelector('.reaction-box-val');
+      if (valEl) valEl.textContent = combate.esquivaDisponivel ? String(combate.esquivaTotal) : '—';
+    }
+  };
+
+  const updatePortraitDom = () => {
+    const avatarEl = root.querySelector('#btn-edit-portrait');
+    if (!avatarEl) return;
+    const safePortrait = sanitizeImageUrl(agente.portrait_url);
+    avatarEl.innerHTML = '';
+    if (safePortrait) {
+      const img = document.createElement('img');
+      img.src = safePortrait;
+      img.alt = agente.nome || '';
+      avatarEl.appendChild(img);
+    } else {
+      avatarEl.textContent = getInitials(agente.nome);
+    }
+  };
+
+  const updateSkillRowDom = (pid) => {
+    const combate = calcCombateStats(agente, itens);
+    const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada);
+    const row = root.querySelector(`.skill-row[data-skill-id="${pid}"]`);
+    if (!row) return;
+    row.classList.toggle('is-trained', calc.treinada);
+    const bonusEl = row.querySelector('.skill-bonus');
+    if (bonusEl) {
+      bonusEl.textContent = calc.total >= 0 ? `+${calc.total}` : `${calc.total}`;
+    }
+    if (pid === 'fortitude' || pid === 'reflexos') {
+      updateDefenseAndReactionsDom();
+    }
+    if (currentActiveTab === 'combate' && activeTabController?.syncSkillBonuses) {
+      activeTabController.syncSkillBonuses(pid);
+    }
+  };
+
+  const updateNameDom = () => {
+    const bannerName = root.querySelector('.mobile-section-banner span:first-child');
+    if (bannerName) bannerName.textContent = agente.nome || '';
+    const avatarEl = root.querySelector('#btn-edit-portrait');
+    if (avatarEl) {
+      const img = avatarEl.querySelector('img');
+      if (img) img.alt = agente.nome || '';
+      else avatarEl.textContent = getInitials(agente.nome);
+    }
+  };
+
+  const syncMobileFabDom = () => {
+    const overlay = root.querySelector('#mobile-fab-overlay');
+    const menu = root.querySelector('#mobile-fab-menu');
+    const btn = root.querySelector('#mobile-fab-toggle');
+    if (overlay) overlay.classList.toggle('hidden', !mobileFabOpen);
+    if (menu) menu.classList.toggle('hidden', !mobileFabOpen);
+    if (btn) {
+      btn.setAttribute('aria-expanded', String(mobileFabOpen));
+      btn.setAttribute('aria-label', mobileFabOpen ? 'Fechar menu da ficha' : 'Abrir seções da ficha');
+      btn.innerHTML = mobileFabOpen
+        ? '✕'
+        : `<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="3" y="3" width="4.5" height="4.5" rx="1"/>
+            <rect x="9.75" y="3" width="4.5" height="4.5" rx="1"/>
+            <rect x="16.5" y="3" width="4.5" height="4.5" rx="1"/>
+            <rect x="3" y="9.75" width="4.5" height="4.5" rx="1"/>
+            <rect x="9.75" y="9.75" width="4.5" height="4.5" rx="1"/>
+            <rect x="16.5" y="9.75" width="4.5" height="4.5" rx="1"/>
+            <rect x="3" y="16.5" width="4.5" height="4.5" rx="1"/>
+            <rect x="9.75" y="16.5" width="4.5" height="4.5" rx="1"/>
+            <rect x="16.5" y="16.5" width="4.5" height="4.5" rx="1"/>
+          </svg>`;
+    }
+  };
+
+  const renderOnlyActiveTab = () => {
+    const tabContent = root.querySelector('#sheet-tab-content');
+    if (!tabContent) return;
+    const latest = getLatestState();
+    root.querySelectorAll('[data-tab-id]').forEach((b) => {
+      const isActive = b.dataset.tabId === currentActiveTab;
+      b.classList.toggle('active', isActive);
+      b.setAttribute('aria-selected', String(isActive));
+      b.setAttribute('tabindex', isActive ? '0' : '-1');
+    });
+    tabContent.setAttribute('aria-labelledby', `sheet-tab-${currentActiveTab}`);
+    renderActiveTab(tabContent, {
+      agente: latest.agente,
+      ataques: latest.ataques,
+      habilidades: latest.habilidades,
+      rituais: latest.rituais,
+      itens: latest.itens,
+      combate: latest.combate,
+      getLatestState,
+      saveAgentPatch,
+      refresh,
+    });
+  };
+
+  const captureTabUiState = () => {
+    const filters = {};
+    for (const id of ['combate-filter', 'hab-filter', 'inv-filter']) {
+      const inp = root.querySelector(`#${id}`);
+      if (inp && inp.value) filters[id] = inp.value;
+    }
+    const openCards = [];
+    for (const attr of ['data-atk-id', 'data-hab-id', 'data-rit-id', 'data-item-id']) {
+      root.querySelectorAll(`[${attr}].open`).forEach((el) => {
+        openCards.push({ attr, id: el.getAttribute(attr) });
+      });
+    }
+    return { filters, openCards };
+  };
+
+  const restoreTabUiState = (snap) => {
+    if (!snap) return;
+    for (const [id, val] of Object.entries(snap.filters)) {
+      const inp = root.querySelector(`#${id}`);
+      if (inp) {
+        inp.value = val;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+    for (const { attr, id } of snap.openCards) {
+      const el = root.querySelector(`[${attr}="${CSS.escape(id)}"]`);
+      if (el) {
+        el.classList.add('open');
+        el.querySelector('[data-toggle-card]')?.setAttribute('aria-expanded', 'true');
+      }
+    }
   };
 
   const draw = () => {
     if (!agente) return;
+    const tabUiSnap = captureTabUiState();
     const max = calcRecursosMax(agente);
     const combate = calcCombateStats(agente, itens);
     const peTurno = calcPePorTurno(agente.nex);
     const cls = CLASSES[agente.classe] || CLASSES.Combatente;
+    const safePortrait = sanitizeImageUrl(agente.portrait_url);
+    const safeAgi = toSafeNumber(agente.atributos?.agi, 1, { integer: true });
+    const safeNex = toSafeNumber(agente.nex, 5, { min: 0, max: 99, integer: true });
 
-    const avatarHtml = agente.portrait_url
-      ? `<img src="${escapeHtml(agente.portrait_url)}" alt="${escapeHtml(agente.nome)}" />`
+    const avatarHtml = safePortrait
+      ? `<img src="${escapeHtml(safePortrait)}" alt="${escapeHtml(agente.nome)}" />`
       : escapeHtml(getInitials(agente.nome));
 
     const activeMobileLabel =
@@ -127,31 +410,37 @@ export async function renderSheet(root, agenteId) {
         <div class="sheet-topbar">
           <div style="display:flex; align-items:center; gap:12px">
             <a href="#/agentes" class="btn-icon" title="Voltar para Agentes" aria-label="Voltar">←</a>
-            <div class="agent-avatar agent-avatar-lg" id="btn-edit-portrait" title="Clique para alterar imagem do avatar">
+            <button
+              type="button"
+              class="agent-avatar agent-avatar-lg avatar-btn"
+              id="btn-edit-portrait"
+              title="Alterar imagem do avatar"
+              aria-label="Alterar imagem do avatar de ${escapeHtml(agente.nome || 'agente')}"
+            >
               ${avatarHtml}
+            </button>
+          </div>
+
+          <div class="sheet-identity-col">
+            <div class="sheet-id-row">
+              <label class="sheet-id-label" for="sheet-field-nome">Personagem</label>
+              <input id="sheet-field-nome" class="line-input" data-field="nome" value="${escapeHtml(agente.nome)}" />
+            </div>
+            <div class="sheet-id-row">
+              <label class="sheet-id-label" for="sheet-field-origem">Origem</label>
+              <input id="sheet-field-origem" class="line-input" data-field="origem" value="${escapeHtml(agente.origem)}" />
             </div>
           </div>
 
           <div class="sheet-identity-col">
             <div class="sheet-id-row">
-              <span class="sheet-id-label">Personagem</span>
-              <input class="line-input" data-field="nome" value="${escapeHtml(agente.nome)}" />
+              <label class="sheet-id-label" for="sheet-field-jogador">Jogador</label>
+              <input id="sheet-field-jogador" class="line-input" data-field="jogador" value="${escapeHtml(agente.jogador)}" placeholder="Nome do jogador" />
             </div>
             <div class="sheet-id-row">
-              <span class="sheet-id-label">Origem</span>
-              <input class="line-input" data-field="origem" value="${escapeHtml(agente.origem)}" />
-            </div>
-          </div>
-
-          <div class="sheet-identity-col">
-            <div class="sheet-id-row">
-              <span class="sheet-id-label">Jogador</span>
-              <input class="line-input" data-field="jogador" value="${escapeHtml(agente.jogador)}" placeholder="Nome do jogador" />
-            </div>
-            <div class="sheet-id-row">
-              <span class="sheet-id-label">Classe / Trilha</span>
+              <label class="sheet-id-label" for="sheet-field-classe">Classe / Trilha</label>
               <div style="display:flex; gap:8px">
-                <select class="line-input" data-field="classe" style="width:auto; min-width:120px">
+                <select id="sheet-field-classe" class="line-input" data-field="classe" aria-label="Classe" style="width:auto; min-width:120px">
                   ${Object.keys(CLASSES)
                     .map(
                       (c) =>
@@ -160,11 +449,13 @@ export async function renderSheet(root, agenteId) {
                     .join('')}
                 </select>
                 <input
+                  id="sheet-field-trilha"
                   class="line-input"
                   data-field="trilha"
                   list="trilhas-datalist"
                   value="${escapeHtml(agente.trilha || '')}"
                   placeholder="Trilha (NEX 10%+)"
+                  aria-label="Trilha"
                 />
                 <datalist id="trilhas-datalist">
                   ${cls.trilhas.map((t) => `<option value="${escapeHtml(t)}"></option>`).join('')}
@@ -176,8 +467,8 @@ export async function renderSheet(root, agenteId) {
           <div class="sheet-topbar-actions">
             <button type="button" class="btn btn-outline btn-sm" id="btn-interludio-modal" title="Cena de Interlúdio / Descanso (recuperar PV e PE)">Interlúdio</button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-bonus-modal" title="Ajustar bônus manuais de PV/SAN/PE">Bônus Máx.</button>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-export-sheet" title="Baixar ficha completa em JSON">Exportar JSON</button>
             <button type="button" class="btn-icon" id="btn-copy-summary" title="Copiar resumo da ficha (Discord/WhatsApp)" aria-label="Copiar resumo">⤴</button>
+            <button type="button" class="btn-icon" id="btn-export-sheet" title="Exportar ficha em JSON" aria-label="Exportar JSON">⤓</button>
           </div>
         </div>
 
@@ -191,7 +482,7 @@ export async function renderSheet(root, agenteId) {
               <div class="stat-box">
                 <span class="stat-box-label">NEX</span>
                 <select id="sheet-nex" aria-label="NEX">
-                  ${NEX_OPTIONS.map((n) => `<option value="${n}" ${Number(agente.nex) === n ? 'selected' : ''}>${n}%</option>`).join('')}
+                  ${NEX_OPTIONS.map((n) => `<option value="${n}" ${safeNex === n ? 'selected' : ''}>${n}%</option>`).join('')}
                 </select>
               </div>
               <div class="stat-box" title="Limite de PE por turno">
@@ -221,11 +512,11 @@ export async function renderSheet(root, agenteId) {
               </div>
 
               <div class="defense-formula">
-                <span>= 10 + AGI(${agente.atributos?.agi ?? 1})${combate.penalidadeSobrecarga ? ' − 2 (Sobrecarga)' : ''}</span>
+                <span>= 10 + AGI(${safeAgi})${combate.penalidadeSobrecarga ? ' − 2 (Sobrecarga)' : ''}</span>
                 <div class="defense-inputs">
-                  <label class="defense-input-group" title="${combate.bonusProtecoesEquipadas ? `Inclui +${combate.bonusProtecoesEquipadas} de itens equipados no inventário` : 'Bônus de equipamento'}">
+                  <label class="defense-input-group" data-equip-group title="${combate.bonusProtecoesEquipadas ? `Inclui +${combate.bonusProtecoesEquipadas} de itens equipados no inventário` : 'Bônus de equipamento'}">
                     <span>Equip.</span>
-                    <input type="number" data-equip-total value="${combate.equipTotal}" />
+                    <input type="number" data-equip-total value="${combate.equipTotal}" aria-label="Bônus de Equipamento na Defesa" />
                   </label>
                   <label class="defense-input-group">
                     <span>Outros</span>
@@ -249,8 +540,9 @@ export async function renderSheet(root, agenteId) {
 
             <div class="notes-fields">
               <div class="note-field-row">
-                <label>Proteção</label>
+                <label for="sheet-field-protecao">Proteção</label>
                 <input
+                  id="sheet-field-protecao"
                   class="line-input"
                   data-field="protecao_texto"
                   value="${escapeHtml(agente.protecao_texto || combate.protecoesEquipadasResumo || '')}"
@@ -258,12 +550,12 @@ export async function renderSheet(root, agenteId) {
                 />
               </div>
               <div class="note-field-row">
-                <label>Resistências</label>
-                <input class="line-input" data-field="resistencias" value="${escapeHtml(agente.resistencias || '')}" placeholder="Ex: Corte 5, Sangue 5" />
+                <label for="sheet-field-resistencias">Resistências</label>
+                <input id="sheet-field-resistencias" class="line-input" data-field="resistencias" value="${escapeHtml(agente.resistencias || '')}" placeholder="Ex: Corte 5, Sangue 5" />
               </div>
               <div class="note-field-row">
-                <label>Proficiências</label>
-                <input class="line-input" data-field="proficiencias" value="${escapeHtml(agente.proficiencias || '')}" />
+                <label for="sheet-field-proficiencias">Proficiências</label>
+                <input id="sheet-field-proficiencias" class="line-input" data-field="proficiencias" value="${escapeHtml(agente.proficiencias || '')}" />
               </div>
             </div>
           </div>
@@ -272,7 +564,17 @@ export async function renderSheet(root, agenteId) {
           <div class="sheet-col sheet-col-skills">
             <div class="skills-header">
               <h2>Perícias</h2>
-              ${combate.carga.sobrecarregado ? '<span class="badge badge-danger">Sobrecarga: -5 em (+)</span>' : '<span class="badge">28 Perícias v1.3</span>'}
+              ${
+                combate.carga.sobrecarregado || combate.protecaoPesadaEquipada
+                  ? `<span class="badge badge-danger">${
+                      combate.carga.sobrecarregado && combate.protecaoPesadaEquipada
+                        ? 'Sobrecarga + Prot. Pesada: -10 em (+)'
+                        : combate.protecaoPesadaEquipada
+                        ? 'Proteção Pesada: -5 em (+)'
+                        : 'Sobrecarga: -5 em (+)'
+                    }</span>`
+                  : '<span class="badge">28 Perícias v1.3</span>'
+              }
             </div>
 
             <div class="skills-table-head">
@@ -284,7 +586,9 @@ export async function renderSheet(root, agenteId) {
             </div>
 
             <div class="skills-list">
-              ${PERICIAS_LIST.map((p) => renderSkillRow(agente, p, combate.carga.sobrecarregado)).join('')}
+              ${PERICIAS_LIST.map((p) =>
+                renderSkillRow(agente, p, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada)
+              ).join('')}
             </div>
 
             <div class="skills-legend">
@@ -295,12 +599,16 @@ export async function renderSheet(root, agenteId) {
 
           <!-- COLUNA 3: 5 Abas -->
           <div class="sheet-col sheet-col-tabs">
-            <div class="tabs-bar" role="tablist">
+            <div class="tabs-bar" role="tablist" aria-label="Seções da ficha">
               ${TABS.map(
                 (t) => `
                 <button
                   type="button"
                   role="tab"
+                  id="sheet-tab-${t.id}"
+                  aria-selected="${currentActiveTab === t.id ? 'true' : 'false'}"
+                  aria-controls="sheet-tab-content"
+                  tabindex="${currentActiveTab === t.id ? '0' : '-1'}"
                   class="tab-btn ${currentActiveTab === t.id ? 'active' : ''}"
                   data-tab-id="${t.id}"
                 >${t.label}</button>
@@ -308,7 +616,7 @@ export async function renderSheet(root, agenteId) {
               ).join('')}
             </div>
 
-            <div id="sheet-tab-content"></div>
+            <div id="sheet-tab-content" role="tabpanel" aria-labelledby="sheet-tab-${currentActiveTab}"></div>
           </div>
         </div>
 
@@ -354,7 +662,21 @@ export async function renderSheet(root, agenteId) {
       </section>
     `;
 
-    bindSheetEvents(root, { agente, combate, max, saveAgentPatch, refresh, redraw: draw });
+    destroyActiveTab();
+    bindSheetEvents(root, {
+      getLatestState,
+      saveAgentPatch,
+      refresh,
+      redraw: draw,
+      isStale: stale,
+      updateResourceBarDom,
+      updateDefenseAndReactionsDom,
+      updatePortraitDom,
+      updateSkillRowDom,
+      updateNameDom,
+      syncMobileFabDom,
+      renderOnlyActiveTab,
+    });
     renderActiveTab(root.querySelector('#sheet-tab-content'), {
       agente,
       ataques,
@@ -362,12 +684,30 @@ export async function renderSheet(root, agenteId) {
       rituais,
       itens,
       combate,
+      getLatestState,
       saveAgentPatch,
       refresh,
     });
+    restoreTabUiState(tabUiSnap);
   };
 
-  await loadSubData();
+  try {
+    await loadSubData();
+  } catch (err) {
+    if (stale()) return false;
+    root.innerHTML = `
+      <div class="empty-state" style="border-color: var(--color-danger)">
+        <strong style="color: var(--color-danger)">Não foi possível carregar os dados da ficha</strong>
+        <p>${escapeHtml(err.message || 'Erro ao ler subtabelas do agente.')}</p>
+        <div style="margin-top:16px">
+          <a href="#/agentes" class="btn btn-outline">Voltar para Agentes</a>
+        </div>
+      </div>
+    `;
+    showErrorToast(err.message || 'Erro ao carregar dados da ficha.', 'Erro de Armazenamento');
+    return false;
+  }
+  if (stale()) return false;
   draw();
 }
 
@@ -419,7 +759,7 @@ function renderPentagram(agente) {
                       type="button"
                       class="pentagram-hex-val-btn"
                       data-roll-attr="${a.key}"
-                      title="Clique no número para rolar ${a.nome} (${val})"
+                      title="Clique para rolar ${a.nome} (${val})"
                       aria-label="Rolar ${a.nome} (${val})"
                     >${val}</button>`
               }
@@ -432,38 +772,44 @@ function renderPentagram(agente) {
 }
 
 function renderResourceBar(key, label, atual, max) {
-  const pct = Math.max(0, Math.min(100, Math.round((atual / Math.max(1, max)) * 100)));
+  const safeMax = toSafeNumber(max, 1, { min: 1, integer: true });
+  const safeAtual = toSafeNumber(atual, safeMax, { min: 0, integer: true });
+  const pct = Math.max(0, Math.min(100, Math.round((safeAtual / safeMax) * 100)));
   return `
     <div class="resource-block">
       <div class="resource-header">
-        <span>${label}</span>
+        <span>${escapeHtml(label)}</span>
         <span>${pct}%</span>
       </div>
-      <div class="resource-bar ${key}">
+      <div class="resource-bar ${escapeHtml(key)}">
         <div class="resource-fill" style="width:${pct}%"></div>
-        <button type="button" class="resource-step" data-res="${key}" data-delta="-5" title="-5">«</button>
-        <button type="button" class="resource-step" data-res="${key}" data-delta="-1" title="-1">‹</button>
+        <button type="button" class="resource-step" data-res="${escapeHtml(key)}" data-delta="-5" title="-5">«</button>
+        <button type="button" class="resource-step" data-res="${escapeHtml(key)}" data-delta="-1" title="-1">‹</button>
         <div class="resource-numbers">
           <input
             type="number"
             class="resource-current-input"
-            data-res-input="${key}"
-            value="${atual}"
-            aria-label="${label} atual"
+            data-res-input="${escapeHtml(key)}"
+            value="${safeAtual}"
+            aria-label="${escapeHtml(label)} atual"
           />
-          <span>/ ${max}</span>
+          <span>/ ${safeMax}</span>
         </div>
-        <button type="button" class="resource-step" data-res="${key}" data-delta="1" title="+1">›</button>
-        <button type="button" class="resource-step" data-res="${key}" data-delta="5" title="+5">»</button>
+        <button type="button" class="resource-step" data-res="${escapeHtml(key)}" data-delta="1" title="+1">›</button>
+        <button type="button" class="resource-step" data-res="${escapeHtml(key)}" data-delta="5" title="+5">»</button>
       </div>
     </div>
   `;
 }
 
-function renderSkillRow(agente, pericia, sobrecarregado) {
-  const calc = calcPericiaTotal(agente, pericia.id, sobrecarregado);
+function renderSkillRow(agente, pericia, sobrecarregado, comProtecaoPesada = false) {
+  const calc = calcPericiaTotal(agente, pericia.id, sobrecarregado, comProtecaoPesada);
   const flags = `${pericia.somenteTreinada ? '*' : ''}${pericia.carga ? '+' : ''}`;
   const bonusSign = calc.total >= 0 ? `+${calc.total}` : `${calc.total}`;
+  const penaltyReasons = [];
+  if (calc.penalidadeCarga) penaltyReasons.push('-5 de Sobrecarga');
+  if (calc.penalidadeArmadura) penaltyReasons.push('-5 de Proteção Pesada');
+  const penaltyTitle = penaltyReasons.length ? `Inclui ${penaltyReasons.join(' e ')}` : '';
 
   return `
     <div class="skill-row ${calc.treinada ? 'is-trained' : ''}" data-skill-id="${pericia.id}">
@@ -474,7 +820,7 @@ function renderSkillRow(agente, pericia, sobrecarregado) {
         title="Clique para rolar ${pericia.nome}"
       >${pericia.nome}<span class="skill-flags">${flags}</span></button>
       <span class="skill-attr">${pericia.atributo.toUpperCase()}</span>
-      <span class="skill-bonus" title="${calc.penalidadeCarga ? 'Inclui -5 de Sobrecarga' : ''}">${bonusSign}</span>
+      <span class="skill-bonus" title="${penaltyTitle}">${bonusSign}</span>
       <select class="skill-train-select" data-skill-treino="${pericia.id}" aria-label="Treino em ${pericia.nome}">
         ${TREINO_OPTIONS.map(
           (opt) => `<option value="${opt.value}" ${calc.treino === opt.value ? 'selected' : ''}>${opt.value === 0 ? '0' : '+' + opt.value}</option>`
@@ -491,72 +837,148 @@ function renderSkillRow(agente, pericia, sobrecarregado) {
   `;
 }
 
-function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw }) {
+function bindSheetEvents(
+  root,
+  {
+    getLatestState,
+    saveAgentPatch,
+    refresh,
+    redraw,
+    isStale,
+    updateResourceBarDom,
+    updateDefenseAndReactionsDom,
+    updatePortraitDom,
+    updateSkillRowDom,
+    updateNameDom,
+    syncMobileFabDom,
+    renderOnlyActiveTab,
+  }
+) {
   // Campos de texto do cabeçalho e notas
   root.querySelectorAll('[data-field]').forEach((el) => {
     el.addEventListener('change', async () => {
+      const { agente } = getLatestState();
       const field = el.dataset.field;
       const value = el.value;
       if (field === 'classe') {
+        if (currentActiveTab === 'descricao') {
+          const ok = await flushActiveTab();
+          if (!ok) {
+            el.value = agente.classe;
+            return;
+          }
+        }
         const cls = CLASSES[value];
         await saveAgentPatch({
           classe: value,
           proficiencias: cls ? cls.proficiencias : agente.proficiencias,
         });
+      } else if (field === 'nome') {
+        const ok = await saveAgentPatch({ nome: value }, false);
+        if (ok) {
+          updateNameDom();
+        } else {
+          el.value = agente.nome || '';
+        }
       } else {
-        await saveAgentPatch({ [field]: value }, field === 'nome');
+        const ok = await saveAgentPatch({ [field]: value }, false);
+        if (!ok) {
+          el.value = agente[field] || '';
+        }
       }
     });
   });
 
-  // Campo Equip. sincronizado com itens equipados (salva apenas o delta manual)
+  // Campo Equip. sincronizado com itens equipados (salva apenas o delta manual sem re-renderizar a ficha)
   root.querySelector('[data-equip-total]')?.addEventListener('change', async (e) => {
+    const { combate } = getLatestState();
     const desiredTotal = Number(e.target.value) || 0;
     const manualDelta = desiredTotal - (combate.bonusProtecoesEquipadas || 0);
-    await saveAgentPatch({ defesa_equip: manualDelta });
+    const ok = await saveAgentPatch({ defesa_equip: manualDelta }, false);
+    if (ok) {
+      updateDefenseAndReactionsDom();
+    } else {
+      e.target.value = String(combate.equipTotal);
+    }
   });
 
-  // Campos numéricos de defesa (Outros)
+  // Campos numéricos de defesa (Outros) — atualização localizada preserva foco, abas, filtros e cards
   root.querySelectorAll('[data-num-field]').forEach((el) => {
     el.addEventListener('change', async () => {
-      await saveAgentPatch({ [el.dataset.numField]: Number(el.value) || 0 });
+      const { agente } = getLatestState();
+      const field = el.dataset.numField;
+      const ok = await saveAgentPatch({ [field]: Number(el.value) || 0 }, false);
+      if (ok) {
+        updateDefenseAndReactionsDom();
+      } else {
+        el.value = String(Number(agente[field]) || 0);
+      }
     });
   });
 
-  // NEX (permite 0% para Mundano)
+  // NEX (permite 0% para Mundano; faz flush defensivo da Descrição antes do draw completo)
   root.querySelector('#sheet-nex')?.addEventListener('change', async (e) => {
+    const { agente } = getLatestState();
+    if (currentActiveTab === 'descricao') {
+      const ok = await flushActiveTab();
+      if (!ok) {
+        e.target.value = String(toSafeNumber(agente.nex, 5, { min: 0, max: 99, integer: true }));
+        return;
+      }
+    }
     const parsed = Number(e.target.value);
     await saveAgentPatch({ nex: Number.isNaN(parsed) ? 5 : parsed });
   });
 
-  // Botões de passo das barras PV / SAN / PE
+  // Botões de passo das barras PV / SAN / PE (atualização localizada)
   root.querySelectorAll('[data-res]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      const { agente, max } = getLatestState();
       const key = btn.dataset.res;
       const delta = Number(btn.dataset.delta);
       const field = `${key}_atual`;
       const current = Number(agente[field] ?? max[`${key}Max`]);
       const next = Math.max(0, current + delta);
-      await saveAgentPatch({ [field]: next });
+      await saveAgentPatch({ [field]: next }, false);
+      updateResourceBarDom(key);
     });
   });
 
-  // Input direto das barras PV / SAN / PE
+  // Input direto das barras PV / SAN / PE (atualização localizada)
   root.querySelectorAll('[data-res-input]').forEach((input) => {
     input.addEventListener('change', async () => {
       const key = input.dataset.resInput;
-      await saveAgentPatch({ [`${key}_atual`]: Math.max(0, Number(input.value) || 0) });
+      await saveAgentPatch({ [`${key}_atual`]: Math.max(0, Number(input.value) || 0) }, false);
+      updateResourceBarDom(key);
     });
   });
 
   // Botão Lápis (✎) <-> Check (✓) para editar atributos no Pentagrama
+  let isSavingAttrs = false;
   const commitAttrEdits = async () => {
+    if (isSavingAttrs) return;
+    isSavingAttrs = true;
+    const toggleBtn = root.querySelector('#btn-toggle-attr-edit');
+    if (toggleBtn) toggleBtn.disabled = true;
+
+    const { agente } = getLatestState();
     const nextAttrs = { ...(agente.atributos || { agi: 1, for: 1, int: 1, pre: 1, vig: 1 }) };
     root.querySelectorAll('[data-edit-attr]').forEach((inp) => {
       nextAttrs[inp.dataset.editAttr] = Math.max(0, Math.min(10, Number(inp.value) || 0));
     });
-    isEditingAttrs = false;
-    await saveAgentPatch({ atributos: nextAttrs });
+
+    try {
+      const ok = await saveAgentPatch({ atributos: nextAttrs }, false);
+      if (ok) {
+        isEditingAttrs = false;
+        redraw();
+      }
+    } finally {
+      isSavingAttrs = false;
+      if (toggleBtn && toggleBtn.isConnected) {
+        toggleBtn.disabled = false;
+      }
+    }
   };
 
   root.querySelector('#btn-toggle-attr-edit')?.addEventListener('click', async () => {
@@ -569,15 +991,23 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
     }
   });
 
-  // Clique nos hexágonos do Pentagrama: rola no modo leitura; foca input no modo edição
-  root.querySelectorAll('[data-roll-attr]').forEach((node) => {
-    node.addEventListener('click', () => {
-      if (isEditingAttrs) {
-        const inp = node.querySelector('[data-edit-attr]');
-        inp?.focus();
-        inp?.select();
-        return;
+  // Clique no hexágono durante edição foca o input correspondente
+  root.querySelectorAll('.pentagram-hex-hit').forEach((hex) => {
+    hex.addEventListener('click', (e) => {
+      if (!isEditingAttrs) return;
+      const inp = hex.querySelector('[data-edit-attr]');
+      if (inp && e.target !== inp) {
+        inp.focus();
+        inp.select();
       }
+    });
+  });
+
+  // Botão acessível de cada atributo no Pentagrama: rola o atributo via mouse, Enter ou Espaço
+  root.querySelectorAll('button[data-roll-attr]').forEach((node) => {
+    node.addEventListener('click', () => {
+      if (isEditingAttrs) return;
+      const { agente } = getLatestState();
       const key = node.dataset.rollAttr;
       const meta = ATRIBUTOS_META.find((a) => a.key === key);
       const val = Number(agente.atributos?.[key] ?? 1);
@@ -604,16 +1034,19 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
 
   // Modal de Cena de Interlúdio / Descanso
   root.querySelector('#btn-interludio-modal')?.addEventListener('click', () => {
+    const { agente, max } = getLatestState();
     openInterludioModal(agente, max, saveAgentPatch);
   });
 
   // Modal de bônus máximos de PV/SAN/PE e deslocamento
   root.querySelector('#btn-bonus-modal')?.addEventListener('click', () => {
+    const { agente } = getLatestState();
     openBonusModal(agente, saveAgentPatch);
   });
 
   // Copiar resumo da ficha para Discord/WhatsApp
   root.querySelector('#btn-copy-summary')?.addEventListener('click', async (e) => {
+    const { agente, max, combate } = getLatestState();
     const a = agente.atributos || {};
     const summary = [
       `**${agente.nome}** — ${agente.classe}${agente.trilha ? ` (${agente.trilha})` : ''} | ${agente.origem || 'Sem origem'} | NEX ${agente.nex}%`,
@@ -632,90 +1065,157 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
     }
   });
 
-  // Modal de imagem/upload do avatar
+  // Modal de seleção/recorte de avatar (atualização localizada preserva abas, filtros e foco)
   root.querySelector('#btn-edit-portrait')?.addEventListener('click', () => {
+    const { agente } = getLatestState();
     openPortraitPickerModal({
       currentUrl: agente.portrait_url || '',
       agentName: agente.nome,
-      onSave: (portrait_url) => saveAgentPatch({ portrait_url }),
+      isStale,
+      onSave: async (portrait_url) => {
+        const ok = await saveAgentPatch({ portrait_url }, false);
+        if (ok) {
+          updatePortraitDom();
+        }
+        return ok;
+      },
     });
   });
 
   // Exportar JSON da ficha
   root.querySelector('#btn-export-sheet')?.addEventListener('click', async () => {
-    const bundle = await repository.exportAgenteBundle(agente.id);
-    if (!bundle) return;
-    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    const filename = `kaiser-op-${(agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.json`;
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-    showNoticeToast('Ficha exportada', `Arquivo ${filename} baixado com sucesso.`);
+    const { agente } = getLatestState();
+    try {
+      const bundle = await repository.exportAgenteBundle(agente.id);
+      if (!bundle) return;
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const filename = `kaiser-op-${(agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-')}.json`;
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      showNoticeToast('Ficha exportada', `Arquivo ${filename} baixado com sucesso.`);
+    } catch (err) {
+      showErrorToast(err.message || 'Não foi possível exportar a ficha.', 'Erro ao Exportar');
+    }
   });
 
   // Rolagem de perícias
   root.querySelectorAll('[data-roll-skill]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const { agente, combate } = getLatestState();
       const pid = btn.dataset.rollSkill;
       const meta = PERICIAS_LIST.find((p) => p.id === pid);
       if (!meta) return;
-      const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado);
+      const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada);
       const attrVal = Number(agente.atributos?.[meta.atributo] ?? 1);
       rollOrdemTest(`Perícia: ${meta.nome}`, attrVal, calc.total);
     });
   });
 
-  // Alteração de treino de perícia
+  // Alteração de treino de perícia (atualização localizada preserva foco, abas, filtros e cards)
   root.querySelectorAll('[data-skill-treino]').forEach((sel) => {
     sel.addEventListener('change', async () => {
+      const { agente } = getLatestState();
       const pid = sel.dataset.skillTreino;
+      const prevTreino = Number(agente.pericias?.[pid]?.treino) || 0;
       const pericias = structuredClone(agente.pericias || {});
       pericias[pid] = { ...(pericias[pid] || { outros: 0 }), treino: Number(sel.value) || 0 };
-      await saveAgentPatch({ pericias });
+      const ok = await saveAgentPatch({ pericias }, false);
+      if (ok) {
+        updateSkillRowDom(pid);
+      } else {
+        sel.value = String(prevTreino);
+      }
     });
   });
 
-  // Alteração de "Outros" de perícia
+  // Alteração de "Outros" de perícia (atualização localizada preserva foco, abas, filtros e cards)
   root.querySelectorAll('[data-skill-outros]').forEach((inp) => {
     inp.addEventListener('change', async () => {
+      const { agente } = getLatestState();
       const pid = inp.dataset.skillOutros;
+      const prevOutros = Number(agente.pericias?.[pid]?.outros) || 0;
       const pericias = structuredClone(agente.pericias || {});
       pericias[pid] = { ...(pericias[pid] || { treino: 0 }), outros: Number(inp.value) || 0 };
-      await saveAgentPatch({ pericias });
+      const ok = await saveAgentPatch({ pericias }, false);
+      if (ok) {
+        updateSkillRowDom(pid);
+      } else {
+        inp.value = String(prevOutros);
+      }
     });
   });
 
-  // Troca de abas (sem disparar write desnecessário no storage/Supabase)
-  root.querySelectorAll('[data-tab-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+  // Troca de abas (atualiza apenas a área da aba; bloqueia se o flush de alterações pendentes falhar)
+  const tabBtns = Array.from(root.querySelectorAll('[data-tab-id]'));
+  tabBtns.forEach((btn, idx) => {
+    btn.addEventListener('click', async () => {
+      if (btn.dataset.tabId === currentActiveTab) return;
+      const ok = await flushActiveTab();
+      if (!ok) return;
       currentActiveTab = btn.dataset.tabId;
-      redraw();
+      renderOnlyActiveTab();
+    });
+
+    btn.addEventListener('keydown', async (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const nextIdx = e.key === 'ArrowRight'
+        ? (idx + 1) % tabBtns.length
+        : (idx - 1 + tabBtns.length) % tabBtns.length;
+      const nextBtn = tabBtns[nextIdx];
+      if (!nextBtn) return;
+      const ok = await flushActiveTab();
+      if (!ok) return;
+      currentActiveTab = nextBtn.dataset.tabId;
+      renderOnlyActiveTab();
+      nextBtn.focus();
     });
   });
 
-  // FAB Flutuante Mobile (3x3 -> X) + Menu 2x4
+  // FAB Flutuante Mobile (3x3 -> X) + Menu 2x4 (toggle localizado sem reconstruir a ficha)
   root.querySelector('#mobile-fab-toggle')?.addEventListener('click', () => {
     mobileFabOpen = !mobileFabOpen;
-    redraw();
+    syncMobileFabDom();
   });
 
   root.querySelector('#mobile-fab-overlay')?.addEventListener('click', () => {
     mobileFabOpen = false;
-    redraw();
+    syncMobileFabDom();
   });
 
   root.querySelectorAll('[data-mobile-goto]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const sec = btn.dataset.mobileGoto;
+      const isTabSec = TABS.some((t) => t.id === sec);
+      const tabChanged = isTabSec && sec !== currentActiveTab;
+      const leavesCurrentTab = sec !== currentMobileSection || tabChanged;
+      if (leavesCurrentTab) {
+        const ok = await flushActiveTab();
+        if (!ok) return;
+      }
       currentMobileSection = sec;
-      if (TABS.some((t) => t.id === sec)) {
+      if (isTabSec) {
         currentActiveTab = sec;
       }
       mobileFabOpen = false;
-      redraw();
+
+      const wrapper = root.querySelector('.sheet-wrapper');
+      if (wrapper) wrapper.dataset.mobileSection = currentMobileSection;
+      const badge = root.querySelector('.mobile-section-banner .badge');
+      if (badge) {
+        badge.textContent = MOBILE_SECTIONS.find((s) => s.id === currentMobileSection)?.label || 'Informações';
+      }
+      root.querySelectorAll('[data-mobile-goto]').forEach((opt) => {
+        opt.classList.toggle('active', opt.dataset.mobileGoto === currentMobileSection);
+      });
+      syncMobileFabDom();
+      if (tabChanged) {
+        renderOnlyActiveTab();
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   });
@@ -723,6 +1223,7 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw })
 
 function renderActiveTab(container, ctx) {
   if (!container) return;
+  destroyActiveTab();
   switch (currentActiveTab) {
     case 'habilidades':
       renderHabilidadesTab(container, ctx);
@@ -734,11 +1235,11 @@ function renderActiveTab(container, ctx) {
       renderInventarioTab(container, ctx);
       break;
     case 'descricao':
-      renderDescricaoTab(container, ctx);
+      activeTabController = renderDescricaoTab(container, ctx);
       break;
     case 'combate':
     default:
-      renderCombateTab(container, ctx);
+      activeTabController = renderCombateTab(container, ctx);
       break;
   }
 }
@@ -778,22 +1279,31 @@ function openInterludioModal(agente, max, saveAgentPatch) {
     onMount: (el) => {
       el.querySelectorAll('[data-rest-fator]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-          const fator = Number(btn.dataset.restFator);
-          const ganho = Math.max(1, Math.floor(peTurno * fator));
-          const nextPv = Math.min(max.pvMax, Number(agente.pv_atual ?? max.pvMax) + ganho);
-          const nextPe = Math.min(max.peMax, Number(agente.pe_atual ?? max.peMax) + ganho);
-          closeModal();
-          await saveAgentPatch({ pv_atual: nextPv, pe_atual: nextPe });
+          await runWithButtonLock(btn, () =>
+            runWithKeyLock('sheet:interludio', async () => {
+              const fator = Number(btn.dataset.restFator);
+              const ganho = Math.max(1, Math.floor(peTurno * fator));
+              const nextPv = Math.min(max.pvMax, Number(agente.pv_atual ?? max.pvMax) + ganho);
+              const nextPe = Math.min(max.peMax, Number(agente.pe_atual ?? max.peMax) + ganho);
+              const ok = await saveAgentPatch({ pv_atual: nextPv, pe_atual: nextPe });
+              if (ok) closeModal();
+            })
+          );
         });
       });
 
-      el.querySelector('#btn-restore-full').addEventListener('click', async () => {
-        closeModal();
-        await saveAgentPatch({
-          pv_atual: max.pvMax,
-          san_atual: max.sanMax,
-          pe_atual: max.peMax,
-        });
+      const restoreBtn = el.querySelector('#btn-restore-full');
+      restoreBtn.addEventListener('click', async () => {
+        await runWithButtonLock(restoreBtn, () =>
+          runWithKeyLock('sheet:interludio', async () => {
+            const ok = await saveAgentPatch({
+              pv_atual: max.pvMax,
+              san_atual: max.sanMax,
+              pe_atual: max.peMax,
+            });
+            if (ok) closeModal();
+          })
+        );
       });
     },
   });
@@ -830,15 +1340,19 @@ function openBonusModal(agente, saveAgentPatch) {
       <button type="submit" form="bonus-form" class="btn btn-primary">Aplicar</button>
     `,
     onMount: (el) => {
-      el.querySelector('#bonus-form').addEventListener('submit', async (e) => {
+      const form = el.querySelector('#bonus-form');
+      const submitBtn = el.querySelector('button[type="submit"][form="bonus-form"]');
+      form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const fd = new FormData(e.target);
-        closeModal();
-        await saveAgentPatch({
-          pv_max_extra: Number(fd.get('pv_max_extra') || 0),
-          san_max_extra: Number(fd.get('san_max_extra') || 0),
-          pe_max_extra: Number(fd.get('pe_max_extra') || 0),
-          deslocamento_m: Number(fd.get('deslocamento_m') || 9),
+        await runWithButtonLock(submitBtn, async () => {
+          const fd = new FormData(form);
+          const ok = await saveAgentPatch({
+            pv_max_extra: Number(fd.get('pv_max_extra') || 0),
+            san_max_extra: Number(fd.get('san_max_extra') || 0),
+            pe_max_extra: Number(fd.get('pe_max_extra') || 0),
+            deslocamento_m: Number(fd.get('deslocamento_m') || 9),
+          });
+          if (ok) closeModal();
         });
       });
     },

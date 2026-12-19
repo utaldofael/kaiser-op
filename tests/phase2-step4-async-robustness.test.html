@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaiser-OP — Testes Isolados Fase 2 / Etapa 4 (Robustez Assíncrona)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0A0A0A; color: #FFF; padding: 24px; margin: 0; }
+    .summary { padding: 12px 16px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; font-weight: 700; margin-bottom: 16px; }
+    .summary.ok { border-color: #C6F432; color: #C6F432; }
+    .summary.fail { border-color: #EF5350; color: #EF5350; }
+    .test-item { padding: 10px 14px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; margin-bottom: 8px; }
+    .test-item.pass { border-left: 4px solid #C6F432; }
+    .test-item.fail { border-left: 4px solid #EF5350; }
+    .test-head { display: flex; justify-content: space-between; font-weight: 700; }
+    .test-detail { color: #A3A3A3; font-size: 12px; font-family: monospace; margin-top: 4px; }
+    .hidden { display: none !important; }
+    .offscreen { position: fixed; left: -9999px; top: 0; width: 1200px; }
+  </style>
+</head>
+<body>
+  <h1>Kaiser-OP — Fase 2 / Etapa 4 (Robustez Assíncrona)</h1>
+  <div id="summary" class="summary">Executando testes...</div>
+  <div id="results"></div>
+
+  <main id="app" class="offscreen"></main>
+  <div id="toast-stack" class="offscreen"></div>
+  <div id="modal-backdrop" class="offscreen"><div id="modal-container"></div></div>
+
+  <script type="module">
+    // Isola localStorage em memória
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    const realRem = Storage.prototype.removeItem;
+    const realClr = Storage.prototype.clear;
+    const mem = new Map();
+
+    Storage.prototype.getItem = (k) => (mem.has(String(k)) ? mem.get(String(k)) : null);
+    Storage.prototype.setItem = (k, v) => mem.set(String(k), String(v));
+    Storage.prototype.removeItem = (k) => mem.delete(String(k));
+    Storage.prototype.clear = () => mem.clear();
+
+    // Stub confirm para retornar true automaticamente no teste de exclusão
+    const origConfirm = window.confirm;
+    window.confirm = () => true;
+
+    const { localAdapter } = await import('../js/services/localAdapter.js');
+    const { setRepositoryAdapter } = await import('../js/services/repository.js');
+    const { renderWizard } = await import('../js/views/wizard.js');
+    const { renderDashboard } = await import('../js/views/dashboard.js');
+    const { renderSheet } = await import('../js/views/sheet.js');
+    const { renderInventarioTab } = await import('../js/tabs/inventario.js');
+    const { calcCombateStats } = await import('../js/rules/ordem-v13.js');
+    await import('../js/app.js');
+
+    const appRoot = document.getElementById('app');
+    const modalContainer = document.getElementById('modal-container');
+    const toastStack = document.getElementById('toast-stack');
+
+    const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+    function assert(cond, msg) { if (!cond) throw new Error(msg); }
+
+    // Adaptador com latência configurável, contadores de chamadas e injeção de falha
+    const counters = { createAgente: 0, duplicateAgente: 0, deleteAgente: 0, createItem: 0 };
+    const delays = { default: 80, getAgenteById: {} };
+    const failNext = { createItem: false, getAgente: false };
+
+    const slowAdapter = {
+      mode: 'local',
+      listAgentes: () => wait(15).then(() => localAdapter.listAgentes()),
+      getAgente: async (id) => {
+        const d = delays.getAgenteById[id] ?? 15;
+        await wait(d);
+        if (failNext.getAgente) {
+          failNext.getAgente = false;
+          throw new Error('Falha simulada ao carregar agente');
+        }
+        return localAdapter.getAgente(id);
+      },
+      createAgente: async (data) => {
+        counters.createAgente += 1;
+        await wait(delays.default);
+        return localAdapter.createAgente(data);
+      },
+      updateAgente: async (id, patch) => {
+        await wait(20);
+        return localAdapter.updateAgente(id, patch);
+      },
+      deleteAgente: async (id) => {
+        counters.deleteAgente += 1;
+        await wait(delays.default);
+        return localAdapter.deleteAgente(id);
+      },
+      duplicateAgente: async (id) => {
+        counters.duplicateAgente += 1;
+        await wait(delays.default);
+        return localAdapter.duplicateAgente(id);
+      },
+      exportAgenteBundle: (id) => localAdapter.exportAgenteBundle(id),
+      importAgenteBundle: (b) => localAdapter.importAgenteBundle(b),
+      listSubItems: async (table, agenteId) => {
+        const d = delays.getAgenteById[agenteId] ? 10 : 10;
+        await wait(d);
+        return localAdapter.listSubItems(table, agenteId);
+      },
+      createSubItem: async (table, agenteId, data) => {
+        if (table === 'agente_itens') counters.createItem += 1;
+        await wait(delays.default);
+        if (table === 'agente_itens' && failNext.createItem) {
+          failNext.createItem = false;
+          throw new Error('Falha simulada ao salvar item');
+        }
+        return localAdapter.createSubItem(table, agenteId, data);
+      },
+      updateSubItem: (t, id, p) => localAdapter.updateSubItem(t, id, p),
+      deleteSubItem: (t, id) => localAdapter.deleteSubItem(t, id),
+    };
+
+    setRepositoryAdapter(slowAdapter);
+
+    const tests = [
+      {
+        name: '1. Dois cliques rápidos em Criar Agente (Wizard) produzem apenas um agente',
+        run: async () => {
+          mem.clear();
+          counters.createAgente = 0;
+          await renderWizard(appRoot);
+          // Vai direto para etapa 4
+          appRoot.querySelector('[data-goto-step="4"]').click();
+          const form = appRoot.querySelector('#wizard-final-form');
+          form.querySelector('#wf-nome').value = 'Thiago Fritz';
+
+          const submitBtn = form.querySelector('button[type="submit"]');
+          // Dispara 2 submits rápidos simultâneos
+          submitBtn.click();
+          submitBtn.click();
+          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+          await wait(250);
+          const all = await localAdapter.listAgentes();
+          assert(counters.createAgente === 1, `Esperava 1 chamada createAgente, obteve ${counters.createAgente}`);
+          assert(all.length === 1, `Esperava 1 agente criado, obteve ${all.length}`);
+          return 'Duplo clique bloqueado: exatamente 1 agente ("Thiago Fritz") criado.';
+        },
+      },
+      {
+        name: '2. Dois cliques rápidos em Duplicar no Dashboard produzem apenas uma duplicação',
+        run: async () => {
+          counters.duplicateAgente = 0;
+          await renderDashboard(appRoot);
+          const dupBtn = appRoot.querySelector('[data-action="duplicate"]');
+          assert(dupBtn, 'Botão duplicar não encontrado');
+
+          dupBtn.click();
+          dupBtn.click();
+          await wait(220);
+
+          assert(counters.duplicateAgente === 1, `Esperava 1 duplicação, obteve ${counters.duplicateAgente}`);
+          const all = await localAdapter.listAgentes();
+          assert(all.length === 2, `Esperava 2 agentes no total, obteve ${all.length}`);
+          return 'Duplo clique em Duplicar bloqueado: exatamente 1 cópia gerada.';
+        },
+      },
+      {
+        name: '3. Dois cliques rápidos em Excluir no Dashboard executam apenas uma exclusão',
+        run: async () => {
+          counters.deleteAgente = 0;
+          await renderDashboard(appRoot);
+          const delBtn = appRoot.querySelector('[data-action="delete"]');
+          assert(delBtn, 'Botão deletar não encontrado');
+
+          delBtn.click();
+          delBtn.click();
+          await wait(220);
+
+          assert(counters.deleteAgente === 1, `Esperava 1 exclusão, obteve ${counters.deleteAgente}`);
+          const all = await localAdapter.listAgentes();
+          assert(all.length === 1, `Esperava 1 agente restante, obteve ${all.length}`);
+          return 'Duplo clique em Excluir bloqueado: exatamente 1 exclusão executada.';
+        },
+      },
+      {
+        name: '4. Dois cliques rápidos em Salvar Item produzem apenas uma gravação',
+        run: async () => {
+          const [ag] = await localAdapter.listAgentes();
+          counters.createItem = 0;
+          const renderInv = async () => {
+            const itens = await localAdapter.listSubItems('agente_itens', ag.id);
+            renderInventarioTab(appRoot, {
+              agente: ag,
+              itens,
+              combate: calcCombateStats(ag, itens),
+              saveAgentPatch: async (p) => localAdapter.updateAgente(ag.id, p),
+              refresh: renderInv,
+            });
+          };
+          await renderInv();
+
+          appRoot.querySelector('[data-new-tipo="geral"]').click();
+          const form = modalContainer.querySelector('#item-form');
+          const submitBtn = modalContainer.querySelector('button[type="submit"][form="item-form"]');
+          form.querySelector('[name="nome"]').value = 'Corda Tática';
+
+          submitBtn.click();
+          submitBtn.click();
+          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await wait(200);
+
+          assert(counters.createItem === 1, `Esperava 1 criação de item, obteve ${counters.createItem}`);
+          const itens = await localAdapter.listSubItems('agente_itens', ag.id);
+          assert(itens.length === 1, `Esperava 1 item salvo, obteve ${itens.length}`);
+          return 'Duplo clique em Salvar Item bloqueado: exatamente 1 item salvo.';
+        },
+      },
+      {
+        name: '5 & 7. Falha no salvamento mantém modal + dados preenchidos e reabilita botão para retry',
+        run: async () => {
+          const [ag] = await localAdapter.listAgentes();
+          toastStack.innerHTML = '';
+          const renderInv = async () => {
+            const itens = await localAdapter.listSubItems('agente_itens', ag.id);
+            renderInventarioTab(appRoot, {
+              agente: ag,
+              itens,
+              combate: calcCombateStats(ag, itens),
+              saveAgentPatch: async (p) => localAdapter.updateAgente(ag.id, p),
+              refresh: renderInv,
+            });
+          };
+          await renderInv();
+
+          appRoot.querySelector('[data-new-tipo="geral"]').click();
+          const form = modalContainer.querySelector('#item-form');
+          const submitBtn = modalContainer.querySelector('button[type="submit"][form="item-form"]');
+          form.querySelector('[name="nome"]').value = 'Kit Médico Especial';
+
+          failNext.createItem = true;
+          submitBtn.click();
+          await wait(160);
+
+          // Modal deve continuar aberto com os dados preenchidos e botão reabilitado
+          assert(modalContainer.querySelector('#item-form'), 'Modal fechou após falha!');
+          assert(form.querySelector('[name="nome"]').value === 'Kit Médico Especial', 'Dados preenchidos perdidos após falha!');
+          assert(submitBtn.disabled === false, 'Botão Salvar ficou permanentemente desabilitado após falha!');
+          assert(toastStack.querySelector('[role="alert"]'), 'Toast de erro não exibido');
+
+          // Retry deve funcionar normalmente
+          submitBtn.click();
+          await wait(160);
+          assert(!modalContainer.querySelector('#item-form'), 'Modal deveria fechar após retry bem-sucedido');
+          const itens = await localAdapter.listSubItems('agente_itens', ag.id);
+          assert(itens.some((i) => i.nome === 'Kit Médico Especial'), 'Item não salvo no retry');
+          return 'Modal e dados preservados na falha; botão reabilitado e retry salvou com sucesso.';
+        },
+      },
+      {
+        name: '6. Operações independentes não se bloqueiam mutuamente',
+        run: async () => {
+          const agA = await localAdapter.createAgente({ nome: 'Independente A', classe: 'Combatente', nex: 5 });
+          const agB = await localAdapter.createAgente({ nome: 'Independente B', classe: 'Ocultista', nex: 5 });
+          counters.duplicateAgente = 0;
+          await renderDashboard(appRoot);
+
+          const dupBtns = Array.from(appRoot.querySelectorAll('[data-action="duplicate"]'));
+          // Dispara duplicação em 2 cards diferentes ao mesmo tempo
+          const btnA = appRoot.querySelector(`[data-agent-id="${agA.id}"] [data-action="duplicate"]`);
+          const btnB = appRoot.querySelector(`[data-agent-id="${agB.id}"] [data-action="duplicate"]`);
+          btnA.click();
+          btnB.click();
+          await wait(240);
+
+          assert(counters.duplicateAgente === 2, `Esperava 2 operações independentes, obteve ${counters.duplicateAgente}`);
+          return 'Duas ações independentes (cards diferentes) executaram sem bloqueio cruzado.';
+        },
+      },
+      {
+        name: '8. Navegação rápida entre agentes não renderiza resultado antigo sobre o mais recente',
+        run: async () => {
+          const agSlow = await localAdapter.createAgente({ nome: 'Agente Lento', classe: 'Combatente', nex: 5 });
+          const agFast = await localAdapter.createAgente({ nome: 'Agente Rápido', classe: 'Ocultista', nex: 10 });
+
+          delays.getAgenteById[agSlow.id] = 220;
+          delays.getAgenteById[agFast.id] = 20;
+
+          try {
+            // Inicia navegação para Agente Lento, depois imediatamente para Agente Rápido
+            window.location.hash = `#/agente/${encodeURIComponent(agSlow.id)}`;
+            await wait(30);
+            window.location.hash = `#/agente/${encodeURIComponent(agFast.id)}`;
+            // Aguarda tempo suficiente para o Agente Lento também resolver
+            await wait(350);
+
+            const renderedName = appRoot.querySelector('[data-field="nome"]')?.value;
+            assert(renderedName === 'Agente Rápido', `Corrida sobrescreveu a ficha! Exibindo: "${renderedName}"`);
+            return 'Resultado obsoleto do Agente Lento descartado; Agente Rápido permaneceu renderizado.';
+          } finally {
+            delete delays.getAgenteById[agSlow.id];
+            delete delays.getAgenteById[agFast.id];
+          }
+        },
+      },
+      {
+        name: '9. Falha no carregamento de agente apresenta erro adequado',
+        run: async () => {
+          const agErr = await localAdapter.createAgente({ nome: 'Agente Erro Load', classe: 'Especialista', nex: 5 });
+          toastStack.innerHTML = '';
+          failNext.getAgente = true;
+
+          await renderSheet(appRoot, agErr.id);
+          assert(appRoot.textContent.includes('Falha simulada ao carregar agente'), 'Mensagem de erro não renderizada na tela');
+          assert(toastStack.querySelector('[role="alert"]'), 'Toast de erro não exibido no carregamento');
+          return 'Erro de carregamento exibido com mensagem clara e toast de alerta.';
+        },
+      },
+    ];
+
+    async function runAll() {
+      const resultsEl = document.getElementById('results');
+      const summaryEl = document.getElementById('summary');
+      let passed = 0;
+
+      try {
+        for (const t of tests) {
+          const item = document.createElement('div');
+          item.className = 'test-item';
+          try {
+            const detail = await t.run();
+            passed += 1;
+            item.classList.add('pass');
+            item.innerHTML = `<div class="test-head"><span></span><span>PASS</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = detail;
+          } catch (err) {
+            item.classList.add('fail');
+            item.innerHTML = `<div class="test-head"><span></span><span>FAIL</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = err?.stack || err?.message || String(err);
+          }
+          resultsEl.appendChild(item);
+        }
+      } finally {
+        setRepositoryAdapter(localAdapter);
+        window.confirm = origConfirm;
+        Storage.prototype.getItem = realGet;
+        Storage.prototype.setItem = realSet;
+        Storage.prototype.removeItem = realRem;
+        Storage.prototype.clear = realClr;
+      }
+
+      summaryEl.textContent = `${passed}/${tests.length} testes aprovados`;
+      summaryEl.className = `summary ${passed === tests.length ? 'ok' : 'fail'}`;
+    }
+
+    runAll();
+  </script>
+</body>
+</html>

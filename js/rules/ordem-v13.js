@@ -219,13 +219,47 @@ export function calcRecursosMax(agente) {
   };
 }
 
+function normalizeRuleText(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Verifica se há uma Mochila Militar equipada no inventário.
+ */
+export function hasMochilaMilitarEquipada(itens = []) {
+  return itens.some((item) => {
+    if (!item || !item.equipado) return false;
+    return normalizeRuleText(item.nome) === 'mochila militar';
+  });
+}
+
+/**
+ * Verifica se há uma Proteção Pesada equipada (exclui Escudo e Proteção Leve).
+ */
+export function hasProtecaoPesadaEquipada(itens = []) {
+  return itens.some((item) => {
+    if (!item || !item.equipado || item.tipo !== 'protecao') return false;
+    const nomeNorm = normalizeRuleText(item.nome);
+    const subtipoNorm = normalizeRuleText(item.subtipo);
+    if (nomeNorm.includes('escudo')) return false;
+    return nomeNorm.includes('protecao pesada') || subtipoNorm === 'protecao pesada';
+  });
+}
+
 /**
  * Calcula Carga Máxima, Carga Atual e estado de Sobrecarga.
- * Regra v1.3: 5 * FOR (mínimo 2 se FOR = 0). Sobrecarga: > max até 2 * max.
+ * Regra v1.3: 5 * FOR (mínimo 2 se FOR = 0) + bônus de Mochila Militar equipada (+2, não cumulativo).
+ * Sobrecarga: > max até 2 * max. Limite absoluto: 2 * max.
  */
 export function calcCarga(agente, itens = []) {
   const forca = Number(agente.atributos?.for ?? 1);
-  const max = forca <= 0 ? 2 : forca * 5;
+  const baseMax = forca <= 0 ? 2 : forca * 5;
+  const bonusMochilaMilitar = hasMochilaMilitarEquipada(itens) ? 2 : 0;
+  const max = baseMax + bonusMochilaMilitar;
   const atual = itens.reduce((sum, item) => sum + (Number(item.espacos) || 0), 0);
   const sobrecarregado = atual > max;
   const limiteAbsoluto = max * 2;
@@ -233,6 +267,8 @@ export function calcCarga(agente, itens = []) {
 
   return {
     atual: Math.round(atual * 10) / 10,
+    baseMax,
+    bonusMochilaMilitar,
     max,
     limiteAbsoluto,
     sobrecarregado,
@@ -264,20 +300,22 @@ export function calcPatente(pontosPrestigio, itens = []) {
 }
 
 /**
- * Calcula bônus total de uma perícia (Treino + Outros - 5 se sobrecarregado e perícia com '+').
+ * Calcula bônus total de uma perícia (Treino + Outros - 5 em perícias '+' por Sobrecarga e/ou Proteção Pesada equipada).
  */
-export function calcPericiaTotal(agente, periciaId, sobrecarregado = false) {
+export function calcPericiaTotal(agente, periciaId, sobrecarregado = false, comProtecaoPesada = false) {
   const meta = PERICIAS_LIST.find((p) => p.id === periciaId);
   const state = agente.pericias?.[periciaId] || { treino: 0, outros: 0 };
   const treino = Number(state.treino) || 0;
   const outros = Number(state.outros) || 0;
   const penalidadeCarga = sobrecarregado && meta?.carga ? -5 : 0;
+  const penalidadeArmadura = comProtecaoPesada && meta?.carga ? -5 : 0;
 
   return {
     treino,
     outros,
     penalidadeCarga,
-    total: treino + outros + penalidadeCarga,
+    penalidadeArmadura,
+    total: treino + outros + penalidadeCarga + penalidadeArmadura,
     treinada: treino > 0,
   };
 }
@@ -287,6 +325,7 @@ export function calcPericiaTotal(agente, periciaId, sobrecarregado = false) {
  */
 export function calcCombateStats(agente, itens = []) {
   const carga = calcCarga(agente, itens);
+  const protecaoPesadaEquipada = hasProtecaoPesadaEquipada(itens);
   const agi = Number(agente.atributos?.agi ?? 1);
 
   const itensComDefesaEquipados = itens.filter(
@@ -307,8 +346,8 @@ export function calcCombateStats(agente, itens = []) {
 
   const defesa = 10 + agi + equipTotal + outros + penalidadeSobrecarga;
 
-  const fort = calcPericiaTotal(agente, 'fortitude', carga.sobrecarregado);
-  const refl = calcPericiaTotal(agente, 'reflexos', carga.sobrecarregado);
+  const fort = calcPericiaTotal(agente, 'fortitude', carga.sobrecarregado, protecaoPesadaEquipada);
+  const refl = calcPericiaTotal(agente, 'reflexos', carga.sobrecarregado, protecaoPesadaEquipada);
 
   const bloqueioDisponivel = fort.treinada;
   const bloqueioRD = bloqueioDisponivel ? fort.total : 0;
@@ -326,6 +365,7 @@ export function calcCombateStats(agente, itens = []) {
     equipTotal,
     bonusProtecoesEquipadas,
     protecoesEquipadasResumo,
+    protecaoPesadaEquipada,
     penalidadeSobrecarga,
     bloqueioDisponivel,
     bloqueioRD,

@@ -1482,11 +1482,17 @@
   transform: translate(-50%, -50%);
   width: 26%;
   height: 29%;
+  border-radius: 16px;
+  cursor: pointer;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding-top: 4%;
-  pointer-events: none;
+  transition: background-color var(--transition-fast);
+}
+
+.pentagram-hex-hit:hover {
+  background-color: var(--color-accent-subtle);
 }
 
 .pentagram-hex-val-btn {
@@ -1513,8 +1519,13 @@
   transform: scale(0.96);
 }
 
+.pentagram-hex-val-btn:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
 .pentagram-hex-input {
-  pointer-events: auto;
   width: 58%;
   padding: 2px 0;
   margin: 0;
@@ -2133,4 +2144,69 @@
   border-color: var(--color-accent-border);
   color: var(--color-accent-text);
   background-color: var(--color-accent-subtle);
+}
+
+/* ==========================================================================
+   ACESSIBILIDADE (Etapa 3B): Botões semânticos, foco visível e alvos mobile
+   ========================================================================== */
+
+.avatar-btn {
+  appearance: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.avatar-btn:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+
+.accordion-trigger {
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+}
+
+.accordion-trigger:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+@media (max-width: 900px) {
+  .theme-toggle-btn,
+  .btn-icon {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .btn-sm {
+    min-height: 40px;
+    padding: 8px 12px;
+  }
+}
+
+.inv-load-alert {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-danger);
+  background-color: var(--color-surface-elevated);
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.inv-load-alert strong {
+  color: var(--color-danger);
 }

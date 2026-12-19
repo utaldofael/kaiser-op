@@ -4,8 +4,10 @@
 
 import { calcPatente } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
+import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { showNoticeToast } from '../utils/image.js';
-import { closeModal, escapeHtml, openModal } from '../utils/modal.js';
+import { bindFormGroupLabels, closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
+import { toSafeNumber } from '../utils/sanitize.js';
 
 const ARMA_ALCANCES = [
   { value: '-', label: '- (Corpo a corpo)' },
@@ -15,35 +17,64 @@ const ARMA_ALCANCES = [
   { value: 'Extremo', label: 'Extremo' },
 ];
 
-async function syncWeaponWithCombate(agenteId, item, equipado) {
-  if (!item || item.tipo !== 'arma') return;
+function buildAlcanceOptions(currentValue) {
+  const val = String(currentValue || '-').trim() || '-';
+  const hasMatch = ARMA_ALCANCES.some((o) => o.value.toLowerCase() === val.toLowerCase());
+  const opts = ARMA_ALCANCES.map(
+    (o) =>
+      `<option value="${escapeHtml(o.value)}" ${o.value.toLowerCase() === val.toLowerCase() ? 'selected' : ''}>${escapeHtml(o.label)}</option>`
+  );
+  if (!hasMatch) {
+    opts.push(`<option value="${escapeHtml(val)}" selected>${escapeHtml(val)} (Personalizado)</option>`);
+  }
+  return opts.join('');
+}
+
+/**
+ * Sincroniza uma arma do Inventário com a aba Combate de forma idempotente,
+ * usando `source_item_id` para evitar duplicação de ataques.
+ */
+export async function syncWeaponWithCombate(agenteId, item, equipado) {
+  if (!item || item.tipo !== 'arma') return { action: 'noop' };
   const ataques = await repository.listAtaques(agenteId);
-  const linked = ataques.find((a) => a.source_item_id === item.id);
+  const linkedList = ataques.filter((a) => a.source_item_id === item.id);
 
   if (equipado) {
+    const primary = linkedList[0] || null;
     const attackPayload = {
       source_item_id: item.id,
       nome: item.nome,
       dano: item.detalhes?.dano || '1d6',
-      critico_margem: Number(item.detalhes?.critico_margem) || 20,
-      critico_multiplicador: Number(item.detalhes?.critico_multiplicador) || 2,
-      ataque_bonus: 0,
+      critico_margem: toSafeNumber(item.detalhes?.critico_margem, 20, { min: 1, max: 20, integer: true }),
+      critico_multiplicador: toSafeNumber(item.detalhes?.critico_multiplicador, 2, { min: 2, max: 10, integer: true }),
+      ataque_bonus: primary ? toSafeNumber(primary.ataque_bonus, 0, { integer: true }) : 0,
       tipo_dano: item.detalhes?.tipo_dano || '',
       alcance: item.detalhes?.alcance || '-',
       pericia: item.detalhes?.pericia || 'luta',
       atributo_dano: item.detalhes?.atributo_dano || 'for',
       descricao: item.descricao || '',
     };
-    if (linked) {
-      await repository.updateAtaque(linked.id, attackPayload);
-    } else {
-      await repository.createAtaque(agenteId, attackPayload);
-      showNoticeToast('Arma equipada', `"${item.nome}" adicionada à aba Combate.`);
+
+    if (primary) {
+      await repository.updateAtaque(primary.id, attackPayload);
+      for (const extra of linkedList.slice(1)) {
+        await repository.deleteAtaque(extra.id);
+      }
+      return { action: 'updated', ataqueId: primary.id };
     }
-  } else if (linked) {
-    await repository.deleteAtaque(linked.id);
-    showNoticeToast('Arma desequipada', `"${item.nome}" removida da aba Combate.`);
+
+    const created = await repository.createAtaque(agenteId, attackPayload);
+    return { action: 'created', ataqueId: created?.id || null };
   }
+
+  if (linkedList.length > 0) {
+    for (const linked of linkedList) {
+      await repository.deleteAtaque(linked.id);
+    }
+    return { action: 'removed', count: linkedList.length };
+  }
+
+  return { action: 'noop' };
 }
 
 const ROMAN = ['0', 'I', 'II', 'III', 'IV'];
@@ -124,12 +155,31 @@ export function renderInventarioTab(container, ctx) {
         </div>
         <div class="inv-metric">
           <span class="inv-label">Carga</span>
-          <span class="inv-box ${carga.sobrecarregado ? 'is-over' : ''}" title="Máximo normal: ${carga.max} | Máximo absoluto: ${carga.limiteAbsoluto}">
+          <span
+            class="inv-box ${carga.sobrecarregado ? 'is-over' : ''}"
+            data-load-box
+            title="Máximo normal: ${carga.max}${carga.bonusMochilaMilitar ? ` (inclui +${carga.bonusMochilaMilitar} Mochila Militar)` : ''} | Máximo absoluto: ${carga.limiteAbsoluto}"
+          >
             ${carga.atual} / ${carga.max}
           </span>
-          ${carga.sobrecarregado ? '<span class="badge badge-danger">SOBRECARGA</span>' : ''}
+          ${
+            carga.excedeuLimite
+              ? '<span class="badge badge-danger" data-load-status="limit-exceeded" role="status">⛔ LIMITE EXCEDIDO</span>'
+              : carga.sobrecarregado
+              ? '<span class="badge badge-danger" data-load-status="overloaded" role="status">⚠ SOBRECARGA</span>'
+              : ''
+          }
         </div>
       </div>
+
+      ${
+        carga.excedeuLimite
+          ? `<div class="inv-load-alert" data-load-alert="limit-exceeded" role="alert">
+              <strong>⛔ Limite absoluto de carga excedido (${carga.atual} / ${carga.limiteAbsoluto} máx.):</strong>
+              O peso carregado ultrapassou o dobro da capacidade normal (${carga.max}). Remova ou reduza itens para respeitar o limite máximo.
+            </div>`
+          : ''
+      }
     </div>
 
     <div class="inv-new-bar">
@@ -168,23 +218,28 @@ export function renderInventarioTab(container, ctx) {
       .map((item) => {
         const subInfo = [];
         if (item.tipo === 'arma' && item.detalhes?.dano) {
+          const safeMargem = toSafeNumber(item.detalhes.critico_margem, 20, { min: 1, max: 20, integer: true });
+          const safeMult = toSafeNumber(item.detalhes.critico_multiplicador, 2, { min: 2, max: 10, integer: true });
           subInfo.push(`Dano: <strong>${escapeHtml(item.detalhes.dano)}</strong>`);
-          subInfo.push(`Crítico: <strong>${item.detalhes.critico_margem || 20}/x${item.detalhes.critico_multiplicador || 2}</strong>`);
-        } else if (item.tipo === 'protecao' && item.detalhes?.defesa) {
-          subInfo.push(`Defesa: <strong>+${item.detalhes.defesa}</strong>`);
+          subInfo.push(`Crítico: <strong>${safeMargem}/x${safeMult}</strong>`);
+        } else if (item.detalhes?.defesa && toSafeNumber(item.detalhes.defesa, 0, { integer: true }) > 0) {
+          const safeDef = toSafeNumber(item.detalhes.defesa, 0, { integer: true });
+          subInfo.push(`Defesa: <strong>+${safeDef}</strong>`);
         }
-        subInfo.push(`Cat. ${ROMAN[item.categoria] ?? '0'}`);
-        subInfo.push(`${item.espacos ?? 1} esp.`);
+        const safeCat = toSafeNumber(item.categoria, 0, { min: 0, max: 4, integer: true });
+        const safeEsp = toSafeNumber(item.espacos, 1, { min: 0 });
+        subInfo.push(`Cat. ${ROMAN[safeCat] ?? '0'}`);
+        subInfo.push(`${safeEsp} esp.`);
 
         const detailParts = [];
-        detailParts.push(`<span><span class="catalog-meta-label">Categoria:</span> ${ROMAN[item.categoria] ?? '0'}</span>`);
+        detailParts.push(`<span><span class="catalog-meta-label">Categoria:</span> ${ROMAN[safeCat] ?? '0'}</span>`);
         if (item.detalhes?.dano) {
           detailParts.push(`<span><span class="catalog-meta-label">Dano:</span> ${escapeHtml(item.detalhes.dano)}</span>`);
         }
         if (item.detalhes?.critico_margem || item.detalhes?.critico_multiplicador) {
-          const m = item.detalhes.critico_margem;
-          const x = item.detalhes.critico_multiplicador;
-          const critTxt = m && m < 20 ? `${m}/x${x || 2}` : `x${x || 2}`;
+          const m = toSafeNumber(item.detalhes.critico_margem, 20, { min: 1, max: 20, integer: true });
+          const x = toSafeNumber(item.detalhes.critico_multiplicador, 2, { min: 2, max: 10, integer: true });
+          const critTxt = m < 20 ? `${m}/x${x}` : `x${x}`;
           detailParts.push(`<span><span class="catalog-meta-label">Crítico:</span> ${escapeHtml(critTxt)}</span>`);
         }
         if (item.detalhes?.alcance && item.detalhes.alcance !== '-') {
@@ -193,29 +248,37 @@ export function renderInventarioTab(container, ctx) {
         if (item.detalhes?.tipo_dano) {
           detailParts.push(`<span><span class="catalog-meta-label">Tipo:</span> ${escapeHtml(item.detalhes.tipo_dano)}</span>`);
         }
-        if (item.detalhes?.defesa) {
-          detailParts.push(`<span><span class="catalog-meta-label">Defesa:</span> +${Number(item.detalhes.defesa)}</span>`);
+        if (item.detalhes?.defesa && toSafeNumber(item.detalhes.defesa, 0, { integer: true }) > 0) {
+          const safeDef = toSafeNumber(item.detalhes.defesa, 0, { integer: true });
+          detailParts.push(`<span><span class="catalog-meta-label">Defesa:</span> +${safeDef}</span>`);
         }
-        detailParts.push(`<span><span class="catalog-meta-label">Espaços:</span> ${item.espacos ?? 1}</span>`);
+        detailParts.push(`<span><span class="catalog-meta-label">Espaços:</span> ${safeEsp}</span>`);
         if (item.detalhes?.municao) {
           detailParts.push(`<span><span class="catalog-meta-label">Munição:</span> ${escapeHtml(item.detalhes.municao)}</span>`);
         }
 
+        const bodyId = `item-body-${escapeHtml(item.id)}`;
         return `
           <div class="item-card" data-item-id="${escapeHtml(item.id)}">
-            <div class="item-card-header" data-toggle-card>
-              <div class="item-card-title-wrap">
-                <span class="item-chevron">⌄</span>
+            <div class="item-card-header">
+              <button
+                type="button"
+                class="item-card-title-wrap accordion-trigger"
+                data-toggle-card
+                aria-expanded="false"
+                aria-controls="${bodyId}"
+              >
+                <span class="item-chevron" aria-hidden="true">⌄</span>
                 <div style="min-width:0">
                   <div class="item-card-title">${escapeHtml(item.nome)}</div>
                   <div class="item-card-sub">${subInfo.map((s) => `<span>${s}</span>`).join('')}</div>
                 </div>
-              </div>
-              <label title="Equipado" style="display:flex; align-items:center; gap:4px" onclick="event.stopPropagation()">
-                <input type="checkbox" class="equip-checkbox" data-equip ${item.equipado ? 'checked' : ''} />
+              </button>
+              <label title="Equipado" style="display:flex; align-items:center; gap:4px">
+                <input type="checkbox" class="equip-checkbox" data-equip aria-label="Equipar ${escapeHtml(item.nome)}" ${item.equipado ? 'checked' : ''} />
               </label>
             </div>
-            <div class="item-card-body">
+            <div class="item-card-body" id="${bodyId}">
               ${item.subtipo ? `<div style="font-style:italic; color:var(--color-text-muted); margin-bottom:8px; font-size:12px">${escapeHtml(item.subtipo)}</div>` : ''}
               <div class="inv-detail-grid">${detailParts.join('')}</div>
               <p style="margin:0; white-space:pre-line; line-height:1.55">${escapeHtml(item.descricao || 'Sem descrição.')}</p>
@@ -232,37 +295,167 @@ export function renderInventarioTab(container, ctx) {
       })
       .join('');
 
-    listEl.querySelectorAll('[data-toggle-card]').forEach((h) => {
-      h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
+    listEl.querySelectorAll('[data-toggle-card]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('.item-card');
+        if (!card) return;
+        const isOpen = card.classList.toggle('open');
+        btn.setAttribute('aria-expanded', String(isOpen));
+      });
     });
 
     listEl.querySelectorAll('[data-item-id]').forEach((card) => {
       const item = itens.find((i) => i.id === card.dataset.itemId);
       if (!item) return;
 
-      card.querySelector('[data-equip]')?.addEventListener('change', async (e) => {
+      const equipCb = card.querySelector('[data-equip]');
+      equipCb?.addEventListener('change', async (e) => {
         const checked = e.target.checked;
-        const updated = await repository.updateItem(item.id, { equipado: checked });
-        await syncWeaponWithCombate(agente.id, updated || item, checked);
-        await refresh();
+        let executed = false;
+        await runWithButtonLock(equipCb, () =>
+          runWithKeyLock(`item:sync:${item.id}`, async () => {
+            executed = true;
+            const prevEquipado = Boolean(item.equipado);
+            let updated;
+            try {
+              updated = await repository.updateItem(item.id, { equipado: checked });
+            } catch (err) {
+              equipCb.checked = prevEquipado;
+              showErrorToast(err.message || 'Não foi possível atualizar o item.', 'Erro ao Salvar');
+              return;
+            }
+
+            let syncRes = null;
+            if (item.tipo === 'arma') {
+              try {
+                syncRes = await syncWeaponWithCombate(agente.id, updated || { ...item, equipado: checked }, checked);
+              } catch (syncErr) {
+                try {
+                  await repository.updateItem(item.id, { equipado: prevEquipado });
+                  equipCb.checked = prevEquipado;
+                  showErrorToast(
+                    syncErr.message || 'Não foi possível sincronizar a arma com Combate. O estado anterior do item foi restaurado.',
+                    'Erro de Sincronização'
+                  );
+                } catch {
+                  equipCb.checked = prevEquipado;
+                  showErrorToast(
+                    'Falha ao sincronizar com Combate e não foi possível restaurar o estado anterior do item. Verifique o inventário e a aba Combate.',
+                    'Inconsistência de Dados'
+                  );
+                }
+                return;
+              }
+            }
+
+            await refresh();
+            if (syncRes?.action === 'created') {
+              showNoticeToast('Arma equipada', `"${item.nome}" adicionada à aba Combate.`);
+            } else if (syncRes?.action === 'removed') {
+              showNoticeToast('Arma desequipada', `"${item.nome}" removida da aba Combate.`);
+            }
+          })
+        );
+        if (!executed) {
+          equipCb.checked = !checked;
+        }
       });
 
-      card.querySelector('[data-to-attack]')?.addEventListener('click', async () => {
-        const updated = await repository.updateItem(item.id, { equipado: true });
-        await syncWeaponWithCombate(agente.id, updated || item, true);
-        await refresh();
+      const toAtkBtn = card.querySelector('[data-to-attack]');
+      toAtkBtn?.addEventListener('click', async () => {
+        await runWithButtonLock(toAtkBtn, () =>
+          runWithKeyLock(`item:sync:${item.id}`, async () => {
+            const prevEquipado = Boolean(item.equipado);
+            let updated;
+            try {
+              updated = await repository.updateItem(item.id, { equipado: true });
+            } catch (err) {
+              showErrorToast(err.message || 'Não foi possível equipar o item.', 'Erro ao Salvar');
+              return;
+            }
+
+            let syncRes;
+            try {
+              syncRes = await syncWeaponWithCombate(agente.id, updated || { ...item, equipado: true }, true);
+            } catch (syncErr) {
+              if (!prevEquipado) {
+                try {
+                  await repository.updateItem(item.id, { equipado: prevEquipado });
+                  showErrorToast(
+                    syncErr.message || 'Não foi possível adicionar o ataque. O estado do item foi restaurado.',
+                    'Erro de Sincronização'
+                  );
+                } catch {
+                  showErrorToast(
+                    'Falha ao sincronizar com Combate e não foi possível restaurar o estado anterior do item. Verifique o inventário e a aba Combate.',
+                    'Inconsistência de Dados'
+                  );
+                }
+              } else {
+                showErrorToast(syncErr.message || 'Não foi possível atualizar o ataque em Combate.', 'Erro de Sincronização');
+              }
+              return;
+            }
+
+            await refresh();
+            showNoticeToast(
+              'Arma em Combate',
+              syncRes?.action === 'updated'
+                ? `"${item.nome}" atualizada na aba Combate.`
+                : `"${item.nome}" adicionada à aba Combate.`
+            );
+          })
+        );
       });
 
       card.querySelector('[data-edit-item]')?.addEventListener('click', () => {
         openItemModal(agente.id, item.tipo, item, refresh);
       });
 
-      card.querySelector('[data-del-item]')?.addEventListener('click', async () => {
-        if (confirm(`Remover "${item.nome}" do inventário?`)) {
-          await syncWeaponWithCombate(agente.id, item, false);
-          await repository.deleteItem(item.id);
-          await refresh();
-        }
+      const delItemBtn = card.querySelector('[data-del-item]');
+      delItemBtn?.addEventListener('click', async () => {
+        await runWithButtonLock(delItemBtn, () =>
+          runWithKeyLock(`item:sync:${item.id}`, async () => {
+            if (!confirm(`Remover "${item.nome}" do inventário?`)) return;
+
+            let removedRes = { action: 'noop' };
+            if (item.tipo === 'arma') {
+              try {
+                removedRes = await syncWeaponWithCombate(agente.id, item, false);
+              } catch (syncErr) {
+                showErrorToast(
+                  syncErr.message || 'Não foi possível remover o ataque vinculado em Combate. O item foi mantido.',
+                  'Erro ao Remover'
+                );
+                return;
+              }
+            }
+
+            try {
+              await repository.deleteItem(item.id);
+            } catch (delErr) {
+              if (item.tipo === 'arma' && removedRes?.action === 'removed') {
+                try {
+                  await syncWeaponWithCombate(agente.id, item, true);
+                  showErrorToast(
+                    delErr.message || 'Não foi possível remover o item. O ataque vinculado foi restaurado.',
+                    'Erro ao Remover'
+                  );
+                } catch {
+                  showErrorToast(
+                    'Falha ao remover o item e não foi possível restaurar o ataque vinculado em Combate. Verifique o inventário e a aba Combate.',
+                    'Inconsistência de Dados'
+                  );
+                }
+              } else {
+                showErrorToast(delErr.message || 'Não foi possível remover o item.', 'Erro ao Remover');
+              }
+              return;
+            }
+
+            await refresh();
+          })
+        );
       });
     });
   };
@@ -308,15 +501,15 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
     title: 'Adicionar Itens',
     size: 'lg',
     bodyHtml: `
-      <div class="catalog-segmented" role="tablist">
-        <button type="button" class="catalog-seg-btn active" data-seg="oficial">Itens</button>
-        <button type="button" class="catalog-seg-btn" data-seg="meus">Meus Itens</button>
+      <div class="catalog-segmented" role="tablist" aria-label="Origem dos itens">
+        <button type="button" role="tab" aria-selected="true" class="catalog-seg-btn active" data-seg="oficial">Itens</button>
+        <button type="button" role="tab" aria-selected="false" class="catalog-seg-btn" data-seg="meus">Meus Itens</button>
       </div>
 
-      <div class="catalog-tabs" role="tablist">
+      <div class="catalog-tabs" role="tablist" aria-label="Categorias de itens">
         ${ITEM_TABS.map(
           (t) =>
-            `<button type="button" class="catalog-tab-btn ${t.id === activeTipo ? 'active' : ''}" data-cat-tab="${t.id}">${t.label}</button>`
+            `<button type="button" role="tab" aria-selected="${t.id === activeTipo ? 'true' : 'false'}" class="catalog-tab-btn ${t.id === activeTipo ? 'active' : ''}" data-cat-tab="${t.id}">${t.label}</button>`
         ).join('')}
       </div>
 
@@ -350,9 +543,11 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
           parts.push(`<span><span class="catalog-meta-label">Tipo:</span> ${escapeHtml(item.detalhes.tipo_dano)}</span>`);
         }
         if (item.detalhes?.defesa) {
-          parts.push(`<span><span class="catalog-meta-label">Defesa:</span> +${item.detalhes.defesa}</span>`);
+          const safeDef = toSafeNumber(item.detalhes.defesa, 0, { integer: true });
+          parts.push(`<span><span class="catalog-meta-label">Defesa:</span> +${safeDef}</span>`);
         }
-        parts.push(`<span><span class="catalog-meta-label">Espaços:</span> ${item.espacos ?? 1}</span>`);
+        const safeEsp = toSafeNumber(item.espacos, 1, { min: 0 });
+        parts.push(`<span><span class="catalog-meta-label">Espaços:</span> ${safeEsp}</span>`);
         if (item.detalhes?.municao) {
           parts.push(`<span><span class="catalog-meta-label">Munição:</span> ${escapeHtml(item.detalhes.municao)}</span>`);
         }
@@ -380,9 +575,15 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
           .map(
             (item, idx) => `
           <div class="catalog-acc-card">
-            <div class="catalog-acc-head" data-acc-toggle>
-              <div class="catalog-acc-left">
-                <span class="catalog-acc-chevron">⌄</span>
+            <div class="catalog-acc-head">
+              <button
+                type="button"
+                class="catalog-acc-left accordion-trigger"
+                data-acc-toggle
+                aria-expanded="false"
+                aria-controls="cat-item-body-${idx}"
+              >
+                <span class="catalog-acc-chevron" aria-hidden="true">⌄</span>
                 <div style="min-width:0">
                   <div class="catalog-acc-title-line">
                     <span class="catalog-acc-title">${escapeHtml(item.nome)}</span>
@@ -390,37 +591,49 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
                   </div>
                   <div class="catalog-acc-meta">${buildItemMeta(item)}</div>
                 </div>
-              </div>
+              </button>
               <button
                 type="button"
                 class="catalog-add-btn"
                 data-add-idx="${idx}"
                 title="Adicionar à ficha"
                 aria-label="Adicionar ${escapeHtml(item.nome)}"
-                onclick="event.stopPropagation()"
               >+</button>
             </div>
-            <div class="catalog-acc-body">${escapeHtml(item.descricao || 'Sem descrição.')}</div>
+            <div class="catalog-acc-body" id="cat-item-body-${idx}">${escapeHtml(item.descricao || 'Sem descrição.')}</div>
           </div>
         `
           )
           .join('');
 
-        listEl.querySelectorAll('[data-acc-toggle]').forEach((head) => {
-          head.addEventListener('click', () => head.parentElement.classList.toggle('open'));
+        listEl.querySelectorAll('[data-acc-toggle]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const card = btn.closest('.catalog-acc-card');
+            if (!card) return;
+            const isOpen = card.classList.toggle('open');
+            btn.setAttribute('aria-expanded', String(isOpen));
+          });
         });
 
         listEl.querySelectorAll('[data-add-idx]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             const chosen = items[Number(btn.dataset.addIdx)];
             if (!chosen) return;
-            const { id: _id, agente_id: _aid, ...clean } = structuredClone(chosen);
-            const created = await repository.createItem(agenteId, { ...clean, equipado: false });
-            agentItens = [...agentItens, created];
-            btn.textContent = '✓';
-            showNoticeToast('Item adicionado', `"${created.nome}" foi adicionado ao inventário.`);
-            setTimeout(() => { btn.textContent = '+'; }, 900);
-            await refresh();
+            await runWithButtonLock(btn, async () => {
+              const { id: _id, agente_id: _aid, ...clean } = structuredClone(chosen);
+              try {
+                const created = await repository.createItem(agenteId, { ...clean, equipado: false });
+                if (created && Array.isArray(agentItens)) {
+                  agentItens.push(created);
+                }
+                await refresh();
+                btn.textContent = '✓';
+                setTimeout(() => { if (btn.isConnected) btn.textContent = '+'; }, 900);
+                showNoticeToast('Item adicionado', `"${chosen.nome}" adicionado ao inventário.`);
+              } catch (err) {
+                showErrorToast(err.message || 'Não foi possível adicionar o item.', 'Erro ao Salvar');
+              }
+            });
           });
         });
       };
@@ -428,7 +641,10 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
       el.querySelectorAll('[data-seg]').forEach((btn) => {
         btn.addEventListener('click', () => {
           sourceMode = btn.dataset.seg;
-          el.querySelectorAll('[data-seg]').forEach((b) => b.classList.toggle('active', b === btn));
+          el.querySelectorAll('[data-seg]').forEach((b) => {
+            b.classList.toggle('active', b === btn);
+            b.setAttribute('aria-selected', String(b === btn));
+          });
           draw();
         });
       });
@@ -436,7 +652,10 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
       el.querySelectorAll('[data-cat-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           activeTipo = btn.dataset.catTab;
-          el.querySelectorAll('[data-cat-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+          el.querySelectorAll('[data-cat-tab]').forEach((b) => {
+            b.classList.toggle('active', b === btn);
+            b.setAttribute('aria-selected', String(b === btn));
+          });
           draw();
         });
       });
@@ -463,8 +682,126 @@ function openItemModal(agenteId, tipoDefault, existing, refresh) {
     descricao: '',
   };
 
+  let currentTipo = TIPO_LABELS[item.tipo] ? item.tipo : 'geral';
+
+  // Preserva valores temporários em memória caso o usuário alterne entre tipos antes de salvar
+  const tempDetalhes = {
+    arma: {
+      dano: item.detalhes?.dano ?? '1d6',
+      critico_margem: toSafeNumber(item.detalhes?.critico_margem, 20, { min: 1, max: 20, integer: true }),
+      critico_multiplicador: toSafeNumber(item.detalhes?.critico_multiplicador, 2, { min: 2, max: 10, integer: true }),
+      alcance: item.detalhes?.alcance ?? '-',
+      tipo_dano: item.detalhes?.tipo_dano ?? '',
+      pericia: item.detalhes?.pericia || 'luta',
+      atributo_dano: item.detalhes?.atributo_dano || 'for',
+      municao: item.detalhes?.municao ?? '',
+    },
+    protecao: {
+      defesa:
+        item.tipo === 'protecao' && item.detalhes?.defesa !== undefined
+          ? toSafeNumber(item.detalhes.defesa, 5, { min: -99, max: 99, integer: true })
+          : 5,
+    },
+    geral: {
+      defesa:
+        item.tipo === 'geral' && item.detalhes?.defesa !== undefined
+          ? toSafeNumber(item.detalhes.defesa, 0, { min: 0, max: 99, integer: true })
+          : 0,
+    },
+    amaldicoado: {
+      defesa:
+        item.tipo === 'amaldicoado' && item.detalhes?.defesa !== undefined
+          ? toSafeNumber(item.detalhes.defesa, 0, { min: 0, max: 99, integer: true })
+          : 0,
+    },
+  };
+
+  const renderTypeSpecificHtml = (tipo) => {
+    if (tipo === 'arma') {
+      const a = tempDetalhes.arma;
+      const periciaOpts = [
+        { val: 'luta', label: 'Luta' },
+        { val: 'pontaria', label: 'Pontaria' },
+        { val: 'ocultismo', label: 'Ocultismo' },
+        { val: 'atletismo', label: 'Atletismo' },
+      ]
+        .map((o) => `<option value="${o.val}" ${a.pericia === o.val ? 'selected' : ''}>${o.label}</option>`)
+        .join('');
+
+      const attrDanoOpts = [
+        { val: 'for', label: 'Força' },
+        { val: 'agi', label: 'Agilidade' },
+        { val: 'int', label: 'Intelecto' },
+        { val: 'pre', label: 'Presença' },
+        { val: 'vig', label: 'Vigor' },
+        { val: 'nenhum', label: 'Nenhum' },
+      ]
+        .map((o) => `<option value="${o.val}" ${a.atributo_dano === o.val ? 'selected' : ''}>${o.label}</option>`)
+        .join('');
+
+      return `
+        <div class="form-group">
+          <label class="form-label">Dano</label>
+          <input name="dano" type="text" value="${escapeHtml(a.dano)}" placeholder="Ex: 1d10" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Tipo de Dano</label>
+          <input name="tipo_dano" type="text" value="${escapeHtml(a.tipo_dano)}" placeholder="Corte, Balístico, Impacto..." />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Crítico (Margem)</label>
+          <input name="critico_margem" type="number" min="1" max="20" value="${a.critico_margem}" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Multiplicador Crítico (x)</label>
+          <input name="critico_multiplicador" type="number" min="2" max="10" value="${a.critico_multiplicador}" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Perícia</label>
+          <select name="pericia">${periciaOpts}</select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Atributo no Dano</label>
+          <select name="atributo_dano">${attrDanoOpts}</select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Alcance</label>
+          <select name="alcance">${buildAlcanceOptions(a.alcance)}</select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Munição (opcional)</label>
+          <input name="municao" type="text" value="${escapeHtml(a.municao)}" placeholder="Ex: Balas Curtas, Cartuchos..." />
+        </div>
+      `;
+    }
+
+    if (tipo === 'protecao') {
+      const p = tempDetalhes.protecao;
+      return `
+        <div class="form-group full">
+          <label class="form-label">Bônus de Defesa (somado em Equip. quando equipado)</label>
+          <input name="defesa" type="number" value="${p.defesa}" />
+        </div>
+      `;
+    }
+
+    if (tipo === 'geral' || tipo === 'amaldicoado') {
+      const d = tempDetalhes[tipo];
+      return `
+        <div class="form-group full">
+          <label class="form-label">Bônus de Defesa (opcional, somado em Equip. quando equipado)</label>
+          <input name="defesa" type="number" min="0" value="${d.defesa}" />
+        </div>
+      `;
+    }
+
+    return '';
+  };
+
+  const hasTypeFields = (tipo) => tipo === 'arma' || tipo === 'protecao' || tipo === 'geral' || tipo === 'amaldicoado';
+
   openModal({
-    title: existing ? 'Editar Item' : `Novo Item (${TIPO_LABELS[item.tipo] || 'Geral'})`,
+    title: existing ? 'Editar Item' : `Novo Item (${TIPO_LABELS[currentTipo] || 'Geral'})`,
     bodyHtml: `
       <form id="item-form" class="form-grid">
         <div class="form-group full">
@@ -475,7 +812,7 @@ function openItemModal(agenteId, tipoDefault, existing, refresh) {
           <label class="form-label">Tipo</label>
           <select name="tipo">
             ${Object.entries(TIPO_LABELS)
-              .map(([k, v]) => `<option value="${k}" ${item.tipo === k ? 'selected' : ''}>${v}</option>`)
+              .map(([k, v]) => `<option value="${k}" ${currentTipo === k ? 'selected' : ''}>${v}</option>`)
               .join('')}
           </select>
         </div>
@@ -493,43 +830,11 @@ function openItemModal(agenteId, tipoDefault, existing, refresh) {
         </div>
         <div class="form-group">
           <label class="form-label">Espaços</label>
-          <input name="espacos" type="number" step="0.5" min="0" value="${Number(item.espacos ?? 1)}" />
+          <input name="espacos" type="number" step="0.5" min="0" value="${toSafeNumber(item.espacos, 1, { min: 0 })}" />
         </div>
-        ${
-          item.tipo === 'arma'
-            ? `
-          <div class="form-group">
-            <label class="form-label">Dano</label>
-            <input name="dano" type="text" value="${escapeHtml(item.detalhes?.dano || '1d6')}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Crítico (Margem)</label>
-            <input name="critico_margem" type="number" min="1" max="20" value="${Number(item.detalhes?.critico_margem || 20)}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Multiplicador Crítico (x)</label>
-            <input name="critico_multiplicador" type="number" min="2" max="6" value="${Number(item.detalhes?.critico_multiplicador || 2)}" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">Alcance</label>
-            <select name="alcance">
-              ${ARMA_ALCANCES.map(
-                (o) =>
-                  `<option value="${o.value}" ${o.value.toLowerCase() === String(item.detalhes?.alcance || '-').toLowerCase() ? 'selected' : ''}>${o.label}</option>`
-              ).join('')}
-            </select>
-          </div>`
-            : ''
-        }
-        ${
-          item.tipo === 'protecao' || item.tipo === 'amaldicoado' || item.tipo === 'geral'
-            ? `
-          <div class="form-group full">
-            <label class="form-label">Bônus de Defesa (somado em Equip. quando equipado)</label>
-            <input name="defesa" type="number" min="0" value="${Number(item.detalhes?.defesa ?? (item.tipo === 'protecao' ? 5 : 0))}" />
-          </div>`
-            : ''
-        }
+        <div id="item-type-fields" class="form-grid full ${hasTypeFields(currentTipo) ? '' : 'hidden'}">
+          ${renderTypeSpecificHtml(currentTipo)}
+        </div>
         <div class="form-group full">
           <label class="form-label">Descrição</label>
           <textarea name="descricao" rows="4">${escapeHtml(item.descricao)}</textarea>
@@ -541,38 +846,145 @@ function openItemModal(agenteId, tipoDefault, existing, refresh) {
       <button type="submit" form="item-form" class="btn btn-primary">Salvar</button>
     `,
     onMount: (el) => {
-      el.querySelector('#item-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        const tipo = String(fd.get('tipo') || 'geral');
-        const detalhes = { ...(item.detalhes || {}) };
-        if (fd.has('dano')) detalhes.dano = String(fd.get('dano') || '').trim();
-        if (fd.has('critico_margem')) detalhes.critico_margem = Number(fd.get('critico_margem') || 20);
-        if (fd.has('critico_multiplicador')) detalhes.critico_multiplicador = Number(fd.get('critico_multiplicador') || 2);
-        if (fd.has('alcance')) detalhes.alcance = String(fd.get('alcance') || '-');
-        if (fd.has('defesa')) detalhes.defesa = Number(fd.get('defesa') || 0);
+      const form = el.querySelector('#item-form');
+      const tipoSelect = form.querySelector('select[name="tipo"]');
+      const typeFieldsWrap = form.querySelector('#item-type-fields');
+      const titleEl = el.querySelector('.modal-title');
 
-        const payload = {
-          nome: String(fd.get('nome') || '').trim(),
-          tipo,
-          subtipo: String(fd.get('subtipo') || '').trim(),
-          categoria: Number(fd.get('categoria') || 0),
-          espacos: Number(fd.get('espacos') || 0),
-          equipado: Boolean(item.equipado),
-          detalhes,
-          descricao: String(fd.get('descricao') || '').trim(),
-        };
-
-        if (existing) {
-          const updated = await repository.updateItem(existing.id, payload);
-          if (updated?.equipado && updated?.tipo === 'arma') {
-            await syncWeaponWithCombate(agenteId, updated, true);
-          }
-        } else {
-          await repository.createItem(agenteId, payload);
+      const captureTypeFields = (tipo) => {
+        if (tipo === 'arma') {
+          const danoEl = typeFieldsWrap.querySelector('[name="dano"]');
+          const margemEl = typeFieldsWrap.querySelector('[name="critico_margem"]');
+          const multEl = typeFieldsWrap.querySelector('[name="critico_multiplicador"]');
+          const alcanceEl = typeFieldsWrap.querySelector('[name="alcance"]');
+          const tipoDanoEl = typeFieldsWrap.querySelector('[name="tipo_dano"]');
+          const periciaEl = typeFieldsWrap.querySelector('[name="pericia"]');
+          const attrDanoEl = typeFieldsWrap.querySelector('[name="atributo_dano"]');
+          const municaoEl = typeFieldsWrap.querySelector('[name="municao"]');
+          if (danoEl) tempDetalhes.arma.dano = danoEl.value;
+          if (margemEl) tempDetalhes.arma.critico_margem = toSafeNumber(margemEl.value, 20, { min: 1, max: 20, integer: true });
+          if (multEl) tempDetalhes.arma.critico_multiplicador = toSafeNumber(multEl.value, 2, { min: 2, max: 10, integer: true });
+          if (alcanceEl) tempDetalhes.arma.alcance = alcanceEl.value;
+          if (tipoDanoEl) tempDetalhes.arma.tipo_dano = tipoDanoEl.value;
+          if (periciaEl) tempDetalhes.arma.pericia = periciaEl.value;
+          if (attrDanoEl) tempDetalhes.arma.atributo_dano = attrDanoEl.value;
+          if (municaoEl) tempDetalhes.arma.municao = municaoEl.value;
+        } else if (tipo === 'protecao') {
+          const defEl = typeFieldsWrap.querySelector('[name="defesa"]');
+          if (defEl) tempDetalhes.protecao.defesa = toSafeNumber(defEl.value, 0, { min: -99, max: 99, integer: true });
+        } else if (tipo === 'geral' || tipo === 'amaldicoado') {
+          const defEl = typeFieldsWrap.querySelector('[name="defesa"]');
+          if (defEl) tempDetalhes[tipo].defesa = toSafeNumber(defEl.value, 0, { min: 0, max: 99, integer: true });
         }
-        closeModal();
-        await refresh();
+      };
+
+      tipoSelect.addEventListener('change', () => {
+        captureTypeFields(currentTipo);
+        currentTipo = TIPO_LABELS[tipoSelect.value] ? tipoSelect.value : 'geral';
+        const html = renderTypeSpecificHtml(currentTipo);
+        typeFieldsWrap.innerHTML = html;
+        typeFieldsWrap.classList.toggle('hidden', !html);
+        bindFormGroupLabels(typeFieldsWrap);
+        if (!existing && titleEl) {
+          titleEl.textContent = `Novo Item (${TIPO_LABELS[currentTipo] || 'Geral'})`;
+        }
+      });
+
+      const submitBtn = el.querySelector('button[type="submit"][form="item-form"]');
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await runWithButtonLock(submitBtn, () =>
+          runWithKeyLock(existing ? `item:sync:${existing.id}` : 'item:save:new', async () => {
+            captureTypeFields(currentTipo);
+            const fd = new FormData(form);
+            const tipo = TIPO_LABELS[String(fd.get('tipo'))] ? String(fd.get('tipo')) : 'geral';
+
+            let detalhes = {};
+            if (tipo === 'arma') {
+              detalhes = {
+                dano: String(tempDetalhes.arma.dano || '1d6').trim() || '1d6',
+                critico_margem: toSafeNumber(tempDetalhes.arma.critico_margem, 20, { min: 1, max: 20, integer: true }),
+                critico_multiplicador: toSafeNumber(tempDetalhes.arma.critico_multiplicador, 2, { min: 2, max: 10, integer: true }),
+                alcance: String(tempDetalhes.arma.alcance || '-').trim() || '-',
+                tipo_dano: String(tempDetalhes.arma.tipo_dano || '').trim(),
+                pericia: tempDetalhes.arma.pericia || 'luta',
+                atributo_dano: tempDetalhes.arma.atributo_dano || 'for',
+              };
+              const municaoTxt = String(tempDetalhes.arma.municao || '').trim();
+              if (municaoTxt) {
+                detalhes.municao = municaoTxt;
+              }
+            } else if (tipo === 'protecao') {
+              detalhes = {
+                defesa: toSafeNumber(tempDetalhes.protecao.defesa, 0, { min: -99, max: 99, integer: true }),
+              };
+            } else if (tipo === 'geral' || tipo === 'amaldicoado') {
+              const defVal = toSafeNumber(tempDetalhes[tipo].defesa, 0, { min: 0, max: 99, integer: true });
+              if (defVal > 0) {
+                detalhes = { defesa: defVal };
+              }
+            }
+
+            const payload = {
+              nome: String(fd.get('nome') || '').trim(),
+              tipo,
+              subtipo: String(fd.get('subtipo') || '').trim(),
+              categoria: toSafeNumber(fd.get('categoria'), 0, { min: 0, max: 4, integer: true }),
+              espacos: toSafeNumber(fd.get('espacos'), 0, { min: 0 }),
+              equipado: Boolean(item.equipado),
+              detalhes,
+              descricao: String(fd.get('descricao') || '').trim(),
+            };
+
+            try {
+              if (existing) {
+                const prevSnapshot = {
+                  nome: existing.nome,
+                  tipo: existing.tipo,
+                  subtipo: existing.subtipo,
+                  categoria: existing.categoria,
+                  espacos: existing.espacos,
+                  equipado: Boolean(existing.equipado),
+                  detalhes: structuredClone(existing.detalhes || {}),
+                  descricao: existing.descricao,
+                };
+                const updated = await repository.updateItem(existing.id, payload);
+                const needsEquipSync = updated?.tipo === 'arma' && updated?.equipado;
+                const needsRemoveSync = existing.tipo === 'arma' && (!updated?.equipado || updated?.tipo !== 'arma');
+
+                if (needsEquipSync || needsRemoveSync) {
+                  try {
+                    await syncWeaponWithCombate(
+                      agenteId,
+                      needsEquipSync ? updated : existing,
+                      Boolean(needsEquipSync)
+                    );
+                  } catch (syncErr) {
+                    try {
+                      await repository.updateItem(existing.id, prevSnapshot);
+                      showErrorToast(
+                        syncErr.message || 'Não foi possível sincronizar a arma com Combate. As alterações do item foram revertidas.',
+                        'Erro de Sincronização'
+                      );
+                    } catch {
+                      showErrorToast(
+                        'Falha ao sincronizar com Combate e não foi possível reverter o item. Verifique o inventário e a aba Combate.',
+                        'Inconsistência de Dados'
+                      );
+                    }
+                    return;
+                  }
+                }
+              } else {
+                await repository.createItem(agenteId, payload);
+              }
+              closeModal();
+              await refresh();
+            } catch (err) {
+              showErrorToast(err.message || 'Não foi possível salvar o item.', 'Erro ao Salvar');
+            }
+          })
+        );
       });
     },
   });

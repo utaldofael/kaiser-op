@@ -4,11 +4,71 @@
 
 import { calcRecursosMax } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
+import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { openPortraitPickerModal, showNoticeToast } from '../utils/image.js';
-import { escapeHtml, formatShortDate, getInitials } from '../utils/modal.js';
+import { escapeHtml, formatShortDate, getInitials, showErrorToast } from '../utils/modal.js';
+import { sanitizeImageUrl, toSafeNumber } from '../utils/sanitize.js';
 
-export async function renderDashboard(root) {
-  const agentes = await repository.listAgentes();
+let activeGridContainer = null;
+let outsideClickBound = false;
+
+function closeAllMenus(container = activeGridContainer, { restoreFocus = false } = {}) {
+  if (!container) return;
+  let triggerToFocus = null;
+  container.querySelectorAll('[data-menu]').forEach((m) => {
+    const wasOpen = !m.classList.contains('hidden');
+    m.classList.add('hidden');
+    const toggle = m.parentElement?.querySelector('[data-menu-toggle]');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', 'false');
+      if (restoreFocus && wasOpen) triggerToFocus = toggle;
+    }
+  });
+  if (triggerToFocus && triggerToFocus.isConnected) {
+    triggerToFocus.focus();
+  }
+}
+
+function handleDocumentClick(e) {
+  if (!activeGridContainer || !activeGridContainer.isConnected) return;
+  if (e.target.closest('[data-menu]') || e.target.closest('[data-menu-toggle]')) return;
+  closeAllMenus(activeGridContainer);
+}
+
+function handleDocumentKeydown(e) {
+  if (e.key !== 'Escape') return;
+  if (!activeGridContainer || !activeGridContainer.isConnected) return;
+  const openMenu = activeGridContainer.querySelector('[data-menu]:not(.hidden)');
+  if (!openMenu) return;
+  e.preventDefault();
+  closeAllMenus(activeGridContainer, { restoreFocus: true });
+}
+
+function ensureOutsideClickListener() {
+  if (outsideClickBound) return;
+  document.addEventListener('click', handleDocumentClick);
+  document.addEventListener('keydown', handleDocumentKeydown);
+  outsideClickBound = true;
+}
+
+export async function renderDashboard(root, { isStale = () => false } = {}) {
+  let agentes;
+  try {
+    agentes = await repository.listAgentes();
+  } catch (err) {
+    if (isStale()) return;
+    root.innerHTML = `
+      <section class="dashboard-view">
+        <div class="empty-state" style="border-color: var(--color-danger)">
+          <strong style="color: var(--color-danger)">Falha de integridade no armazenamento local</strong>
+          <p>${escapeHtml(err.message || 'Não foi possível ler os dados salvos.')}</p>
+        </div>
+      </section>
+    `;
+    showErrorToast(err.message || 'Falha ao carregar agentes.', 'Erro de Armazenamento');
+    return;
+  }
+  if (isStale()) return;
   let searchQuery = '';
 
   root.innerHTML = `
@@ -40,6 +100,9 @@ export async function renderDashboard(root) {
   const searchInput = root.querySelector('#dashboard-search');
   const importInput = root.querySelector('#import-file-input');
 
+  activeGridContainer = gridContainer;
+  ensureOutsideClickListener();
+
   const drawGrid = (list) => {
     const filtered = searchQuery
       ? list.filter((a) => {
@@ -59,7 +122,7 @@ export async function renderDashboard(root) {
     }
 
     gridContainer.innerHTML = `<div class="agents-grid">${filtered.map(renderAgentCard).join('')}</div>`;
-    bindCardEvents(gridContainer, root);
+    bindCardEvents(gridContainer, root, isStale);
   };
 
   drawGrid(agentes);
@@ -77,25 +140,37 @@ export async function renderDashboard(root) {
   importInput.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    try {
-      const text = await file.text();
-      const bundle = JSON.parse(text);
-      if (!bundle || typeof bundle !== 'object' || !bundle.agente || !bundle.agente.nome) {
-        throw new Error('Estrutura de ficha inválida. Use um arquivo exportado pelo kaiser-op.');
-      }
-      const imported = await repository.importAgenteBundle(bundle);
-      showNoticeToast('Ficha importada', `"${imported.nome}" foi adicionada com um novo ID.`);
-      await renderDashboard(root);
-    } catch (err) {
-      showNoticeToast('Erro ao importar JSON', err.message, true);
-    }
+    const importBtn = root.querySelector('#btn-import-agent');
+    await runWithButtonLock(importBtn, () =>
+      runWithKeyLock('dashboard:import', async () => {
+        try {
+          const text = await file.text();
+          let bundle;
+          try {
+            bundle = JSON.parse(text);
+          } catch {
+            throw new Error('O arquivo selecionado não contém um JSON válido.');
+          }
+          const imported = await repository.importAgenteBundle(bundle);
+          await renderDashboard(root, { isStale });
+          showNoticeToast('Ficha importada', `"${imported.nome}" foi adicionada com sucesso.`);
+        } catch (err) {
+          showErrorToast(err.message || 'Falha ao importar o arquivo JSON.', 'Erro na Importação');
+        }
+      })
+    );
   });
 }
 
 function renderAgentCard(agente) {
   const max = calcRecursosMax(agente);
-  const avatarHtml = agente.portrait_url
-    ? `<img src="${escapeHtml(agente.portrait_url)}" alt="${escapeHtml(agente.nome)}" />`
+  const safePortrait = sanitizeImageUrl(agente.portrait_url);
+  const safeNex = toSafeNumber(agente.nex, 5, { min: 0, max: 99, integer: true });
+  const safePv = toSafeNumber(agente.pv_atual, max.pvMax, { min: 0, integer: true });
+  const safeSan = toSafeNumber(agente.san_atual, max.sanMax, { min: 0, integer: true });
+  const safePe = toSafeNumber(agente.pe_atual, max.peMax, { min: 0, integer: true });
+  const avatarHtml = safePortrait
+    ? `<img src="${escapeHtml(safePortrait)}" alt="${escapeHtml(agente.nome)}" />`
     : escapeHtml(getInitials(agente.nome));
 
   return `
@@ -106,7 +181,7 @@ function renderAgentCard(agente) {
           <div style="min-width:0">
             <h3 class="agent-card-name">${escapeHtml(agente.nome)}</h3>
             <div class="agent-card-meta">
-              ${escapeHtml(agente.classe)} · NEX ${Number(agente.nex) ?? 5}%
+              ${escapeHtml(agente.classe)} · NEX ${safeNex}%
             </div>
             <div class="agent-card-meta">
               ${escapeHtml(agente.origem || 'Sem origem')}${agente.jogador ? ` · ${escapeHtml(agente.jogador)}` : ''}
@@ -115,12 +190,21 @@ function renderAgentCard(agente) {
         </div>
 
         <div class="dropdown">
-          <button type="button" class="btn-icon" data-menu-toggle aria-label="Opções do agente" title="Opções">⚙</button>
-          <div class="dropdown-menu hidden" data-menu>
-            <button type="button" class="dropdown-item" data-action="portrait">Alterar ícone</button>
-            <button type="button" class="dropdown-item" data-action="duplicate">Duplicar ficha</button>
-            <button type="button" class="dropdown-item" data-action="export">Exportar JSON</button>
-            <button type="button" class="dropdown-item danger" data-action="delete">Deletar agente</button>
+          <button
+            type="button"
+            class="btn-icon"
+            data-menu-toggle
+            aria-label="Opções de ${escapeHtml(agente.nome)}"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="agent-menu-${escapeHtml(agente.id)}"
+            title="Opções"
+          >⚙</button>
+          <div class="dropdown-menu hidden" id="agent-menu-${escapeHtml(agente.id)}" data-menu role="menu">
+            <button type="button" class="dropdown-item" data-action="portrait" role="menuitem">Alterar ícone</button>
+            <button type="button" class="dropdown-item" data-action="duplicate" role="menuitem">Duplicar ficha</button>
+            <button type="button" class="dropdown-item" data-action="export" role="menuitem">Exportar JSON</button>
+            <button type="button" class="dropdown-item danger" data-action="delete" role="menuitem">Deletar agente</button>
           </div>
         </div>
       </div>
@@ -128,15 +212,15 @@ function renderAgentCard(agente) {
       <div class="agent-card-stats">
         <div class="mini-stat">
           <span class="mini-stat-label">Vida</span>
-          <span class="mini-stat-value" style="color: var(--color-pv)">${agente.pv_atual ?? max.pvMax}/${max.pvMax}</span>
+          <span class="mini-stat-value" style="color: var(--color-pv)">${safePv}/${max.pvMax}</span>
         </div>
         <div class="mini-stat">
           <span class="mini-stat-label">Sanidade</span>
-          <span class="mini-stat-value" style="color: var(--color-san)">${agente.san_atual ?? max.sanMax}/${max.sanMax}</span>
+          <span class="mini-stat-value" style="color: var(--color-san)">${safeSan}/${max.sanMax}</span>
         </div>
         <div class="mini-stat">
           <span class="mini-stat-label">Esforço</span>
-          <span class="mini-stat-value" style="color: var(--color-pe)">${agente.pe_atual ?? max.peMax}/${max.peMax}</span>
+          <span class="mini-stat-value" style="color: var(--color-pe)">${safePe}/${max.peMax}</span>
         </div>
       </div>
 
@@ -148,22 +232,25 @@ function renderAgentCard(agente) {
   `;
 }
 
-function bindCardEvents(container, root) {
-  const closeAllMenus = () => {
-    container.querySelectorAll('[data-menu]').forEach((m) => m.classList.add('hidden'));
-  };
-
+function bindCardEvents(container, root, isStale = () => false) {
   container.querySelectorAll('[data-menu-toggle]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const menu = btn.parentElement.querySelector('[data-menu]');
       const wasOpen = !menu.classList.contains('hidden');
-      closeAllMenus();
-      if (!wasOpen) menu.classList.remove('hidden');
+      closeAllMenus(container);
+      if (!wasOpen) {
+        menu.classList.remove('hidden');
+        btn.setAttribute('aria-expanded', 'true');
+      }
     });
   });
 
-  document.addEventListener('click', closeAllMenus, { once: true });
+  container.querySelectorAll('[data-menu]').forEach((menu) => {
+    menu.addEventListener('click', (e) => {
+      e.stopPropagation();
+    });
+  });
 
   container.querySelectorAll('[data-action]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
@@ -172,42 +259,52 @@ function bindCardEvents(container, root) {
       const card = btn.closest('[data-agent-id]');
       const id = card?.dataset.agentId;
       if (!id) return;
-      closeAllMenus();
+      closeAllMenus(container);
 
-      if (action === 'portrait') {
-        const agente = await repository.getAgente(id);
-        if (!agente) return;
-        openPortraitPickerModal({
-          currentUrl: agente.portrait_url || '',
-          agentName: agente.nome,
-          onSave: async (portrait_url) => {
-            await repository.updateAgente(id, { portrait_url });
-            renderDashboard(root);
-          },
-        });
-      } else if (action === 'duplicate') {
-        await repository.duplicateAgente(id);
-        renderDashboard(root);
-      } else if (action === 'export') {
-        const bundle = await repository.exportAgenteBundle(id);
-        if (!bundle) return;
-        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        const safeName = (bundle.agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
-        const filename = `kaiser-op-${safeName}.json`;
-        a.href = url;
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(url);
-        showNoticeToast('Ficha exportada', `Arquivo ${filename} baixado com sucesso.`);
-      } else if (action === 'delete') {
-        const name = card.querySelector('.agent-card-name')?.textContent || 'este agente';
-        if (confirm(`Deseja realmente deletar a ficha de "${name}"?`)) {
-          await repository.deleteAgente(id);
-          renderDashboard(root);
-        }
-      }
+      await runWithButtonLock(btn, () =>
+        runWithKeyLock(`dashboard:${action}:${id}`, async () => {
+          try {
+            if (action === 'portrait') {
+              const agente = await repository.getAgente(id);
+              if (!agente || isStale() || !root.isConnected) return;
+              openPortraitPickerModal({
+                currentUrl: agente.portrait_url || '',
+                agentName: agente.nome,
+                isStale: () => isStale() || !root.isConnected,
+                onSave: async (portrait_url) => {
+                  await repository.updateAgente(id, { portrait_url });
+                  await renderDashboard(root, { isStale });
+                  return true;
+                },
+              });
+            } else if (action === 'duplicate') {
+              await repository.duplicateAgente(id);
+              await renderDashboard(root, { isStale });
+            } else if (action === 'export') {
+              const bundle = await repository.exportAgenteBundle(id);
+              if (!bundle) return;
+              const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              const safeName = (bundle.agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
+              const filename = `kaiser-op-${safeName}.json`;
+              a.href = url;
+              a.download = filename;
+              a.click();
+              URL.revokeObjectURL(url);
+              showNoticeToast('Ficha exportada', `Arquivo ${filename} baixado com sucesso.`);
+            } else if (action === 'delete') {
+              const name = card.querySelector('.agent-card-name')?.textContent || 'este agente';
+              if (confirm(`Deseja realmente deletar a ficha de "${name}"?`)) {
+                await repository.deleteAgente(id);
+                await renderDashboard(root, { isStale });
+              }
+            }
+          } catch (err) {
+            showErrorToast(err.message || 'Não foi possível concluir a operação.', 'Erro ao Salvar');
+          }
+        })
+      );
     });
   });
 }
