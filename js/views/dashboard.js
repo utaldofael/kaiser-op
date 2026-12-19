@@ -4,6 +4,7 @@
 
 import { calcRecursosMax } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
+import { openPortraitPickerModal, showNoticeToast } from '../utils/image.js';
 import { escapeHtml, formatShortDate, getInitials } from '../utils/modal.js';
 
 export async function renderDashboard(root) {
@@ -79,10 +80,14 @@ export async function renderDashboard(root) {
     try {
       const text = await file.text();
       const bundle = JSON.parse(text);
-      await repository.importAgenteBundle(bundle);
-      renderDashboard(root);
+      if (!bundle || typeof bundle !== 'object' || !bundle.agente || !bundle.agente.nome) {
+        throw new Error('Estrutura de ficha inválida. Use um arquivo exportado pelo kaiser-op.');
+      }
+      const imported = await repository.importAgenteBundle(bundle);
+      showNoticeToast('Ficha importada', `"${imported.nome}" foi adicionada com um novo ID.`);
+      await renderDashboard(root);
     } catch (err) {
-      alert(`Não foi possível importar o arquivo: ${err.message}`);
+      showNoticeToast('Erro ao importar JSON', err.message, true);
     }
   });
 }
@@ -112,6 +117,7 @@ function renderAgentCard(agente) {
         <div class="dropdown">
           <button type="button" class="btn-icon" data-menu-toggle aria-label="Opções do agente" title="Opções">⚙</button>
           <div class="dropdown-menu hidden" data-menu>
+            <button type="button" class="dropdown-item" data-action="portrait">Alterar ícone</button>
             <button type="button" class="dropdown-item" data-action="duplicate">Duplicar ficha</button>
             <button type="button" class="dropdown-item" data-action="export">Exportar JSON</button>
             <button type="button" class="dropdown-item danger" data-action="delete">Deletar agente</button>
@@ -168,7 +174,18 @@ function bindCardEvents(container, root) {
       if (!id) return;
       closeAllMenus();
 
-      if (action === 'duplicate') {
+      if (action === 'portrait') {
+        const agente = await repository.getAgente(id);
+        if (!agente) return;
+        openPortraitPickerModal({
+          currentUrl: agente.portrait_url || '',
+          agentName: agente.nome,
+          onSave: async (portrait_url) => {
+            await repository.updateAgente(id, { portrait_url });
+            renderDashboard(root);
+          },
+        });
+      } else if (action === 'duplicate') {
         await repository.duplicateAgente(id);
         renderDashboard(root);
       } else if (action === 'export') {
@@ -178,10 +195,12 @@ function bindCardEvents(container, root) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         const safeName = (bundle.agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
+        const filename = `kaiser-op-${safeName}.json`;
         a.href = url;
-        a.download = `kaiser-op-${safeName}.json`;
+        a.download = filename;
         a.click();
         URL.revokeObjectURL(url);
+        showNoticeToast('Ficha exportada', `Arquivo ${filename} baixado com sucesso.`);
       } else if (action === 'delete') {
         const name = card.querySelector('.agent-card-name')?.textContent || 'este agente';
         if (confirm(`Deseja realmente deletar a ficha de "${name}"?`)) {

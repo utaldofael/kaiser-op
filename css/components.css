@@ -1482,20 +1482,39 @@
   transform: translate(-50%, -50%);
   width: 26%;
   height: 29%;
-  border-radius: 16px;
-  cursor: pointer;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding-top: 4%;
-  transition: background-color var(--transition-fast);
+  pointer-events: none;
 }
 
-.pentagram-hex-hit:hover {
-  background-color: var(--color-accent-subtle);
+.pentagram-hex-val-btn {
+  pointer-events: auto;
+  background: transparent;
+  border: none;
+  padding: 2px 10px;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--color-text);
+  cursor: pointer;
+  transition: color var(--transition-fast), transform var(--transition-fast);
+}
+
+.pentagram-hex-val-btn:hover {
+  color: var(--color-accent-text);
+  transform: scale(1.08);
+}
+
+.pentagram-hex-val-btn:active {
+  transform: scale(0.96);
 }
 
 .pentagram-hex-input {
+  pointer-events: auto;
   width: 58%;
   padding: 2px 0;
   margin: 0;
@@ -1861,6 +1880,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .catalog-acc-head {
@@ -1963,4 +1983,154 @@
 
 .catalog-acc-card.open .catalog-acc-body {
   display: block;
+}
+
+/* Detalhes estruturados nos cards expandidos de Inventário */
+.item-card {
+  flex-shrink: 0;
+}
+
+.item-card-body,
+.catalog-acc-body {
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.inv-detail-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+}
+
+/* ==========================================================================
+   MODAL DE RECORTE QUADRADO 1:1 (CROP DE IMAGEM)
+   ========================================================================== */
+
+.crop-stage {
+  background-color: #000000;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  min-height: 320px;
+  max-height: 60vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.crop-img-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  max-height: 54vh;
+  overflow: hidden;
+  line-height: 0;
+}
+
+.crop-img-wrap img {
+  display: block;
+  max-width: 100%;
+  max-height: 54vh;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+  user-select: none;
+}
+
+.crop-selection {
+  position: absolute;
+  border: 1.5px solid #FFFFFF;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.68);
+  cursor: move;
+  touch-action: none;
+}
+
+.crop-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background-color: #FFFFFF;
+  border: 1.5px solid #0A0A0A;
+  transform: translate(-50%, -50%);
+}
+
+.crop-handle[data-handle="nw"] { left: 0; top: 0; cursor: nwse-resize; }
+.crop-handle[data-handle="n"]  { left: 50%; top: 0; cursor: ns-resize; }
+.crop-handle[data-handle="ne"] { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-handle[data-handle="e"]  { left: 100%; top: 50%; cursor: ew-resize; }
+.crop-handle[data-handle="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+.crop-handle[data-handle="s"]  { left: 50%; top: 100%; cursor: ns-resize; }
+.crop-handle[data-handle="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
+.crop-handle[data-handle="w"]  { left: 0; top: 50%; cursor: ew-resize; }
+
+/* ==========================================================================
+   ÍCONE D20 GEOMÉTRICO (ABA COMBATE)
+   ========================================================================== */
+
+.d20-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text);
+  background: transparent;
+  border: 1px solid transparent;
+  flex-shrink: 0;
+  transition: color var(--transition-fast), transform var(--transition-fast), background-color var(--transition-fast);
+}
+
+.d20-btn:hover {
+  color: var(--color-accent-text);
+  background-color: var(--color-accent-subtle);
+  transform: scale(1.06);
+}
+
+.d20-btn:active {
+  transform: scale(0.95);
+}
+
+.d20-icon {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+
+.d20-icon-sm {
+  width: 16px;
+  height: 16px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.d20-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.d20-pill-btn:hover {
+  border-color: var(--color-accent-border);
+  color: var(--color-accent-text);
+  background-color: var(--color-accent-subtle);
 }

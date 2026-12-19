@@ -23,7 +23,7 @@
     "subtipo": "Armas Simples - Fogo - Leve",
     "categoria": 1,
     "espacos": 1,
-    "detalhes": { "dano": "2d6", "critico_margem": 19, "critico_multiplicador": 3, "alcance": "Curto", "tipo_dano": "Balístico", "pericia": "pontaria", "atributo_dano": "nenhum" },
+    "detalhes": { "dano": "2d6", "critico_margem": 19, "critico_multiplicador": 3, "alcance": "Curto", "tipo_dano": "Balístico", "municao": "Balas Curtas", "pericia": "pontaria", "atributo_dano": "nenhum" },
     "descricao": "A arma de fogo mais comum e confiável. Usa balas curtas."
   },
   {
@@ -32,7 +32,7 @@
     "subtipo": "Armas Táticas - Fogo - Leve",
     "categoria": 1,
     "espacos": 1,
-    "detalhes": { "dano": "1d12", "critico_margem": 18, "critico_multiplicador": 2, "alcance": "Curto", "tipo_dano": "Balístico", "pericia": "pontaria", "atributo_dano": "nenhum" },
+    "detalhes": { "dano": "1d12", "critico_margem": 18, "critico_multiplicador": 2, "alcance": "Curto", "tipo_dano": "Balístico", "municao": "Balas Curtas", "pericia": "pontaria", "atributo_dano": "nenhum" },
     "descricao": "Uma arma de mão semiautomática comum entre policiais e soldados. Usa balas curtas."
   },
   {
@@ -50,7 +50,7 @@
     "subtipo": "Armas Táticas - Fogo - Duas Mãos",
     "categoria": 2,
     "espacos": 2,
-    "detalhes": { "dano": "2d10", "critico_margem": 19, "critico_multiplicador": 3, "alcance": "Médio", "tipo_dano": "Balístico", "pericia": "pontaria", "atributo_dano": "nenhum" },
+    "detalhes": { "dano": "2d10", "critico_margem": 19, "critico_multiplicador": 3, "alcance": "Médio", "tipo_dano": "Balístico", "municao": "Balas Longas", "pericia": "pontaria", "atributo_dano": "nenhum" },
     "descricao": "Arma de fogo padrão da maioria dos exércitos modernos, capaz de disparar rajadas automáticas. Usa balas longas."
   },
   {
@@ -59,7 +59,7 @@
     "subtipo": "Armas Táticas - Fogo - Duas Mãos",
     "categoria": 1,
     "espacos": 2,
-    "detalhes": { "dano": "4d6", "critico_margem": 20, "critico_multiplicador": 3, "alcance": "Curto", "tipo_dano": "Balístico", "pericia": "pontaria", "atributo_dano": "nenhum" },
+    "detalhes": { "dano": "4d6", "critico_margem": 20, "critico_multiplicador": 3, "alcance": "Curto", "tipo_dano": "Balístico", "municao": "Cartuchos", "pericia": "pontaria", "atributo_dano": "nenhum" },
     "descricao": "Arma de fogo longa e com cano liso. Causa apenas metade do dano em alcance médio ou maior. Usa cartuchos."
   },
   {
