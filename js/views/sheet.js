@@ -271,7 +271,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
 
   const updateSkillRowDom = (pid) => {
     const combate = calcCombateStats(agente, itens);
-    const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado);
+    const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada);
     const row = root.querySelector(`.skill-row[data-skill-id="${pid}"]`);
     if (!row) return;
     row.classList.toggle('is-trained', calc.treinada);
@@ -564,7 +564,17 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
           <div class="sheet-col sheet-col-skills">
             <div class="skills-header">
               <h2>Perícias</h2>
-              ${combate.carga.sobrecarregado ? '<span class="badge badge-danger">Sobrecarga: -5 em (+)</span>' : '<span class="badge">28 Perícias v1.3</span>'}
+              ${
+                combate.carga.sobrecarregado || combate.protecaoPesadaEquipada
+                  ? `<span class="badge badge-danger">${
+                      combate.carga.sobrecarregado && combate.protecaoPesadaEquipada
+                        ? 'Sobrecarga + Prot. Pesada: -10 em (+)'
+                        : combate.protecaoPesadaEquipada
+                        ? 'Proteção Pesada: -5 em (+)'
+                        : 'Sobrecarga: -5 em (+)'
+                    }</span>`
+                  : '<span class="badge">28 Perícias v1.3</span>'
+              }
             </div>
 
             <div class="skills-table-head">
@@ -576,7 +586,9 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
             </div>
 
             <div class="skills-list">
-              ${PERICIAS_LIST.map((p) => renderSkillRow(agente, p, combate.carga.sobrecarregado)).join('')}
+              ${PERICIAS_LIST.map((p) =>
+                renderSkillRow(agente, p, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada)
+              ).join('')}
             </div>
 
             <div class="skills-legend">
@@ -790,10 +802,14 @@ function renderResourceBar(key, label, atual, max) {
   `;
 }
 
-function renderSkillRow(agente, pericia, sobrecarregado) {
-  const calc = calcPericiaTotal(agente, pericia.id, sobrecarregado);
+function renderSkillRow(agente, pericia, sobrecarregado, comProtecaoPesada = false) {
+  const calc = calcPericiaTotal(agente, pericia.id, sobrecarregado, comProtecaoPesada);
   const flags = `${pericia.somenteTreinada ? '*' : ''}${pericia.carga ? '+' : ''}`;
   const bonusSign = calc.total >= 0 ? `+${calc.total}` : `${calc.total}`;
+  const penaltyReasons = [];
+  if (calc.penalidadeCarga) penaltyReasons.push('-5 de Sobrecarga');
+  if (calc.penalidadeArmadura) penaltyReasons.push('-5 de Proteção Pesada');
+  const penaltyTitle = penaltyReasons.length ? `Inclui ${penaltyReasons.join(' e ')}` : '';
 
   return `
     <div class="skill-row ${calc.treinada ? 'is-trained' : ''}" data-skill-id="${pericia.id}">
@@ -804,7 +820,7 @@ function renderSkillRow(agente, pericia, sobrecarregado) {
         title="Clique para rolar ${pericia.nome}"
       >${pericia.nome}<span class="skill-flags">${flags}</span></button>
       <span class="skill-attr">${pericia.atributo.toUpperCase()}</span>
-      <span class="skill-bonus" title="${calc.penalidadeCarga ? 'Inclui -5 de Sobrecarga' : ''}">${bonusSign}</span>
+      <span class="skill-bonus" title="${penaltyTitle}">${bonusSign}</span>
       <select class="skill-train-select" data-skill-treino="${pericia.id}" aria-label="Treino em ${pericia.nome}">
         ${TREINO_OPTIONS.map(
           (opt) => `<option value="${opt.value}" ${calc.treino === opt.value ? 'selected' : ''}>${opt.value === 0 ? '0' : '+' + opt.value}</option>`
@@ -1093,7 +1109,7 @@ function bindSheetEvents(
       const pid = btn.dataset.rollSkill;
       const meta = PERICIAS_LIST.find((p) => p.id === pid);
       if (!meta) return;
-      const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado);
+      const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada);
       const attrVal = Number(agente.atributos?.[meta.atributo] ?? 1);
       rollOrdemTest(`Perícia: ${meta.nome}`, attrVal, calc.total);
     });

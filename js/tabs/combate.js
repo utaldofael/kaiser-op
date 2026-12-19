@@ -38,7 +38,12 @@ export function renderCombateTab(container, ctx) {
   const getState = () => (typeof getLatestState === 'function' ? getLatestState() : { agente, combate });
   const getAttackTestStats = (atk, state) => {
     const periciaMeta = PERICIAS_LIST.find((p) => p.id === atk.pericia) || PERICIAS_LIST.find((p) => p.id === 'luta');
-    const periciaCalc = calcPericiaTotal(state.agente, periciaMeta.id, state.combate.carga.sobrecarregado);
+    const periciaCalc = calcPericiaTotal(
+      state.agente,
+      periciaMeta.id,
+      state.combate.carga.sobrecarregado,
+      state.combate.protecaoPesadaEquipada
+    );
     const totalAtkBonus = periciaCalc.total + (Number(atk.ataque_bonus) || 0);
     const attrVal = Number(state.agente.atributos?.[periciaMeta.atributo] ?? 1);
     return { periciaMeta, totalAtkBonus, attrVal };

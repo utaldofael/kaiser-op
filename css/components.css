@@ -2195,3 +2195,18 @@
     padding: 8px 12px;
   }
 }
+
+.inv-load-alert {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-danger);
+  background-color: var(--color-surface-elevated);
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.inv-load-alert strong {
+  color: var(--color-danger);
+}

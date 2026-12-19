@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Fase 3 — Etapa 3C: Correções de Regras Internamente Confirmadas</title>
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #sandbox { position: fixed; left: -9999px; top: 0; width: 1200px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Fase 3 — Etapa 3C: Correções de Regras Internamente Confirmadas</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+  <div id="sandbox"></div>
+  <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+    <div id="modal-container" class="modal-container" role="dialog" aria-modal="true" tabindex="-1"></div>
+  </div>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module">
+    const origFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (typeof input === 'string' && input.startsWith('./data/')) {
+        return origFetch('../data/' + input.slice('./data/'.length), init);
+      }
+      return origFetch(input, init);
+    };
+
+    import {
+      calcCarga,
+      calcCombateStats,
+      calcPericiaTotal,
+      hasMochilaMilitarEquipada,
+      hasProtecaoPesadaEquipada,
+    } from '../js/rules/ordem-v13.js';
+    import { renderSheet, destroyActiveTab } from '../js/views/sheet.js';
+    import { repository } from '../js/services/repository.js';
+    import { closeModal } from '../js/utils/modal.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const sandbox = document.getElementById('sandbox');
+    const toastRoot = document.getElementById('toast-stack');
+
+    const DB_KEY = 'kaiser_op_db_v1';
+    const backupDb = localStorage.getItem(DB_KEY);
+    const origConfirm = window.confirm;
+    window.confirm = () => true;
+
+    const results = [];
+    const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function resetEnv() {
+      destroyActiveTab();
+      localStorage.removeItem(DB_KEY);
+      toastRoot.innerHTML = '';
+      closeModal();
+      sandbox.innerHTML = '';
+    }
+
+    async function createAgent(forVal = 2) {
+      return await repository.createAgente({
+        nome: 'Agente 3C',
+        classe: 'Combatente',
+        origem: 'Militar',
+        nex: 15,
+        atributos: { agi: 3, for: forVal, int: 2, pre: 2, vig: 2 },
+        pericias: {
+          acrobacia: { treino: 5, outros: 2 },
+          crime: { treino: 10, outros: 0 },
+          furtividade: { treino: 5, outros: 1 },
+          luta: { treino: 10, outros: 2 },
+          fortitude: { treino: 5, outros: 0 },
+          reflexos: { treino: 5, outros: 0 },
+          investigacao: { treino: 5, outros: 3 },
+        },
+      });
+    }
+
+    async function runTest(num, name, fn) {
+      resetEnv();
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      }
+    }
+
+    // ==================== MOCHILA MILITAR (1–5) ====================
+
+    await runTest(1, 'Mochila Militar: Sem mochila mantém capacidade normal (5 * FOR e mínimo 2 com FOR 0)', async () => {
+      const ag = await createAgent(2);
+      const c2 = calcCarga(ag, []);
+      assert(c2.max === 10 && c2.bonusMochilaMilitar === 0, `Esperado max=10, obtido ${c2.max}`);
+
+      const ag0 = await createAgent(0);
+      const c0 = calcCarga(ag0, []);
+      assert(c0.max === 2 && c0.bonusMochilaMilitar === 0, `Esperado max=2 com FOR 0, obtido ${c0.max}`);
+    });
+
+    await runTest(2, 'Mochila Militar: No inventário mas desequipada não concede bônus', async () => {
+      const ag = await createAgent(2);
+      const itens = [{ id: 'm1', nome: 'Mochila Militar', tipo: 'geral', espacos: 0, equipado: false, detalhes: {} }];
+      const c = calcCarga(ag, itens);
+      assert(c.max === 10 && c.bonusMochilaMilitar === 0, `Mochila desequipada não deveria somar +2: max=${c.max}`);
+      assert(!hasMochilaMilitarEquipada(itens), 'hasMochilaMilitarEquipada deveria ser false');
+    });
+
+    await runTest(3, 'Mochila Militar: Equipada concede +2 espaços na lógica e na interface', async () => {
+      const ag = await createAgent(2);
+      await repository.createItem(ag.id, {
+        nome: 'Mochila Militar',
+        tipo: 'geral',
+        subtipo: 'Acessório',
+        categoria: 1,
+        espacos: 0,
+        equipado: true,
+        detalhes: {},
+      });
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(30);
+      const loadText = sandbox.querySelector('[data-load-box]')?.textContent.trim();
+      assert(loadText === '0 / 12', `UI deveria exibir "0 / 12", obtido "${loadText}"`);
+    });
+
+    await runTest(4, 'Mochila Militar: Equipar e desequipar na UI adiciona e remove o bônus +2', async () => {
+      const ag = await createAgent(2);
+      await repository.createItem(ag.id, {
+        nome: 'Mochila Militar',
+        tipo: 'geral',
+        espacos: 0,
+        equipado: false,
+        detalhes: {},
+      });
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(20);
+      assert(sandbox.querySelector('[data-load-box]').textContent.trim() === '0 / 10', 'Inicial deveria ser 0 / 10');
+
+      let cb = sandbox.querySelector('[data-equip]');
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(50);
+      assert(sandbox.querySelector('[data-load-box]').textContent.trim() === '0 / 12', 'Após equipar deveria ser 0 / 12');
+
+      cb = sandbox.querySelector('[data-equip]');
+      cb.checked = false;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(50);
+      assert(sandbox.querySelector('[data-load-box]').textContent.trim() === '0 / 10', 'Após desequipar deveria voltar para 0 / 10');
+    });
+
+    await runTest(5, 'Mochila Militar: Prevenção de bônus duplicado com múltiplas referências/itens', async () => {
+      const ag = await createAgent(2);
+      const mochila = { id: 'm-dup', nome: 'Mochila Militar', tipo: 'geral', espacos: 0, equipado: true, detalhes: {} };
+      const cSameRef = calcCarga(ag, [mochila, mochila]);
+      assert(cSameRef.max === 12 && cSameRef.bonusMochilaMilitar === 2, `Duplicou bônus com mesma ref: max=${cSameRef.max}`);
+
+      const cTwoItems = calcCarga(ag, [
+        mochila,
+        { id: 'm-dup-2', nome: 'Mochila Militar', tipo: 'geral', espacos: 0, equipado: true, detalhes: {} },
+      ]);
+      assert(cTwoItems.max === 12 && cTwoItems.bonusMochilaMilitar === 2, `Duplicou bônus com 2 mochilas: max=${cTwoItems.max}`);
+    });
+
+    // ==================== PROTEÇÃO PESADA (6–11) ====================
+
+    await runTest(6, 'Proteção Pesada: Sem proteção, perícias (+) não sofrem penalidade adicional', async () => {
+      const ag = await createAgent(2);
+      const st = calcCombateStats(ag, []);
+      assert(st.protecaoPesadaEquipada === false, 'protecaoPesadaEquipada deveria ser false');
+      const acro = calcPericiaTotal(ag, 'acrobacia', st.carga.sobrecarregado, st.protecaoPesadaEquipada);
+      assert(acro.total === 7 && acro.penalidadeArmadura === 0, `Acrobacia deveria ser +7, obtido ${acro.total}`);
+    });
+
+    await runTest(7, 'Proteção Pesada: Equipada aplica -5 em Acrobacia, Crime e Furtividade e reflete na Ficha', async () => {
+      const ag = await createAgent(2);
+      await repository.createItem(ag.id, {
+        nome: 'Proteção Pesada',
+        tipo: 'protecao',
+        subtipo: 'Proteção Pesada',
+        categoria: 2,
+        espacos: 5,
+        equipado: true,
+        detalhes: { defesa: 10 },
+      });
+      const itens = await repository.listItens(ag.id);
+      const st = calcCombateStats(ag, itens);
+      assert(st.protecaoPesadaEquipada === true, 'protecaoPesadaEquipada deveria ser true');
+      assert(calcPericiaTotal(ag, 'acrobacia', false, st.protecaoPesadaEquipada).total === 2, 'Acrobacia deveria ser 7 - 5 = 2');
+      assert(calcPericiaTotal(ag, 'crime', false, st.protecaoPesadaEquipada).total === 5, 'Crime deveria ser 10 - 5 = 5');
+      assert(calcPericiaTotal(ag, 'furtividade', false, st.protecaoPesadaEquipada).total === 1, 'Furtividade deveria ser 6 - 5 = 1');
+
+      await renderSheet(sandbox, ag.id);
+      const acroBonus = sandbox.querySelector('.skill-row[data-skill-id="acrobacia"] .skill-bonus')?.textContent.trim();
+      assert(acroBonus === '+2', `UI deveria exibir Acrobacia +2, obtido ${acroBonus}`);
+      assert(sandbox.querySelector('.skills-header').textContent.includes('Proteção Pesada'), 'Badge de Proteção Pesada não exibido');
+    });
+
+    await runTest(8, 'Proteção Pesada: Desequipar remove a penalidade -5 na lógica e na Ficha', async () => {
+      const ag = await createAgent(2);
+      await repository.createItem(ag.id, {
+        nome: 'Proteção Pesada',
+        tipo: 'protecao',
+        subtipo: 'Proteção Pesada',
+        espacos: 5,
+        equipado: true,
+        detalhes: { defesa: 10 },
+      });
+      await renderSheet(sandbox, ag.id);
+      assert(sandbox.querySelector('.skill-row[data-skill-id="acrobacia"] .skill-bonus').textContent.trim() === '+2', 'Pré-condição: Acrobacia +2');
+
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(20);
+      const cb = sandbox.querySelector('[data-equip]');
+      cb.checked = false;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(50);
+
+      assert(sandbox.querySelector('.skill-row[data-skill-id="acrobacia"] .skill-bonus').textContent.trim() === '+7', 'Acrobacia deveria voltar para +7 após desequipar');
+    });
+
+    await runTest(9, 'Proteção Leve e Escudo: Comportamento original preservado (sem penalidade -5)', async () => {
+      const ag = await createAgent(2);
+      const itens = [
+        { id: 'p1', nome: 'Proteção Leve', tipo: 'protecao', subtipo: 'Proteção Leve', espacos: 2, equipado: true, detalhes: { defesa: 5 } },
+        { id: 'e1', nome: 'Escudo', tipo: 'protecao', subtipo: 'Proteção Pesada (Uma Mão)', espacos: 2, equipado: true, detalhes: { defesa: 2 } },
+      ];
+      assert(hasProtecaoPesadaEquipada(itens) === false, 'Proteção Leve e Escudo não devem ativar penalidade de Proteção Pesada');
+      const st = calcCombateStats(ag, itens);
+      assert(st.bonusProtecoesEquipadas === 7, 'Defesa das proteções não preservada');
+      assert(calcPericiaTotal(ag, 'acrobacia', false, st.protecaoPesadaEquipada).total === 7, 'Acrobacia não deveria sofrer penalidade');
+    });
+
+    await runTest(10, 'Proteção Pesada: Preserva treino, outros e perícias não afetadas (Luta, Fortitude, Reflexos, Investigação)', async () => {
+      const ag = await createAgent(2);
+      const itens = [{ id: 'pp1', nome: 'Proteção Pesada', tipo: 'protecao', subtipo: 'Proteção Pesada', espacos: 5, equipado: true, detalhes: { defesa: 10 } }];
+      const st = calcCombateStats(ag, itens);
+      assert(calcPericiaTotal(ag, 'luta', false, st.protecaoPesadaEquipada).total === 12, 'Luta não deveria sofrer penalidade');
+      assert(calcPericiaTotal(ag, 'fortitude', false, st.protecaoPesadaEquipada).total === 5, 'Fortitude não deveria sofrer penalidade');
+      assert(calcPericiaTotal(ag, 'reflexos', false, st.protecaoPesadaEquipada).total === 5, 'Reflexos não deveria sofrer penalidade');
+      assert(calcPericiaTotal(ag, 'investigacao', false, st.protecaoPesadaEquipada).total === 8, 'Investigação não deveria sofrer penalidade');
+      assert(st.bloqueioRD === 5, 'Bloqueio RD não preservado');
+    });
+
+    await runTest(11, 'Proteção Pesada: Ausência de penalidade duplicada com múltiplas proteções pesadas equipadas', async () => {
+      const ag = await createAgent(3); // carga max 15 para não sobrecarregar com 2x5=10
+      const itens = [
+        { id: 'pp1', nome: 'Proteção Pesada', tipo: 'protecao', subtipo: 'Proteção Pesada', espacos: 5, equipado: true, detalhes: { defesa: 10 } },
+        { id: 'pp2', nome: 'Proteção Pesada', tipo: 'protecao', subtipo: 'Proteção Pesada', espacos: 5, equipado: true, detalhes: { defesa: 10 } },
+      ];
+      const st = calcCombateStats(ag, itens);
+      const acro = calcPericiaTotal(ag, 'acrobacia', st.carga.sobrecarregado, st.protecaoPesadaEquipada);
+      assert(acro.penalidadeArmadura === -5 && acro.total === 2, `Penalidade não deveria duplicar: obtido ${acro.penalidadeArmadura} / total ${acro.total}`);
+    });
+
+    // ==================== LIMITE ABSOLUTO DE CARGA (12–17) ====================
+
+    await runTest(12, 'Limite Absoluto: Abaixo da sobrecarga não exibe avisos', async () => {
+      const ag = await createAgent(2); // max 10, absoluto 20
+      await repository.createItem(ag.id, { nome: 'Caixa', tipo: 'geral', espacos: 5 });
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(25);
+      assert(!sandbox.querySelector('[data-load-status]'), 'Não deveria exibir badge de carga normal');
+      assert(!sandbox.querySelector('[data-load-alert]'), 'Não deveria exibir alerta de limite');
+    });
+
+    await runTest(13, 'Limite Absoluto: Acima da capacidade normal exibe SOBRECARGA (e não limite absoluto)', async () => {
+      const ag = await createAgent(2); // max 10, absoluto 20
+      await repository.createItem(ag.id, { nome: 'Carga Pesada', tipo: 'geral', espacos: 14 });
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(25);
+      const badge = sandbox.querySelector('[data-load-status="overloaded"]');
+      assert(badge && badge.textContent.includes('SOBRECARGA'), 'Badge de SOBRECARGA não exibido');
+      assert(!sandbox.querySelector('[data-load-alert="limit-exceeded"]'), 'Alerta de limite absoluto NÃO deveria aparecer em 14/20');
+    });
+
+    await runTest(14, 'Limite Absoluto: Acima de 2x capacidade exibe aviso específico de LIMITE EXCEDIDO', async () => {
+      const ag = await createAgent(2); // max 10, absoluto 20
+      await repository.createItem(ag.id, { nome: 'Carga Extrema', tipo: 'geral', espacos: 22 });
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(25);
+      const badge = sandbox.querySelector('[data-load-status="limit-exceeded"]');
+      const alertBox = sandbox.querySelector('[data-load-alert="limit-exceeded"]');
+      assert(badge && badge.textContent.includes('LIMITE EXCEDIDO'), 'Badge LIMITE EXCEDIDO não exibido');
+      assert(alertBox && alertBox.textContent.includes('22 / 20'), `Banner de limite absoluto incorreto: ${alertBox?.textContent}`);
+    });
+
+    await runTest(15, 'Limite Absoluto: Remoção de item retorna ao estado normal', async () => {
+      const ag = await createAgent(2);
+      await repository.createItem(ag.id, { nome: 'Pedra Gigante', tipo: 'geral', espacos: 25 });
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(25);
+      assert(sandbox.querySelector('[data-load-alert="limit-exceeded"]'), 'Pré-condição: alerta de limite ativo');
+
+      sandbox.querySelector('[data-del-item]').click();
+      await wait(50);
+      assert(!sandbox.querySelector('[data-load-alert]'), 'Alerta deveria sumir após remover item');
+      assert(!sandbox.querySelector('[data-load-status]'), 'Badge deveria sumir após remover item');
+      assert(sandbox.querySelector('[data-load-box]').textContent.trim() === '0 / 10', 'Carga deveria voltar para 0 / 10');
+    });
+
+    await runTest(16, 'Limite Absoluto: Atualização correta ao editar espaços e equipar/desequipar Mochila Militar', async () => {
+      const ag = await createAgent(2); // baseMax 10, absoluto 20; com Mochila -> max 12, absoluto 24
+      await repository.createItem(ag.id, { nome: 'Equipamento Pesado', tipo: 'geral', espacos: 22 });
+      await repository.createItem(ag.id, { nome: 'Mochila Militar', tipo: 'geral', espacos: 0, equipado: false });
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(25);
+      // 22 > 20 -> limite absoluto excedido
+      assert(sandbox.querySelector('[data-load-alert="limit-exceeded"]'), 'Deveria exceder limite absoluto sem mochila (22 > 20)');
+
+      // Equipar Mochila Militar -> max 12, absoluto 24 -> 22 passa para SOBRECARGA (não excede absoluto!)
+      const cards = Array.from(sandbox.querySelectorAll('[data-item-id]'));
+      const mochilaCard = cards.find((c) => c.textContent.includes('Mochila Militar'));
+      const cb = mochilaCard.querySelector('[data-equip]');
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(50);
+      assert(!sandbox.querySelector('[data-load-alert="limit-exceeded"]'), 'Com mochila (abs 24), 22 não deveria exceder limite absoluto');
+      assert(sandbox.querySelector('[data-load-status="overloaded"]'), 'Com mochila (max 12), 22 deveria mostrar SOBRECARGA');
+
+      // Editar item pesado para 8 espaços -> volta ao estado normal
+      const pesadoCard = Array.from(sandbox.querySelectorAll('[data-item-id]')).find((c) => c.textContent.includes('Equipamento Pesado'));
+      pesadoCard.querySelector('[data-edit-item]').click();
+      await wait(20);
+      const form = document.querySelector('#item-form');
+      form.querySelector('[name="espacos"]').value = '8';
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait(50);
+      assert(!sandbox.querySelector('[data-load-status]'), 'Após editar para 8/12, deveria voltar ao normal');
+    });
+
+    await runTest(17, 'Limite Absoluto: Mensagem acessível (role="alert", texto claro e sem depender apenas de cor)', async () => {
+      const ag = await createAgent(1); // max 5, absoluto 10
+      await repository.createItem(ag.id, { nome: 'Cofre', tipo: 'geral', espacos: 12 });
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(25);
+      const alertBox = sandbox.querySelector('[data-load-alert="limit-exceeded"]');
+      const badge = sandbox.querySelector('[data-load-status="limit-exceeded"]');
+      assert(alertBox && alertBox.getAttribute('role') === 'alert', 'Banner de limite absoluto sem role="alert"');
+      assert(badge && badge.getAttribute('role') === 'status', 'Badge de limite absoluto sem role="status"');
+      assert(alertBox.textContent.includes('Limite absoluto de carga excedido'), 'Texto explícito ausente');
+      assert(alertBox.textContent.includes('⛔'), 'Indicador visual textual/ícone ausente');
+    });
+
+    // Restaurar ambiente
+    destroyActiveTab();
+    if (backupDb !== null) localStorage.setItem(DB_KEY, backupDb);
+    else localStorage.removeItem(DB_KEY);
+    window.confirm = origConfirm;
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

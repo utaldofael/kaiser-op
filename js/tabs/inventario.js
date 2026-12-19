@@ -155,12 +155,31 @@ export function renderInventarioTab(container, ctx) {
         </div>
         <div class="inv-metric">
           <span class="inv-label">Carga</span>
-          <span class="inv-box ${carga.sobrecarregado ? 'is-over' : ''}" title="Máximo normal: ${carga.max} | Máximo absoluto: ${carga.limiteAbsoluto}">
+          <span
+            class="inv-box ${carga.sobrecarregado ? 'is-over' : ''}"
+            data-load-box
+            title="Máximo normal: ${carga.max}${carga.bonusMochilaMilitar ? ` (inclui +${carga.bonusMochilaMilitar} Mochila Militar)` : ''} | Máximo absoluto: ${carga.limiteAbsoluto}"
+          >
             ${carga.atual} / ${carga.max}
           </span>
-          ${carga.sobrecarregado ? '<span class="badge badge-danger">SOBRECARGA</span>' : ''}
+          ${
+            carga.excedeuLimite
+              ? '<span class="badge badge-danger" data-load-status="limit-exceeded" role="status">⛔ LIMITE EXCEDIDO</span>'
+              : carga.sobrecarregado
+              ? '<span class="badge badge-danger" data-load-status="overloaded" role="status">⚠ SOBRECARGA</span>'
+              : ''
+          }
         </div>
       </div>
+
+      ${
+        carga.excedeuLimite
+          ? `<div class="inv-load-alert" data-load-alert="limit-exceeded" role="alert">
+              <strong>⛔ Limite absoluto de carga excedido (${carga.atual} / ${carga.limiteAbsoluto} máx.):</strong>
+              O peso carregado ultrapassou o dobro da capacidade normal (${carga.max}). Remova ou reduza itens para respeitar o limite máximo.
+            </div>`
+          : ''
+      }
     </div>
 
     <div class="inv-new-bar">
