@@ -786,7 +786,8 @@ function computeDiceLayout(count, width, height) {
   const rows = Math.ceil(count / cols);
   const cellW = width / Math.max(1, cols);
   const cellH = height / Math.max(1, rows);
-  const radius = clamp(Math.min(cellW, cellH) * 0.34, 18, count <= 3 ? 34 : 26);
+  const maxR = count === 1 ? 52 : count <= 3 ? 46 : count <= 8 ? 36 : 30;
+  const radius = clamp(Math.min(cellW, cellH) * 0.40, 22, maxR);
 
   const slots = [];
   for (let i = 0; i < count; i++) {
@@ -829,13 +830,13 @@ export function mountDiceCanvasScene(
   const isSpecialTheme = theme === 'gold' || theme === 'crimson';
   const count = diceSpecs.length;
   const rows = Math.ceil(count / (count <= 3 ? Math.max(1, count) : count <= 8 ? 4 : 6));
-  const cssHeight = count <= 3 ? 168 : rows === 2 ? 204 : 236;
+  const cssHeight = count <= 3 ? 216 : rows === 2 ? 256 : 292;
 
-  let cssWidth = Math.max(240, Math.min(490, canvas.parentElement?.clientWidth || 430));
+  let cssWidth = Math.max(240, Math.min(540, canvas.parentElement?.clientWidth || 460));
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
   const applyCanvasMetrics = () => {
-    cssWidth = Math.max(240, Math.min(490, canvas.parentElement?.clientWidth || 430));
+    cssWidth = Math.max(240, Math.min(540, canvas.parentElement?.clientWidth || 460));
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.style.width = `${cssWidth}px`;
     canvas.style.height = `${cssHeight}px`;

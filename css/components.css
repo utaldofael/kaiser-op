@@ -516,7 +516,7 @@
 .skills-table-head,
 .skill-row {
   display: grid;
-  grid-template-columns: 1fr 44px 46px 76px 46px;
+  grid-template-columns: 1fr 58px 46px 76px 46px;
   align-items: center;
   gap: 6px;
 }
@@ -2147,6 +2147,112 @@
 }
 
 /* ==========================================================================
+   ATRIBUTO EDITÁVEL POR PERÍCIA (HOVER/CLIQUE) + TOGGLE DE AFINIDADE
+   ========================================================================== */
+
+select.skill-attr-select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 1px solid transparent !important;
+  border-radius: var(--radius-xs);
+  padding: 3px 4px !important;
+  width: 100%;
+  min-width: 52px;
+  text-align: center;
+  text-align-last: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+select.skill-attr-select:hover {
+  border-color: var(--color-border-strong) !important;
+  background-color: var(--color-surface-elevated) !important;
+  color: var(--color-accent-text);
+}
+
+select.skill-attr-select:focus {
+  outline: none;
+  box-shadow: none;
+  border-color: var(--color-accent-text) !important;
+  background-color: var(--color-surface-elevated) !important;
+  color: var(--color-accent-text);
+}
+
+select.skill-attr-select.is-custom {
+  color: var(--color-accent-text);
+  font-weight: 800;
+}
+
+select.skill-attr-select option {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+.afinidade-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.afinidade-toggle input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.afinidade-toggle.is-active {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-subtle);
+  color: var(--color-accent-text);
+}
+
+.inv-patente-select {
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.inv-patente-select option {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+/* ==========================================================================
+   FILTROS COMBINÁVEIS NO MODAL DE ITENS (ARMAS + CATEGORIA)
+   ========================================================================== */
+
+.catalog-filters-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
    ACESSIBILIDADE (Etapa 3B): Botões semânticos, foco visível e alvos mobile
    ========================================================================== */
 
@@ -2420,7 +2526,7 @@
   transition: border-color 260ms ease, box-shadow 260ms ease, background 260ms ease;
 }
 
-.dice-modal-panel.is-revealed .dice-entry[data-active-theme="gold"] {
+.dice-entry[data-entry-state="revealed"][data-active-theme="gold"] {
   padding: 14px 16px;
   background: radial-gradient(circle at 50% 34%, #181418 0%, #0d0c0f 65%, #09090b 100%);
   border-color: rgba(245, 197, 66, 0.62);
@@ -2429,7 +2535,7 @@
     0 0 20px rgba(245, 197, 66, 0.16);
 }
 
-.dice-modal-panel.is-revealed .dice-entry[data-active-theme="crimson"] {
+.dice-entry[data-entry-state="revealed"][data-active-theme="crimson"] {
   padding: 14px 16px;
   background: radial-gradient(circle at 50% 34%, #181418 0%, #0d0c0f 65%, #09090b 100%);
   border-color: rgba(239, 52, 62, 0.65);
@@ -2444,6 +2550,35 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.catalog-filter-select {
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  min-width: 112px;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.catalog-filter-select:hover {
+  border-color: var(--color-accent-text);
+  color: var(--color-text);
+}
+
+.catalog-filter-select.is-active {
+  border-color: var(--color-accent-text);
+  background-color: var(--color-accent-subtle);
+  color: var(--color-accent-text);
+}
+
+.catalog-filter-select option {
+  background-color: var(--color-surface);
+  color: var(--color-text);
 }
 
 .dice-entry-heading-group {
@@ -2463,8 +2598,8 @@
   color: #9e9ea9;
 }
 
-.dice-modal-panel.is-revealed .dice-entry[data-active-theme="gold"] .dice-entry-category,
-.dice-modal-panel.is-revealed .dice-entry[data-active-theme="crimson"] .dice-entry-category {
+.dice-entry[data-entry-state="revealed"][data-active-theme="gold"] .dice-entry-category,
+.dice-entry[data-entry-state="revealed"][data-active-theme="crimson"] .dice-entry-category {
   display: block;
 }
 
@@ -2476,8 +2611,8 @@
   color: var(--color-accent-text);
 }
 
-.dice-modal-panel.is-revealed .dice-entry[data-active-theme="gold"] .dice-entry-label,
-.dice-modal-panel.is-revealed .dice-entry[data-active-theme="crimson"] .dice-entry-label {
+.dice-entry[data-entry-state="revealed"][data-active-theme="gold"] .dice-entry-label,
+.dice-entry[data-entry-state="revealed"][data-active-theme="crimson"] .dice-entry-label {
   font-size: 13px;
   color: #f4f4f6;
 }
@@ -2546,16 +2681,49 @@
   transition: opacity 220ms ease;
 }
 
-.dice-modal-panel.is-rolling .dice-chips-row {
+.dice-entry.is-pending-stage {
+  display: none;
+}
+
+.dice-entry.is-entering-stage {
+  animation: diceStageEnter 260ms ease-out;
+}
+
+@keyframes diceStageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dice-entry[data-entry-state="rolling"] .dice-entry-badge,
+.dice-entry[data-entry-state="pending"] .dice-entry-badge {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.dice-entry[data-entry-state="revealed"] .dice-entry-badge {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 220ms ease;
+}
+
+.dice-entry[data-entry-state="rolling"] .dice-chips-row,
+.dice-entry[data-entry-state="pending"] .dice-chips-row {
   opacity: 0;
   visibility: hidden;
   height: 0;
   overflow: hidden;
 }
 
-.dice-modal-panel.is-revealed .dice-chips-row {
+.dice-entry[data-entry-state="revealed"] .dice-chips-row {
   opacity: 1;
   visibility: visible;
+  height: auto;
 }
 
 .die-chip {
@@ -2613,15 +2781,15 @@
   text-align: center;
 }
 
-.dice-modal-panel.is-revealed .dice-entry[data-active-theme="gold"] .dice-result-block {
+.dice-entry[data-entry-state="revealed"][data-active-theme="gold"] .dice-result-block {
   border-top-color: rgba(245, 197, 66, 0.24);
 }
 
-.dice-modal-panel.is-revealed .dice-entry[data-active-theme="crimson"] .dice-result-block {
+.dice-entry[data-entry-state="revealed"][data-active-theme="crimson"] .dice-result-block {
   border-top-color: rgba(200, 36, 48, 0.24);
 }
 
-.dice-modal-panel.is-rolling .dice-result-rolling-hint {
+.dice-entry[data-entry-state="rolling"] .dice-result-rolling-hint {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2636,15 +2804,17 @@
   display: none;
 }
 
-.dice-modal-panel.is-revealed .dice-result-rolling-hint {
+.dice-entry[data-entry-state="revealed"] .dice-result-rolling-hint,
+.dice-entry[data-entry-state="pending"] .dice-result-rolling-hint {
   display: none;
 }
 
-.dice-modal-panel.is-rolling .dice-result-final {
+.dice-entry[data-entry-state="rolling"] .dice-result-final,
+.dice-entry[data-entry-state="pending"] .dice-result-final {
   display: none;
 }
 
-.dice-modal-panel.is-revealed .dice-result-final {
+.dice-entry[data-entry-state="revealed"] .dice-result-final {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2800,4 +2970,74 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ==========================================================================
+   BARRA RÁPIDA DE ATAQUE ESPECIAL + BADGES DE BÔNUS NA ABA COMBATE
+   ========================================================================== */
+
+.ataque-especial-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.ataque-especial-bar.is-active {
+  border-color: var(--color-accent-border);
+  background-color: var(--color-accent-subtle);
+}
+
+.ataque-especial-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-secondary);
+}
+
+.ataque-especial-bar.is-active .ataque-especial-label {
+  color: var(--color-accent-text);
+}
+
+.ataque-especial-pills {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.ae-pill {
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.ae-pill:hover {
+  color: var(--color-text);
+  border-color: var(--color-accent-text);
+}
+
+.ae-pill.active {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.atk-bonus-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
 }

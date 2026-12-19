@@ -12,6 +12,7 @@ import { getActiveAnimationCount, mountDiceCanvasScene } from './dice3dRenderer.
 import { escapeHtml } from './modal.js';
 
 const MAX_VISIBLE_DICE_PER_ENTRY = 16;
+const STAGE_PAUSE_MS = 420;
 
 const FOCUSABLE_SELECTOR = [
   'button:not([disabled])',
@@ -29,6 +30,24 @@ let currentState = 'closed'; // 'closed' | 'rolling' | 'revealed'
 let currentEntries = [];
 let sameTickBatchOpen = false;
 let activeScenes = [];
+let mountedSceneByIdx = new Map();
+let pendingStageTimers = [];
+
+function clearStageTimers() {
+  for (const id of pendingStageTimers) {
+    clearTimeout(id);
+  }
+  pendingStageTimers = [];
+}
+
+function scheduleStageTimer(fn, ms) {
+  const id = setTimeout(() => {
+    pendingStageTimers = pendingStageTimers.filter((t) => t !== id);
+    fn();
+  }, ms);
+  pendingStageTimers.push(id);
+  return id;
+}
 
 function prefersReducedMotion() {
   try {
@@ -60,6 +79,7 @@ function getFocusable(container) {
 }
 
 function destroyActiveScenes() {
+  clearStageTimers();
   for (const scene of activeScenes) {
     try {
       scene.destroy();
@@ -68,6 +88,7 @@ function destroyActiveScenes() {
     }
   }
   activeScenes = [];
+  mountedSceneByIdx.clear();
 }
 
 function getDieShapeKind(sides) {
@@ -126,12 +147,15 @@ function renderEntryHtml(entry, entryIdx) {
   const meta = classifyRollEntry(entry);
   const badgeHtml = getBadgeHtml(entry);
   const dtHtml = getDtBadgeHtml(entry);
-  const activeEntryTheme = currentState === 'revealed' ? meta.theme : 'default';
+  const isStagedPending = currentState === 'rolling' && currentEntries.length > 1 && entryIdx > 0;
+  const entryState = currentState === 'revealed' ? 'revealed' : isStagedPending ? 'pending' : 'rolling';
+  const activeEntryTheme = entryState === 'revealed' ? meta.theme : 'default';
 
   return `
     <section
-      class="dice-entry"
+      class="dice-entry ${isStagedPending ? 'is-pending-stage' : ''}"
       data-dice-entry="${entryIdx}"
+      data-entry-state="${entryState}"
       data-roll-kind="${meta.kind}"
       data-roll-theme="${meta.theme}"
       data-active-theme="${activeEntryTheme}"
@@ -187,47 +211,116 @@ function buildAnnouncementText(entries) {
     .join(' ');
 }
 
+function mountSingleEntryScene(entryIdx, { immediate = false, onSettled = null } = {}) {
+  if (mountedSceneByIdx.has(entryIdx)) {
+    if (immediate) {
+      try {
+        mountedSceneByIdx.get(entryIdx).skipToFinal();
+      } catch {
+        // Ignora
+      }
+    }
+    return;
+  }
+
+  const root = getOverlay();
+  const canvas = root.querySelector(`canvas[data-dice-canvas="${entryIdx}"]`);
+  const entry = currentEntries[entryIdx];
+  const dice = Array.isArray(entry?.dice) ? entry.dice.slice(0, MAX_VISIBLE_DICE_PER_ENTRY) : [];
+
+  if (!canvas || !dice.length) {
+    if (typeof onSettled === 'function') onSettled();
+    return;
+  }
+
+  const isDamageOrRitual =
+    entry.type === 'formula' || /dano|cr[ií]tico|ritual/i.test(entry.label || '');
+  const accentMode = isDamageOrRitual ? 'crimson' : 'obsidian';
+  const meta = classifyRollEntry(entry);
+  const durationScale = meta.isSpecial ? 1.0 : 0.88;
+
+  const scene = mountDiceCanvasScene(canvas, dice, {
+    immediate,
+    accentMode,
+    theme: meta.theme,
+    durationScale,
+    onAllSettled: () => {
+      if (typeof onSettled === 'function') onSettled();
+    },
+  });
+  activeScenes.push(scene);
+  mountedSceneByIdx.set(entryIdx, scene);
+}
+
+function revealSingleEntryDom(entryIdx) {
+  const root = getOverlay();
+  const entryEl = root.querySelector(`.dice-entry[data-dice-entry="${entryIdx}"]`);
+  if (!entryEl) return;
+  entryEl.classList.remove('is-pending-stage');
+  entryEl.dataset.entryState = 'revealed';
+  entryEl.dataset.activeTheme = entryEl.dataset.rollTheme || 'default';
+
+  // Se a primeira etapa revelou um Crítico ou Desastre, atualiza o clima visual do painel
+  const panel = root.querySelector('.dice-modal-panel');
+  if (panel && entryEl.dataset.activeTheme !== 'default') {
+    panel.dataset.overlayTheme = entryEl.dataset.activeTheme;
+  }
+}
+
 function mountAllCanvasScenes(immediate) {
   destroyActiveScenes();
   const root = getOverlay();
-  const canvases = Array.from(root.querySelectorAll('canvas[data-dice-canvas]'));
-  if (!canvases.length) {
+  if (!currentEntries.length) {
     if (!immediate) revealDiceOverlay();
     return;
   }
 
-  let settledCount = 0;
-  const totalScenes = canvases.length;
+  // Modo imediato (prefers-reduced-motion ou sem dados): monta tudo de uma vez
+  if (immediate) {
+    currentEntries.forEach((_, idx) => {
+      mountSingleEntryScene(idx, { immediate: true });
+    });
+    return;
+  }
 
-  canvases.forEach((canvas) => {
-    const entryIdx = Number(canvas.dataset.diceCanvas);
-    const entry = currentEntries[entryIdx];
-    const dice = Array.isArray(entry?.dice) ? entry.dice.slice(0, MAX_VISIBLE_DICE_PER_ENTRY) : [];
-    if (!dice.length) {
-      settledCount++;
-      return;
+  // Modo sequencial (ex.: Fase 1 Ataque -> pausa dramática -> Fase 2 Dano)
+  const runStage = (idx) => {
+    if (currentState !== 'rolling') return;
+    const entryEl = root.querySelector(`.dice-entry[data-dice-entry="${idx}"]`);
+    if (entryEl) {
+      if (idx > 0) {
+        entryEl.classList.remove('is-pending-stage');
+        entryEl.classList.add('is-entering-stage');
+        entryEl.dataset.entryState = 'rolling';
+        try {
+          entryEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } catch {
+          // Ignora em ambientes sem scrollIntoView
+        }
+      } else {
+        entryEl.dataset.entryState = 'rolling';
+      }
     }
 
-    const isDamageOrRitual =
-      entry.type === 'formula' || /dano|cr[ií]tico|ritual/i.test(entry.label || '');
-    const accentMode = isDamageOrRitual ? 'crimson' : 'obsidian';
-    const meta = classifyRollEntry(entry);
-    const durationScale = meta.isSpecial ? 1.0 : 0.88;
+    mountSingleEntryScene(idx, {
+      immediate: false,
+      onSettled: () => {
+        if (currentState !== 'rolling') return;
+        revealSingleEntryDom(idx);
 
-    const scene = mountDiceCanvasScene(canvas, dice, {
-      immediate,
-      accentMode,
-      theme: meta.theme,
-      durationScale,
-      onAllSettled: () => {
-        settledCount++;
-        if (settledCount >= totalScenes && currentState === 'rolling') {
+        if (idx + 1 < currentEntries.length) {
+          scheduleStageTimer(() => {
+            if (currentState !== 'rolling') return;
+            runStage(idx + 1);
+          }, STAGE_PAUSE_MS);
+        } else {
           revealDiceOverlay({ skipEffects: false });
         }
       },
     });
-    activeScenes.push(scene);
-  });
+  };
+
+  runStage(0);
 }
 
 function renderOverlayDom() {
@@ -392,17 +485,8 @@ function bindOverlayKeyboard() {
  */
 export function revealDiceOverlay({ skipEffects = true } = {}) {
   if (currentState === 'closed') return;
+  clearStageTimers();
   currentState = 'revealed';
-
-  if (skipEffects) {
-    for (const scene of activeScenes) {
-      try {
-        scene.skipToFinal();
-      } catch {
-        // Ignora
-      }
-    }
-  }
 
   const root = getOverlay();
   const panel = root.querySelector('.dice-modal-panel');
@@ -412,8 +496,27 @@ export function revealDiceOverlay({ skipEffects = true } = {}) {
     // Transição de tema ocorre EXCLUSIVAMENTE após a conclusão da rolagem
     panel.dataset.overlayTheme = resolveOverlayTheme(currentEntries);
     panel.querySelectorAll('.dice-entry').forEach((entryEl) => {
+      entryEl.classList.remove('is-pending-stage');
+      entryEl.dataset.entryState = 'revealed';
       entryEl.dataset.activeTheme = entryEl.dataset.rollTheme || 'default';
     });
+  }
+
+  // Garante que qualquer cena pendente (ex.: Fase 2 pulada antes de iniciar) seja montada no frame final
+  currentEntries.forEach((_, idx) => {
+    if (!mountedSceneByIdx.has(idx)) {
+      mountSingleEntryScene(idx, { immediate: true });
+    }
+  });
+
+  if (skipEffects) {
+    for (const scene of activeScenes) {
+      try {
+        scene.skipToFinal();
+      } catch {
+        // Ignora
+      }
+    }
   }
 
   const skipBtn = root.querySelector('[data-dice-skip]');

@@ -77,6 +77,8 @@ export function renderHabilidadesTab(container, ctx) {
 
     listEl.innerHTML = filtered
       .map((hab) => {
+        const isParanormal = hab.categoria === 'Paranormal' && hab.nome.toLowerCase() !== 'aprender ritual';
+        const hasAfinidade = Boolean(hab.afinidade);
         const bodyId = `hab-body-${escapeHtml(hab.id)}`;
         return `
         <div class="item-card" data-hab-id="${escapeHtml(hab.id)}">
@@ -88,15 +90,25 @@ export function renderHabilidadesTab(container, ctx) {
               aria-expanded="false"
               aria-controls="${bodyId}"
             >
-              <span class="item-chevron" aria-hidden="true">▼</span>
+              <span class="item-chevron" aria-hidden="true">⌄</span>
               <div>
                 <div class="item-card-title">${escapeHtml(hab.nome)}</div>
                 <div class="item-card-sub">
-                  <span>${escapeHtml(hab.categoria || 'Geral')}</span>
+                  <span>${escapeHtml(hab.categoria || 'Geral')}${hab.elemento ? ` · ${escapeHtml(hab.elemento)}` : ''}</span>
+                  ${hasAfinidade ? '<span class="badge badge-accent">Afinidade</span>' : ''}
                 </div>
               </div>
             </button>
-            <span class="badge">${hab.fonte === 'oficial' ? 'v1.3' : 'Custom'}</span>
+            <div style="display:flex; align-items:center; gap:6px">
+              ${
+                isParanormal
+                  ? `<label class="afinidade-toggle ${hasAfinidade ? 'is-active' : ''}" title="Ativar/desativar efeito de Afinidade">
+                      <input type="checkbox" data-toggle-afinidade ${hasAfinidade ? 'checked' : ''} />
+                      <span>Afinidade</span>
+                    </label>`
+                  : `<span class="badge">${hab.fonte === 'oficial' ? 'v1.3' : 'Custom'}</span>`
+              }
+            </div>
           </div>
           <div class="item-card-body" id="${bodyId}">
             <p style="margin:0; white-space:pre-line">${escapeHtml(hab.descricao || 'Sem descrição.')}</p>
@@ -122,6 +134,11 @@ export function renderHabilidadesTab(container, ctx) {
     listEl.querySelectorAll('[data-hab-id]').forEach((card) => {
       const hab = habilidades.find((h) => h.id === card.dataset.habId);
       if (!hab) return;
+
+      card.querySelector('[data-toggle-afinidade]')?.addEventListener('change', async (e) => {
+        await repository.updateHabilidade(hab.id, { afinidade: e.target.checked });
+        await refresh();
+      });
 
       card.querySelector('[data-edit-hab]')?.addEventListener('click', () => {
         openHabilidadeModal(agente.id, hab, refresh);
@@ -211,19 +228,38 @@ async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
       const searchEl = el.querySelector('#cat-hab-search');
       const listEl = el.querySelector('#cat-hab-list');
 
+const PARANORMAL_ELEMENT_CHIPS = [
+  { id: 'Todos', label: 'Todos' },
+  { id: 'Conhecimento', label: 'Conhecimento' },
+  { id: 'Energia', label: 'Energia' },
+  { id: 'Morte', label: 'Morte' },
+  { id: 'Sangue', label: 'Sangue' },
+  { id: 'Varia', label: 'Varia' },
+];
+
       const drawChips = () => {
-        const cls = CLASSES[activeCat];
-        if (!cls || !cls.trilhas?.length || sourceMode !== 'oficial') {
+        if (sourceMode !== 'oficial') {
           chipsEl.innerHTML = '';
           chipsEl.classList.add('hidden');
           return;
         }
-        chipsEl.classList.remove('hidden');
-        const chipList = [
-          { id: 'base', label: `Poderes de ${cls.nome}` },
-          ...cls.trilhas.map((t) => ({ id: t, label: t })),
-        ];
 
+        let chipList = [];
+        const cls = CLASSES[activeCat];
+        if (cls && cls.trilhas?.length) {
+          chipList = [
+            { id: 'base', label: `Poderes de ${cls.nome}` },
+            ...cls.trilhas.map((t) => ({ id: t, label: t })),
+          ];
+        } else if (activeCat === 'Paranormal') {
+          chipList = PARANORMAL_ELEMENT_CHIPS;
+        } else {
+          chipsEl.innerHTML = '';
+          chipsEl.classList.add('hidden');
+          return;
+        }
+
+        chipsEl.classList.remove('hidden');
         chipsEl.innerHTML = chipList
           .map(
             (c) =>
@@ -249,14 +285,28 @@ async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
 
         const items = pool.filter((item) => {
           const matchCat = sourceMode === 'minhas' ? true : item.categoria === activeCat;
-          const matchChip =
-            sourceMode === 'minhas' || activeChip === 'base' || !CLASSES[activeCat]
-              ? true
-              : (item.trilha || '').toLowerCase() === activeChip.toLowerCase();
+          let matchChip = true;
+          if (sourceMode === 'oficial') {
+            if (CLASSES[activeCat]) {
+              matchChip =
+                activeChip === 'base'
+                  ? !item.trilha
+                  : (item.trilha || '').toLowerCase() === activeChip.toLowerCase();
+            } else if (activeCat === 'Paranormal') {
+              matchChip =
+                activeChip === 'Todos' ||
+                item.elemento === activeChip ||
+                item.elemento === 'Varia';
+            }
+          }
           const matchQ =
-            !q || `${item.nome} ${item.subtipo || ''} ${item.descricao || ''}`.toLowerCase().includes(q);
+            !q || `${item.nome} ${item.subtipo || ''} ${item.trilha || ''} ${item.elemento || ''} ${item.descricao || ''}`.toLowerCase().includes(q);
           return matchCat && matchChip && matchQ;
         });
+
+        if (CLASSES[activeCat] && activeChip !== 'base') {
+          items.sort((a, b) => (Number(a.nex) || 0) - (Number(b.nex) || 0));
+        }
 
         if (!items.length) {
           listEl.innerHTML =
@@ -284,6 +334,7 @@ async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
                 <div style="min-width:0">
                   <div class="catalog-acc-title-line">
                     <span class="catalog-acc-title">${escapeHtml(item.nome)}</span>
+                    ${item.nex ? `<span class="badge badge-accent">NEX ${item.nex}%</span>` : ''}
                     ${item.subtipo ? `<span class="catalog-acc-sub">${escapeHtml(item.subtipo)}</span>` : ''}
                   </div>
                 </div>
@@ -321,6 +372,9 @@ async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
                   nome: chosen.nome,
                   fonte: sourceMode === 'oficial' ? 'oficial' : 'custom',
                   categoria: chosen.categoria || 'Geral',
+                  elemento: chosen.elemento || '',
+                  trilha: chosen.trilha || '',
+                  afinidade: false,
                   descricao: chosen.descricao || '',
                   imagem_url: '',
                 });
@@ -350,7 +404,7 @@ async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
       el.querySelectorAll('[data-hab-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           activeCat = btn.dataset.habTab;
-          activeChip = 'base';
+          activeChip = activeCat === 'Paranormal' ? 'Todos' : 'base';
           el.querySelectorAll('[data-hab-tab]').forEach((b) => {
             b.classList.toggle('active', b === btn);
             b.setAttribute('aria-selected', String(b === btn));

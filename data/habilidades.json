@@ -95,28 +95,659 @@
     "descricao": "Símbolos marcados em sua pele reduzem em –1 PE o custo de rituais de alcance pessoal que tenham você como alvo."
   },
   {
-    "nome": "Afortunado",
+    "nome": "A Favorita",
+    "categoria": "Combatente",
+    "trilha": "Aniquilador",
+    "nex": 10,
+    "subtipo": "Aniquilador · NEX 10%",
+    "descricao": "Escolha uma arma para ser sua favorita, como katana ou fuzil de assalto. A categoria da arma escolhida é reduzida em I."
+  },
+  {
+    "nome": "Técnica Secreta",
+    "categoria": "Combatente",
+    "trilha": "Aniquilador",
+    "nex": 40,
+    "subtipo": "Aniquilador · NEX 40%",
+    "descricao": "A categoria da arma favorita passa a ser reduzida em II. Quando faz um ataque com ela, você pode gastar 2 PE para executar um dos efeitos abaixo como parte do ataque. Você pode adicionar mais efeitos gastando +2 PE por efeito adicional. b Amplo. O ataque pode atingir um alvo adicional em seu alcance e adjacente ao original (use o mesmo teste de ataque para ambos). b Destruidor. Aumenta o multiplicador de crítico da arma em +1."
+  },
+  {
+    "nome": "Técnica Sublime",
+    "categoria": "Combatente",
+    "trilha": "Aniquilador",
+    "nex": 65,
+    "subtipo": "Aniquilador · NEX 65%",
+    "descricao": "Você adiciona os seguintes efeitos à lista de sua Técnica Secreta: b Letal. Aumenta a margem de ameaça em +2. Você pode escolher este efeito duas vezes para aumentar a margem de ameaça em +5. b Perfurante. Ignora até 5 pontos de resistência a dano de qualquer tipo do alvo."
+  },
+  {
+    "nome": "Máquina de Matar",
+    "categoria": "Combatente",
+    "trilha": "Aniquilador",
+    "nex": 99,
+    "subtipo": "Aniquilador · NEX 99%",
+    "descricao": "A categoria da arma favorita passa a ser reduzida em III, ela recebe +2 na margem de ameaça e seu dano aumenta em um dado do mesmo tipo."
+  },
+  {
+    "nome": "Inspirar Confiança",
+    "categoria": "Combatente",
+    "trilha": "Comandante de Campo",
+    "nex": 10,
+    "subtipo": "Comandante de Campo · NEX 10%",
+    "descricao": "Sua liderança inspira seus aliados. Você pode gastar uma reação e 2 PE para fazer um aliado em alcance curto rolar novamente um teste recém realizado."
+  },
+  {
+    "nome": "Estrategista",
+    "categoria": "Combatente",
+    "trilha": "Comandante de Campo",
+    "nex": 40,
+    "subtipo": "Comandante de Campo · NEX 40%",
+    "descricao": "Você pode direcionar aliados em alcance curto. Gaste uma ação padrão e 1 PE por aliado que quiser direcionar (limitado pelo seu Intelecto). No próximo turno dos aliados afetados, eles ganham uma ação de movimento adicional."
+  },
+  {
+    "nome": "Brecha na Guarda",
+    "categoria": "Combatente",
+    "trilha": "Comandante de Campo",
+    "nex": 65,
+    "subtipo": "Comandante de Campo · NEX 65%",
+    "descricao": "Uma vez por rodada, quando um aliado causar dano em um inimigo que esteja em seu alcance curto, você pode gastar uma reação e 2 PE para que você ou outro aliado em alcance curto faça um ataque adicional contra o mesmo inimigo. Além disso, o alcance de inspirar confiança e estrategista aumenta para médio."
+  },
+  {
+    "nome": "Oficial Comandante",
+    "categoria": "Combatente",
+    "trilha": "Comandante de Campo",
+    "nex": 99,
+    "subtipo": "Comandante de Campo · NEX 99%",
+    "descricao": "Você pode gastar uma ação padrão e 5 PE para que cada aliado que você possa ver em alcance médio receba uma ação padrão adicional no próximo turno dele."
+  },
+  {
+    "nome": "Técnica Letal",
+    "categoria": "Combatente",
+    "trilha": "Guerreiro",
+    "nex": 10,
+    "subtipo": "Guerreiro · NEX 10%",
+    "descricao": "Você recebe um aumento de +2 na margem de ameaça com todos os seus ataques corpo a corpo."
+  },
+  {
+    "nome": "Revidar",
+    "categoria": "Combatente",
+    "trilha": "Guerreiro",
+    "nex": 40,
+    "subtipo": "Guerreiro · NEX 40%",
+    "descricao": "Sempre que bloquear um ataque, você pode gastar uma reação e 2 PE para fazer um ataque corpo a corpo no inimigo que o atacou."
+  },
+  {
+    "nome": "Força Opressora",
+    "categoria": "Combatente",
+    "trilha": "Guerreiro",
+    "nex": 65,
+    "subtipo": "Guerreiro · NEX 65%",
+    "descricao": "Quando acerta um ataque corpo a corpo, você pode gastar 1 PE para realizar uma manobra derrubar ou empurrar contra o alvo do ataque como ação livre. Se escolher empurrar, recebe um bônus de +5 para cada 10 pontos de dano que causou no alvo. Se escolher derrubar e vencer no teste oposto, você pode gastar 1 PE para fazer um ataque adicional contra o alvo caído."
+  },
+  {
+    "nome": "Potência Máxima",
+    "categoria": "Combatente",
+    "trilha": "Guerreiro",
+    "nex": 99,
+    "subtipo": "Guerreiro · NEX 99%",
+    "descricao": "Quando usa seu Ataque Especial com armas corpo a corpo, todos os bônus numéricos são dobrados. Por exemplo, se usar 5 PE para receber +5 no ataque e +15 no dano, você recebe +10 no ataque e +30 no dano."
+  },
+  {
+    "nome": "Iniciativa Aprimorada",
+    "categoria": "Combatente",
+    "trilha": "Operações Especiais",
+    "nex": 10,
+    "subtipo": "Operações Especiais · NEX 10%",
+    "descricao": "Você recebe +5 em Iniciativa e uma ação de movimento adicional na primeira rodada."
+  },
+  {
+    "nome": "Ataque Extra",
+    "categoria": "Combatente",
+    "trilha": "Operações Especiais",
+    "nex": 40,
+    "subtipo": "Operações Especiais · NEX 40%",
+    "descricao": "Uma vez por rodada, quando faz um ataque, você pode gastar 2 PE para fazer um ataque adicional."
+  },
+  {
+    "nome": "Surto de Adrenalina",
+    "categoria": "Combatente",
+    "trilha": "Operações Especiais",
+    "nex": 65,
+    "subtipo": "Operações Especiais · NEX 65%",
+    "descricao": "Uma vez por rodada, você pode gastar 5 PE para realizar uma ação padrão ou de movimento adicional."
+  },
+  {
+    "nome": "Sempre Alerta",
+    "categoria": "Combatente",
+    "trilha": "Operações Especiais",
+    "nex": 99,
+    "subtipo": "Operações Especiais · NEX 99%",
+    "descricao": "Você recebe uma ação padrão adicional no início de cada cena de combate."
+  },
+  {
+    "nome": "Casca Grossa",
+    "categoria": "Combatente",
+    "trilha": "Tropa de Choque",
+    "nex": 10,
+    "subtipo": "Tropa de Choque · NEX 10%",
+    "descricao": "Você recebe +1 PV para cada 5% de NEX e, quando faz um bloqueio, soma seu Vigor na resistência a dano recebida."
+  },
+  {
+    "nome": "Cai Dentro",
+    "categoria": "Combatente",
+    "trilha": "Tropa de Choque",
+    "nex": 40,
+    "subtipo": "Tropa de Choque · NEX 40%",
+    "descricao": "Sempre que um oponente em alcance curto ataca um de seus aliados, você pode gastar uma reação e 1 PE para fazer com que esse oponente faça um teste de Vontade (DT Vig). Se falhar, o oponente deve atacar você em vez de seu aliado. Este poder só funciona se você puder ser efetivamente atacado e estiver no alcance do ataque (por exemplo, adjacente a um oponente atacando em corpo a corpo ou dentro do alcance de uma arma de ataque à distância). Um oponente que passe no teste de Vontade não pode ser afetado por seu poder Cai Dentro até o final da cena."
+  },
+  {
+    "nome": "Duro de Matar",
+    "categoria": "Combatente",
+    "trilha": "Tropa de Choque",
+    "nex": 65,
+    "subtipo": "Tropa de Choque · NEX 65%",
+    "descricao": "Ao sofrer dano não paranormal, você pode gastar uma reação e 2 PE para reduzir esse dano à metade. Em NEX 85%, você pode usar esta habilidade para reduzir dano paranormal."
+  },
+  {
+    "nome": "Inquebrável",
+    "categoria": "Combatente",
+    "trilha": "Tropa de Choque",
+    "nex": 99,
+    "subtipo": "Tropa de Choque · NEX 99%",
+    "descricao": "Enquanto estiver machucado, você recebe +5 na Defesa e resistência a dano 5. Enquanto estiver morrendo, em vez do normal, você não fica indefeso e ainda pode realizar ações. Você ainda segue as regras de morte normalmente."
+  },
+  {
+    "nome": "Mira de Elite",
+    "categoria": "Especialista",
+    "trilha": "Atirador de Elite",
+    "nex": 10,
+    "subtipo": "Atirador de Elite · NEX 10%",
+    "descricao": "Você recebe proficiência com armas de fogo que usam balas longas e soma seu Intelecto em rolagens de dano com essas armas."
+  },
+  {
+    "nome": "Disparo Letal",
+    "categoria": "Especialista",
+    "trilha": "Atirador de Elite",
+    "nex": 40,
+    "subtipo": "Atirador de Elite · NEX 40%",
+    "descricao": "Quando faz a ação mirar você pode gastar 1 PE para aumentar em +2 a margem de ameaça do próximo ataque que fizer até o final de seu próximo turno."
+  },
+  {
+    "nome": "Disparo Impactante",
+    "categoria": "Especialista",
+    "trilha": "Atirador de Elite",
+    "nex": 65,
+    "subtipo": "Atirador de Elite · NEX 65%",
+    "descricao": "Quando ataca com uma arma de fogo, você pode gastar 2 PE e, em vez de causar dano, fazer uma manobra entre derrubar, desarmar, empurrar ou quebrar."
+  },
+  {
+    "nome": "Atirar para Matar",
+    "categoria": "Especialista",
+    "trilha": "Atirador de Elite",
+    "nex": 99,
+    "subtipo": "Atirador de Elite · NEX 99%",
+    "descricao": "Quando faz um acerto crítico com uma arma de fogo, você causa dano máximo, sem precisar rolar dados."
+  },
+  {
+    "nome": "Ataque Furtivo",
+    "categoria": "Especialista",
+    "trilha": "Infiltrador",
+    "nex": 10,
+    "subtipo": "Infiltrador · NEX 10%",
+    "descricao": "Você sabe atingir os pontos vitais de um inimigo distraído. Uma vez por rodada, quando atinge um alvo desprevenido com um ataque corpo a corpo ou em alcance curto, ou um alvo que você esteja flanqueando, você pode gastar 1 PE para causar +1d6 pontos de dano do mesmo tipo da arma. Em NEX 40% o dano adicional aumenta para +2d6, em NEX 65% aumenta para +3d6 e em NEX 99% aumenta para +4d6."
+  },
+  {
+    "nome": "Gatuno",
+    "categoria": "Especialista",
+    "trilha": "Infiltrador",
+    "nex": 40,
+    "subtipo": "Infiltrador · NEX 40%",
+    "descricao": "Você recebe +5 em Atletismo e Crime e pode percorrer seu deslocamento normal quando se esconder sem penalidade (veja a perícia Furtividade)."
+  },
+  {
+    "nome": "Assassinar",
+    "categoria": "Especialista",
+    "trilha": "Infiltrador",
+    "nex": 65,
+    "subtipo": "Infiltrador · NEX 65%",
+    "descricao": "Você pode gastar uma ação de movimento e 3 PE para analisar um alvo em alcance curto. Até o fim de seu próximo turno, seu primeiro Ataque Furtivo que causar dano a ele tem seus dados de dano extras dessa habilidade dobrados. Além disso, se sofrer dano de seu ataque, o alvo fica inconsciente ou morrendo, à sua escolha (Fortitude DT Agi evita)."
+  },
+  {
+    "nome": "Sombra Fugaz",
+    "categoria": "Especialista",
+    "trilha": "Infiltrador",
+    "nex": 99,
+    "subtipo": "Infiltrador · NEX 99%",
+    "descricao": "Quando faz um teste de Furtividade após atacar ou fazer outra ação chamativa, você pode gastar 3 PE para não sofrer a penalidade de –OOO no teste."
+  },
+  {
+    "nome": "Paramédico",
+    "categoria": "Especialista",
+    "trilha": "Médico de Campo",
+    "nex": 10,
+    "subtipo": "Médico de Campo · NEX 10%",
+    "descricao": "Você pode usar uma ação padrão e 2 PE para curar 2d10 pontos de vida de si mesmo ou de um aliado adjacente. Você pode curar +1d10 PV respectivamente em NEX 40%, 65% e 99%, gastando +1 PE por dado adicional de cura."
+  },
+  {
+    "nome": "Equipe de Trauma",
+    "categoria": "Especialista",
+    "trilha": "Médico de Campo",
+    "nex": 40,
+    "subtipo": "Médico de Campo · NEX 40%",
+    "descricao": "Você pode usar uma ação padrão e 2 PE para remover uma condição negativa (exceto morrendo) de um aliado adjacente."
+  },
+  {
+    "nome": "Resgate",
+    "categoria": "Especialista",
+    "trilha": "Médico de Campo",
+    "nex": 65,
+    "subtipo": "Médico de Campo · NEX 65%",
+    "descricao": "Uma vez por rodada, se estiver em alcance curto de um aliado machucado ou morrendo, você pode se aproximar do aliado com uma ação livre (desde que seja capaz de fazê-lo usando seu deslocamento normal). Além disso, sempre que curar PV ou remover condições do aliado, você e o aliado recebem +5 na Defesa até o início de seu próximo turno. Por fim, para você, o total de espaços ocupados por carregar um personagem é reduzido pela metade."
+  },
+  {
+    "nome": "Reanimação",
+    "categoria": "Especialista",
+    "trilha": "Médico de Campo",
+    "nex": 99,
+    "subtipo": "Médico de Campo · NEX 99%",
+    "descricao": "Uma vez por cena, você pode gastar uma ação completa e 10 PE para trazer de volta à vida um personagem que tenha morrido na mesma cena (exceto morte por dano massivo)."
+  },
+  {
+    "nome": "Eloquência",
+    "categoria": "Especialista",
+    "trilha": "Negociador",
+    "nex": 10,
+    "subtipo": "Negociador · NEX 10%",
+    "descricao": "Você pode usar uma ação completa e 1 PE por alvo em alcance curto para afetar outras pessoas com sua fala. Faça um teste de Diplomacia, Enganação ou Intimidação contra a Vontade dos alvos. Se você vencer, os alvos ficam fascinados enquanto você se concentrar (uma ação padrão por rodada). Um alvo hostil ou que esteja envolvido em combate recebe +5 em seu teste de resistência e tem direito a um novo teste por rodada, sempre que você se concentrar. Uma pessoa que passar no teste fica imune a este efeito por um dia."
+  },
+  {
+    "nome": "Discurso Motivador",
+    "categoria": "Especialista",
+    "trilha": "Negociador",
+    "nex": 40,
+    "subtipo": "Negociador · NEX 40%",
+    "descricao": "Você pode gastar uma ação padrão e 4 PE para inspirar seus aliados com suas palavras. Você e todos os seus aliados em alcance curto ganham +O em testes de perícia até o fim da cena. A partir de NEX 65%, você pode gastar 8 PE para fornecer um bônus total de +OO."
+  },
+  {
+    "nome": "Eu Conheço um Cara",
+    "categoria": "Especialista",
+    "trilha": "Negociador",
+    "nex": 65,
+    "subtipo": "Negociador · NEX 65%",
+    "descricao": "Uma vez por missão, você pode ativar sua rede de contatos para pedir um favor, como por exemplo trocar todo o equipamento do seu grupo (como se tivesse uma segunda fase de preparação de missão), conseguir um local de descanso ou mesmo ser resgatado de uma cena. O mestre tem a palavra final de quando é possível usar essa habilidade e quais favores podem ser obtidos."
+  },
+  {
+    "nome": "Truque de Mestre",
+    "categoria": "Especialista",
+    "trilha": "Negociador",
+    "nex": 99,
+    "subtipo": "Negociador · NEX 99%",
+    "descricao": "Acostumado a uma vida de fingimento e manipulação, você pode gastar 5 PE para simular o efeito de qualquer habilidade que você tenha visto um de seus aliados usar durante a cena. Você ignora os pré-requisitos da habilidade, mas ainda precisa pagar todos os seus custos, incluindo ações, PE e materiais, e ela usa os seus parâmetros de jogo, como se você estivesse usando a habilidade em questão."
+  },
+  {
+    "nome": "Inventário Otimizado",
+    "categoria": "Especialista",
+    "trilha": "Técnico",
+    "nex": 10,
+    "subtipo": "Técnico · NEX 10%",
+    "descricao": "Você soma seu Intelecto à sua Força para calcular sua capacidade de carga. Por exemplo, se você tem Força 1 e Intelecto 3, seu inventário tem 20 espaços."
+  },
+  {
+    "nome": "Remendão",
+    "categoria": "Especialista",
+    "trilha": "Técnico",
+    "nex": 40,
+    "subtipo": "Técnico · NEX 40%",
+    "descricao": "Você pode gastar uma ação completa e 1 PE para remover a condição quebrado de um equipamento adjacente até o final da cena. Além disso, qualquer equipamento geral tem sua categoria reduzida em I para você."
+  },
+  {
+    "nome": "Improvisar",
+    "categoria": "Especialista",
+    "trilha": "Técnico",
+    "nex": 65,
+    "subtipo": "Técnico · NEX 65%",
+    "descricao": "Você pode improvisar equipamentos com materiais ao seu redor. Escolha um equipamento geral e gaste uma ação completa e 2 PE, mais 2 PE por categoria do item escolhido. Você cria uma versão funcional do equipamento, que segue suas regras de espaço e categoria como normal. Ao final da cena, seu equipamento improvisado se torna inútil."
+  },
+  {
+    "nome": "Preparado para Tudo",
+    "categoria": "Especialista",
+    "trilha": "Técnico",
+    "nex": 99,
+    "subtipo": "Técnico · NEX 99%",
+    "descricao": "Você sempre tem o que precisa para qualquer situação. Sempre que precisar de um item qualquer (exceto armas), pode gastar uma ação de movimento e 3 PE por categoria do item para lembrar que colocou ele no fundo da bolsa! Depois de encontrado, o item segue normalmente as regras de inventário."
+  },
+  {
+    "nome": "Ampliar Ritual",
+    "categoria": "Ocultista",
+    "trilha": "Conduíte",
+    "nex": 10,
+    "subtipo": "Conduíte · NEX 10%",
+    "descricao": "Quando lança um ritual, você pode gastar +2 PE para aumentar seu alcance em um passo (de curto para médio, de médio para longo ou de longo para extremo) ou dobrar sua área de efeito."
+  },
+  {
+    "nome": "Acelerar Ritual",
+    "categoria": "Ocultista",
+    "trilha": "Conduíte",
+    "nex": 40,
+    "subtipo": "Conduíte · NEX 40%",
+    "descricao": "Uma vez por rodada, você pode aumentar o custo de um ritual em 4 PE para conjurá-lo como uma ação livre."
+  },
+  {
+    "nome": "Anular Ritual",
+    "categoria": "Ocultista",
+    "trilha": "Conduíte",
+    "nex": 65,
+    "subtipo": "Conduíte · NEX 65%",
+    "descricao": "Quando for alvo de um ritual, você pode gastar uma quantidade de PE igual ao custo pago por esse ritual e fazer um teste oposto de Ocultismo contra o conjurador. Se vencer, você anula o ritual, cancelando todos os seus efeitos."
+  },
+  {
+    "nome": "Canalizar o Medo",
+    "categoria": "Ocultista",
+    "trilha": "Conduíte",
+    "nex": 99,
+    "subtipo": "Conduíte · NEX 99%",
+    "descricao": "Você aprende o ritual Canalizar o Medo."
+  },
+  {
+    "nome": "Poder do Flagelo",
+    "categoria": "Ocultista",
+    "trilha": "Flagelador",
+    "nex": 10,
+    "subtipo": "Flagelador · NEX 10%",
+    "descricao": "Ao conjurar um ritual, você pode gastar seus próprios pontos de vida para pagar o custo em pontos de esforço, à taxa de 2 PV por PE pago. Pontos de vida gastos dessa forma só podem ser recuperados com descanso."
+  },
+  {
+    "nome": "Abraçar a Dor",
+    "categoria": "Ocultista",
+    "trilha": "Flagelador",
+    "nex": 40,
+    "subtipo": "Flagelador · NEX 40%",
+    "descricao": "Sempre que sofrer dano não paranormal, você pode gastar uma reação e 2 PE para reduzir esse dano à metade."
+  },
+  {
+    "nome": "Absorver Agonia",
+    "categoria": "Ocultista",
+    "trilha": "Flagelador",
+    "nex": 65,
+    "subtipo": "Flagelador · NEX 65%",
+    "descricao": "Sempre que reduz um ou mais inimigos a 0 PV com um ritual, você recebe uma quantidade de PE temporários igual ao círculo do ritual utilizado. Por exemplo, se ativar esse poder com um ritual de 2º círculo, receberá 2 PE."
+  },
+  {
+    "nome": "Medo Tangível",
+    "categoria": "Ocultista",
+    "trilha": "Flagelador",
+    "nex": 99,
+    "subtipo": "Flagelador · NEX 99%",
+    "descricao": "Você aprende o ritual Medo Tangível."
+  },
+  {
+    "nome": "Saber Ampliado",
+    "categoria": "Ocultista",
+    "trilha": "Graduado",
+    "nex": 10,
+    "subtipo": "Graduado · NEX 10%",
+    "descricao": "Você aprende um ritual de 1º círculo. Toda vez que ganha acesso a um novo círculo, aprende um ritual adicional daquele círculo. Esses rituais não contam no seu limite de rituais."
+  },
+  {
+    "nome": "Grimório Ritualístico",
+    "categoria": "Ocultista",
+    "trilha": "Graduado",
+    "nex": 40,
+    "subtipo": "Graduado · NEX 40%",
+    "descricao": "Você cria um grimório especial, que armazena rituais que sua mente não seria capaz de guardar. Você aprende uma quantidade de rituais de 1º ou 2º círculos igual ao seu Intelecto. Quando ganha acesso a um novo círculo, pode incluir um novo ritual desse círculo em seu grimório. Esses rituais não contam em seu limite de rituais conhecidos. Para conjurar um ritual armazenado em seu grimório, você precisa antes empunhar o grimório e gastar uma ação completa o folheando para relembrar o ritual. O grimório ocupa 1 espaço em seu inventário. Se perdê-lo, você pode replicá-lo com duas ações de interlúdio."
+  },
+  {
+    "nome": "Rituais Eficientes",
+    "categoria": "Ocultista",
+    "trilha": "Graduado",
+    "nex": 65,
+    "subtipo": "Graduado · NEX 65%",
+    "descricao": "A DT para resistir a todos os seus rituais aumenta em +5."
+  },
+  {
+    "nome": "Conhecendo o Medo",
+    "categoria": "Ocultista",
+    "trilha": "Graduado",
+    "nex": 99,
+    "subtipo": "Graduado · NEX 99%",
+    "descricao": "Você aprende o ritual Conhecendo o Medo."
+  },
+  {
+    "nome": "Mente Sã",
+    "categoria": "Ocultista",
+    "trilha": "Intuitivo",
+    "nex": 10,
+    "subtipo": "Intuitivo · NEX 10%",
+    "descricao": "Você compreende melhor as entidades do Outro Lado, e passa a ser menos abalado por seus efeitos. Você recebe resistência paranormal +5 (+5 em testes de resistência contra efeitos paranormais)."
+  },
+  {
+    "nome": "Presença Poderosa",
+    "categoria": "Ocultista",
+    "trilha": "Intuitivo",
+    "nex": 40,
+    "subtipo": "Intuitivo · NEX 40%",
+    "descricao": "Sua resiliência mental faz com que você possa extrair mais do Outro Lado. Você adiciona sua Presença ao seu limite de PE por turno, mas apenas para conjurar rituais (não para DT)."
+  },
+  {
+    "nome": "Inabalável",
+    "categoria": "Ocultista",
+    "trilha": "Intuitivo",
+    "nex": 65,
+    "subtipo": "Intuitivo · NEX 65%",
+    "descricao": "Você recebe resistência a dano mental e paranormal 10. Além disso, quando é alvo de um efeito paranormal que permite um teste de Vontade para reduzir o dano à metade, você não sofre dano algum se passar."
+  },
+  {
+    "nome": "Presença do Medo",
+    "categoria": "Ocultista",
+    "trilha": "Intuitivo",
+    "nex": 99,
+    "subtipo": "Intuitivo · NEX 99%",
+    "descricao": "Você aprende o ritual Presença do Medo."
+  },
+  {
+    "nome": "Lâmina Maldita",
+    "categoria": "Ocultista",
+    "trilha": "Lâmina Paranormal",
+    "nex": 10,
+    "subtipo": "Lâmina Paranormal · NEX 10%",
+    "descricao": "Você aprende o ritual Amaldiçoar Arma. Se já o conhece, pode gastar +1 PE quando o lança para reduzir seu tempo de conjuração para movimento. Além disso, quando conjura esse ritual, você pode usar Ocultismo, em vez de Luta ou Pontaria, para testes de ataque com a arma amaldiçoada."
+  },
+  {
+    "nome": "Gladiador Paranormal",
+    "categoria": "Ocultista",
+    "trilha": "Lâmina Paranormal",
+    "nex": 40,
+    "subtipo": "Lâmina Paranormal · NEX 40%",
+    "descricao": "Sempre que acerta um ataque corpo a corpo em um inimigo, você recebe 2 PE temporários. Você pode ganhar um máximo de PE temporários por cena igual ao seu limite de PE. PE temporários desaparecem no final da cena."
+  },
+  {
+    "nome": "Conjuração Marcial",
+    "categoria": "Ocultista",
+    "trilha": "Lâmina Paranormal",
+    "nex": 65,
+    "subtipo": "Lâmina Paranormal · NEX 65%",
+    "descricao": "Uma vez por rodada, quando você lança um ritual com execução de uma ação padrão, pode gastar 2 PE para fazer um ataque corpo a corpo como uma ação livre."
+  },
+  {
+    "nome": "Lâmina do Medo",
+    "categoria": "Ocultista",
+    "trilha": "Lâmina Paranormal",
+    "nex": 99,
+    "subtipo": "Lâmina Paranormal · NEX 99%",
+    "descricao": "Você aprende o ritual Lâmina do Medo."
+  },
+  {
+    "nome": "Aprender Ritual",
     "categoria": "Paranormal",
-    "descricao": "Energia. Uma vez por rolagem, você pode rolar novamente um resultado 1 em qualquer dado que não seja d20."
+    "elemento": "Varia",
+    "subtipo": "Varia",
+    "temAfinidade": false,
+    "descricao": "Através de uma conexão com as memórias de ocultistas do passado e os segredos das entidades, você aprende e pode conjurar um ritual de 1º círculo à sua escolha. Além disso, pode substituir um ritual que já conhece por outro. A partir de 45% de NEX aprende até 2º círculo e, a partir de 75% de NEX, até 3º círculo. Pode escolher este poder várias vezes (sujeito ao limite de rituais conhecidos). Conta como um poder do elemento do ritual escolhido."
+  },
+  {
+    "nome": "Resistir a <Elemento>",
+    "categoria": "Paranormal",
+    "elemento": "Varia",
+    "subtipo": "Varia",
+    "temAfinidade": true,
+    "descricao": "Escolha entre Conhecimento, Energia, Morte ou Sangue. Você recebe resistência 10 contra esse elemento. Este poder conta como um poder do elemento escolhido.\n\nAfinidade: aumenta a resistência para 20."
   },
   {
     "nome": "Expansão de Conhecimento",
     "categoria": "Paranormal",
-    "descricao": "Conhecimento. Você aprende um poder de classe que não pertença à sua classe (caso o poder possua pré-requisitos, precisa preenchê-los). Pré-requisito: Conhecimento 1."
+    "elemento": "Conhecimento",
+    "subtipo": "Conhecimento · Pré-req: Conhecimento 1",
+    "temAfinidade": true,
+    "descricao": "Você se conecta com o Conhecimento do Outro Lado, rompendo os limites de sua compreensão. Você aprende um poder de classe que não pertença à sua classe (caso o poder possua pré-requisitos, precisa preenchê-los). Pré-requisito: Conhecimento 1.\n\nAfinidade: você aprende um segundo poder de classe que não pertença à sua classe."
+  },
+  {
+    "nome": "Percepção Paranormal",
+    "categoria": "Paranormal",
+    "elemento": "Conhecimento",
+    "subtipo": "Conhecimento",
+    "temAfinidade": true,
+    "descricao": "O Conhecimento sussurra em sua mente. Em cenas de investigação, sempre que fizer um teste para procurar pistas, você pode rolar novamente um dado com resultado menor que 10. Você deve aceitar a segunda rolagem, mesmo que seja menor que a primeira.\n\nAfinidade: você pode rolar novamente até dois dados com resultado menor que 10."
+  },
+  {
+    "nome": "Precognição",
+    "categoria": "Paranormal",
+    "elemento": "Conhecimento",
+    "subtipo": "Conhecimento · Pré-req: Conhecimento 1",
+    "temAfinidade": true,
+    "descricao": "Você possui um 'sexto sentido' que o avisa do perigo antes que ele aconteça. Você recebe +2 em Defesa e em testes de resistência. Pré-requisito: Conhecimento 1.\n\nAfinidade: você fica imune à condição desprevenido."
+  },
+  {
+    "nome": "Sensitivo",
+    "categoria": "Paranormal",
+    "elemento": "Conhecimento",
+    "subtipo": "Conhecimento",
+    "temAfinidade": true,
+    "descricao": "Você consegue sentir as emoções e intenções de outros seres, como medo, raiva ou malícia, recebendo +5 em testes de Diplomacia, Intimidação e Intuição.\n\nAfinidade: quando você faz um teste oposto usando uma dessas perícias, o oponente sofre –1d20."
+  },
+  {
+    "nome": "Visão do Oculto",
+    "categoria": "Paranormal",
+    "elemento": "Conhecimento",
+    "subtipo": "Conhecimento",
+    "temAfinidade": true,
+    "descricao": "Você não enxerga mais pelos olhos, mas sim pela percepção do Conhecimento em sua mente. Você recebe +5 em testes de Percepção e enxerga no escuro.\n\nAfinidade: você ignora camuflagem."
+  },
+  {
+    "nome": "Afortunado",
+    "categoria": "Paranormal",
+    "elemento": "Energia",
+    "subtipo": "Energia",
+    "temAfinidade": true,
+    "descricao": "A Energia considera resultados medíocres entediantes. Uma vez por rolagem, você pode rolar novamente um resultado 1 em qualquer dado que não seja d20.\n\nAfinidade: além disso, uma vez por teste, você pode rolar novamente um resultado 1 em d20."
+  },
+  {
+    "nome": "Campo Protetor",
+    "categoria": "Paranormal",
+    "elemento": "Energia",
+    "subtipo": "Energia · Pré-req: Energia 1",
+    "temAfinidade": true,
+    "descricao": "Você consegue gerar um campo de Energia que o protege de perigos. Quando usa a ação esquiva, você pode gastar 1 PE para receber +5 em Defesa. Pré-requisito: Energia 1.\n\nAfinidade: quando usa este poder, você também recebe +5 em Reflexos e, até o início de seu próximo turno, se passar em um teste de Reflexos que reduziria o dano à metade, em vez disso não sofre nenhum dano."
+  },
+  {
+    "nome": "Causalidade Fortuita",
+    "categoria": "Paranormal",
+    "elemento": "Energia",
+    "subtipo": "Energia",
+    "temAfinidade": true,
+    "descricao": "A Energia o conduz rumo a descobertas. Em cenas de investigação, a DT para procurar pistas diminui em –5 para você até você encontrar uma pista.\n\nAfinidade: a DT para procurar pistas sempre diminui em –5 para você."
+  },
+  {
+    "nome": "Golpe de Sorte",
+    "categoria": "Paranormal",
+    "elemento": "Energia",
+    "subtipo": "Energia · Pré-req: Energia 1",
+    "temAfinidade": true,
+    "descricao": "Seus ataques recebem +1 na margem de ameaça. Pré-requisito: Energia 1.\n\nAfinidade: seus ataques recebem +1 no multiplicador de crítico."
+  },
+  {
+    "nome": "Manipular Entropia",
+    "categoria": "Paranormal",
+    "elemento": "Energia",
+    "subtipo": "Energia · Pré-req: Energia 1",
+    "temAfinidade": true,
+    "descricao": "Nada diverte mais a Energia do que a possibilidade de um desastre ainda maior. Quando outro ser em alcance curto faz um teste de perícia, você pode gastar 2 PE para fazê-lo rolar novamente um dos dados desse teste. Pré-requisito: Energia 1.\n\nAfinidade: o alvo rola novamente todos os dados que você escolher."
+  },
+  {
+    "nome": "Encarar a Morte",
+    "categoria": "Paranormal",
+    "elemento": "Morte",
+    "subtipo": "Morte",
+    "temAfinidade": true,
+    "descricao": "Sua conexão com a Morte faz com que você não hesite em situações de perigo. Durante cenas de ação, seu limite de gasto de PE aumenta em +1 (isso não afeta a DT de seus efeitos).\n\nAfinidade: durante cenas de ação, seu limite de gasto de PE aumenta em +2 (para um total de +3)."
+  },
+  {
+    "nome": "Escapar da Morte",
+    "categoria": "Paranormal",
+    "elemento": "Morte",
+    "subtipo": "Morte · Pré-req: Morte 1",
+    "temAfinidade": true,
+    "descricao": "A Morte tem um interesse especial em sua caminhada. Uma vez por cena, quando receber dano que o deixaria com 0 PV, você fica com 1 PV. Não funciona em caso de dano massivo. Pré-requisito: Morte 1.\n\nAfinidade: em vez do normal, você evita completamente o dano. Em caso de dano massivo, você fica com 1 PV."
   },
   {
     "nome": "Potencial Aprimorado",
     "categoria": "Paranormal",
-    "descricao": "Morte. Você recebe +1 ponto de esforço adicional por NEX (retroativo e futuro)."
+    "elemento": "Morte",
+    "subtipo": "Morte",
+    "temAfinidade": true,
+    "descricao": "A Morte lhe concede potencial latente de momentos roubados de outro lugar. Você recebe +1 ponto de esforço por NEX (retroativo e futuro).\n\nAfinidade: você recebe +1 PE adicional por NEX (para um total de +2 PE por NEX)."
   },
   {
-    "nome": "Sangue de Ferro",
+    "nome": "Potencial Reaproveitado",
     "categoria": "Paranormal",
-    "descricao": "Sangue. Você recebe +2 pontos de vida adicionais por NEX (retroativo e futuro)."
+    "elemento": "Morte",
+    "subtipo": "Morte",
+    "temAfinidade": true,
+    "descricao": "Você absorve os momentos desperdiçados de outros seres. Uma vez por rodada, quando passa num teste de resistência, você ganha 2 PE temporários cumulativos. Os pontos desaparecem no final da cena.\n\nAfinidade: você ganha 3 PE temporários, em vez de 2."
   },
   {
     "nome": "Surto Temporal",
     "categoria": "Paranormal",
-    "descricao": "Morte. Uma vez por cena, durante seu turno, você pode gastar 3 PE para realizar uma ação padrão adicional. Pré-requisito: Morte 2."
+    "elemento": "Morte",
+    "subtipo": "Morte · Pré-req: Morte 2",
+    "temAfinidade": true,
+    "descricao": "A sua percepção temporal se torna distorcida e espiralizada. Uma vez por cena, durante seu turno, você pode gastar 3 PE para realizar uma ação padrão adicional. Pré-requisito: Morte 2.\n\nAfinidade: em vez de uma vez por cena, você pode usar este poder uma vez por turno."
+  },
+  {
+    "nome": "Anatomia Insana",
+    "categoria": "Paranormal",
+    "elemento": "Sangue",
+    "subtipo": "Sangue · Pré-req: Sangue 2",
+    "temAfinidade": true,
+    "descricao": "O seu corpo é transfigurado e parece desenvolver um instinto próprio separado da sua consciência. Você tem 50% de chance (resultado par em 1d4) de ignorar o dano adicional de um acerto crítico ou ataque furtivo. Pré-requisito: Sangue 2.\n\nAfinidade: você é imune aos efeitos de acertos críticos e ataques furtivos."
+  },
+  {
+    "nome": "Arma de Sangue",
+    "categoria": "Paranormal",
+    "elemento": "Sangue",
+    "subtipo": "Sangue",
+    "temAfinidade": true,
+    "descricao": "O Sangue devora parte de seu corpo e se manifesta como parte de você. Você pode gastar uma ação de movimento e 2 PE para produzir garras, chifres ou uma lâmina de sangue cristalizado (arma simples, corpo a corpo, leve, 1d6 de dano de Sangue). Uma vez por turno, ao usar agredir, pode gastar 1 PE para fazer um ataque adicional com essa arma. Dura até o final da cena.\n\nAfinidade: a arma se torna parte permanente de você e causa 1d10 pontos de dano de Sangue."
+  },
+  {
+    "nome": "Sangue de Ferro",
+    "categoria": "Paranormal",
+    "elemento": "Sangue",
+    "subtipo": "Sangue",
+    "temAfinidade": true,
+    "descricao": "O seu sangue flui de forma paranormal e agressiva, concedendo vigor não natural. Você recebe +2 pontos de vida por NEX (retroativo e futuro).\n\nAfinidade: você recebe +5 em Fortitude e se torna imune a venenos e doenças."
+  },
+  {
+    "nome": "Sangue Fervente",
+    "categoria": "Paranormal",
+    "elemento": "Sangue",
+    "subtipo": "Sangue · Pré-req: Sangue 2",
+    "temAfinidade": true,
+    "descricao": "A intensidade da dor desperta em você sentimentos bestiais e prazerosos. Enquanto estiver machucado, você recebe +1 em Agilidade ou Força, à sua escolha. Pré-requisito: Sangue 2.\n\nAfinidade: o bônus que você recebe em Agilidade ou Força aumenta para +2."
+  },
+  {
+    "nome": "Sangue Vivo",
+    "categoria": "Paranormal",
+    "elemento": "Sangue",
+    "subtipo": "Sangue · Pré-req: Sangue 1",
+    "temAfinidade": true,
+    "descricao": "Na primeira vez que ficar machucado durante uma cena, você recebe cura acelerada 2. Esse efeito nunca cura você acima da metade dos PV máximos e termina no fim da cena ou caso perca a condição machucado. Pré-requisito: Sangue 1.\n\nAfinidade: a cura acelerada aumenta para 5."
   }
 ]
