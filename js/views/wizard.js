@@ -256,14 +256,21 @@ export async function renderWizard(root, { isStale = () => false } = {}) {
       }
 
       listEl.innerHTML = filtered
-        .map((o) => {
+        .map((o, idx) => {
           const isOpen = state.expandedOrigins.has(o.nome);
           const isSelected = state.origem?.nome === o.nome;
+          const bodyId = `wizard-origin-body-${idx}`;
           return `
             <article class="origin-card ${isOpen ? 'open' : ''} ${isSelected ? 'is-selected' : ''}" data-origin-name="${escapeHtml(o.nome)}">
-              <div class="origin-card-head" data-origin-toggle>
-                <div class="item-card-title-wrap">
-                  <span class="item-chevron">▼</span>
+              <div class="origin-card-head">
+                <button
+                  type="button"
+                  class="item-card-title-wrap accordion-trigger"
+                  data-origin-toggle
+                  aria-expanded="${isOpen ? 'true' : 'false'}"
+                  aria-controls="${bodyId}"
+                >
+                  <span class="item-chevron" aria-hidden="true">▼</span>
                   <div>
                     <div class="item-card-title">${escapeHtml(o.nome)}</div>
                     <div class="item-card-sub">
@@ -271,15 +278,14 @@ export async function renderWizard(root, { isStale = () => false } = {}) {
                       <span>Poder: <strong>${escapeHtml(o.poder)}</strong></span>
                     </div>
                   </div>
-                </div>
+                </button>
                 <button
                   type="button"
                   class="btn ${isSelected ? 'btn-primary' : 'btn-outline'} btn-sm"
                   data-choose-origin
-                  onclick="event.stopPropagation()"
                 >${isSelected ? 'Escolhida ✓' : 'Escolher'}</button>
               </div>
-              <div class="origin-card-body">
+              <div class="origin-card-body" id="${bodyId}">
                 <p style="margin:0 0 10px">${escapeHtml(o.descricao || '')}</p>
                 <p style="margin:0 0 8px"><span class="origin-highlight">Perícias treinadas.</span> ${escapeHtml(o.periciasTexto || '—')}</p>
                 <p style="margin:0"><span class="origin-highlight">${escapeHtml(o.poder)}.</span> ${escapeHtml(o.poderDescricao || '')}</p>
@@ -289,13 +295,15 @@ export async function renderWizard(root, { isStale = () => false } = {}) {
         })
         .join('');
 
-      listEl.querySelectorAll('[data-origin-toggle]').forEach((head) => {
-        head.addEventListener('click', () => {
-          const card = head.parentElement;
+      listEl.querySelectorAll('[data-origin-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const card = btn.closest('.origin-card');
+          if (!card) return;
           const name = card.dataset.originName;
           if (state.expandedOrigins.has(name)) state.expandedOrigins.delete(name);
           else state.expandedOrigins.add(name);
-          card.classList.toggle('open');
+          const isOpen = card.classList.toggle('open');
+          btn.setAttribute('aria-expanded', String(isOpen));
         });
       });
 

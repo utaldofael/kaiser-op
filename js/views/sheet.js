@@ -328,8 +328,12 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     if (!tabContent) return;
     const latest = getLatestState();
     root.querySelectorAll('[data-tab-id]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tabId === currentActiveTab);
+      const isActive = b.dataset.tabId === currentActiveTab;
+      b.classList.toggle('active', isActive);
+      b.setAttribute('aria-selected', String(isActive));
+      b.setAttribute('tabindex', isActive ? '0' : '-1');
     });
+    tabContent.setAttribute('aria-labelledby', `sheet-tab-${currentActiveTab}`);
     renderActiveTab(tabContent, {
       agente: latest.agente,
       ataques: latest.ataques,
@@ -369,7 +373,10 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     }
     for (const { attr, id } of snap.openCards) {
       const el = root.querySelector(`[${attr}="${CSS.escape(id)}"]`);
-      if (el) el.classList.add('open');
+      if (el) {
+        el.classList.add('open');
+        el.querySelector('[data-toggle-card]')?.setAttribute('aria-expanded', 'true');
+      }
     }
   };
 
@@ -403,31 +410,37 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
         <div class="sheet-topbar">
           <div style="display:flex; align-items:center; gap:12px">
             <a href="#/agentes" class="btn-icon" title="Voltar para Agentes" aria-label="Voltar">←</a>
-            <div class="agent-avatar agent-avatar-lg" id="btn-edit-portrait" title="Clique para alterar imagem do avatar">
+            <button
+              type="button"
+              class="agent-avatar agent-avatar-lg avatar-btn"
+              id="btn-edit-portrait"
+              title="Alterar imagem do avatar"
+              aria-label="Alterar imagem do avatar de ${escapeHtml(agente.nome || 'agente')}"
+            >
               ${avatarHtml}
+            </button>
+          </div>
+
+          <div class="sheet-identity-col">
+            <div class="sheet-id-row">
+              <label class="sheet-id-label" for="sheet-field-nome">Personagem</label>
+              <input id="sheet-field-nome" class="line-input" data-field="nome" value="${escapeHtml(agente.nome)}" />
+            </div>
+            <div class="sheet-id-row">
+              <label class="sheet-id-label" for="sheet-field-origem">Origem</label>
+              <input id="sheet-field-origem" class="line-input" data-field="origem" value="${escapeHtml(agente.origem)}" />
             </div>
           </div>
 
           <div class="sheet-identity-col">
             <div class="sheet-id-row">
-              <span class="sheet-id-label">Personagem</span>
-              <input class="line-input" data-field="nome" value="${escapeHtml(agente.nome)}" />
+              <label class="sheet-id-label" for="sheet-field-jogador">Jogador</label>
+              <input id="sheet-field-jogador" class="line-input" data-field="jogador" value="${escapeHtml(agente.jogador)}" placeholder="Nome do jogador" />
             </div>
             <div class="sheet-id-row">
-              <span class="sheet-id-label">Origem</span>
-              <input class="line-input" data-field="origem" value="${escapeHtml(agente.origem)}" />
-            </div>
-          </div>
-
-          <div class="sheet-identity-col">
-            <div class="sheet-id-row">
-              <span class="sheet-id-label">Jogador</span>
-              <input class="line-input" data-field="jogador" value="${escapeHtml(agente.jogador)}" placeholder="Nome do jogador" />
-            </div>
-            <div class="sheet-id-row">
-              <span class="sheet-id-label">Classe / Trilha</span>
+              <label class="sheet-id-label" for="sheet-field-classe">Classe / Trilha</label>
               <div style="display:flex; gap:8px">
-                <select class="line-input" data-field="classe" style="width:auto; min-width:120px">
+                <select id="sheet-field-classe" class="line-input" data-field="classe" aria-label="Classe" style="width:auto; min-width:120px">
                   ${Object.keys(CLASSES)
                     .map(
                       (c) =>
@@ -436,11 +449,13 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
                     .join('')}
                 </select>
                 <input
+                  id="sheet-field-trilha"
                   class="line-input"
                   data-field="trilha"
                   list="trilhas-datalist"
                   value="${escapeHtml(agente.trilha || '')}"
                   placeholder="Trilha (NEX 10%+)"
+                  aria-label="Trilha"
                 />
                 <datalist id="trilhas-datalist">
                   ${cls.trilhas.map((t) => `<option value="${escapeHtml(t)}"></option>`).join('')}
@@ -525,8 +540,9 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
 
             <div class="notes-fields">
               <div class="note-field-row">
-                <label>Proteção</label>
+                <label for="sheet-field-protecao">Proteção</label>
                 <input
+                  id="sheet-field-protecao"
                   class="line-input"
                   data-field="protecao_texto"
                   value="${escapeHtml(agente.protecao_texto || combate.protecoesEquipadasResumo || '')}"
@@ -534,12 +550,12 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
                 />
               </div>
               <div class="note-field-row">
-                <label>Resistências</label>
-                <input class="line-input" data-field="resistencias" value="${escapeHtml(agente.resistencias || '')}" placeholder="Ex: Corte 5, Sangue 5" />
+                <label for="sheet-field-resistencias">Resistências</label>
+                <input id="sheet-field-resistencias" class="line-input" data-field="resistencias" value="${escapeHtml(agente.resistencias || '')}" placeholder="Ex: Corte 5, Sangue 5" />
               </div>
               <div class="note-field-row">
-                <label>Proficiências</label>
-                <input class="line-input" data-field="proficiencias" value="${escapeHtml(agente.proficiencias || '')}" />
+                <label for="sheet-field-proficiencias">Proficiências</label>
+                <input id="sheet-field-proficiencias" class="line-input" data-field="proficiencias" value="${escapeHtml(agente.proficiencias || '')}" />
               </div>
             </div>
           </div>
@@ -571,12 +587,16 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
 
           <!-- COLUNA 3: 5 Abas -->
           <div class="sheet-col sheet-col-tabs">
-            <div class="tabs-bar" role="tablist">
+            <div class="tabs-bar" role="tablist" aria-label="Seções da ficha">
               ${TABS.map(
                 (t) => `
                 <button
                   type="button"
                   role="tab"
+                  id="sheet-tab-${t.id}"
+                  aria-selected="${currentActiveTab === t.id ? 'true' : 'false'}"
+                  aria-controls="sheet-tab-content"
+                  tabindex="${currentActiveTab === t.id ? '0' : '-1'}"
                   class="tab-btn ${currentActiveTab === t.id ? 'active' : ''}"
                   data-tab-id="${t.id}"
                 >${t.label}</button>
@@ -584,7 +604,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
               ).join('')}
             </div>
 
-            <div id="sheet-tab-content"></div>
+            <div id="sheet-tab-content" role="tabpanel" aria-labelledby="sheet-tab-${currentActiveTab}"></div>
           </div>
         </div>
 
@@ -1114,13 +1134,29 @@ function bindSheetEvents(
   });
 
   // Troca de abas (atualiza apenas a área da aba; bloqueia se o flush de alterações pendentes falhar)
-  root.querySelectorAll('[data-tab-id]').forEach((btn) => {
+  const tabBtns = Array.from(root.querySelectorAll('[data-tab-id]'));
+  tabBtns.forEach((btn, idx) => {
     btn.addEventListener('click', async () => {
       if (btn.dataset.tabId === currentActiveTab) return;
       const ok = await flushActiveTab();
       if (!ok) return;
       currentActiveTab = btn.dataset.tabId;
       renderOnlyActiveTab();
+    });
+
+    btn.addEventListener('keydown', async (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      const nextIdx = e.key === 'ArrowRight'
+        ? (idx + 1) % tabBtns.length
+        : (idx - 1 + tabBtns.length) % tabBtns.length;
+      const nextBtn = tabBtns[nextIdx];
+      if (!nextBtn) return;
+      const ok = await flushActiveTab();
+      if (!ok) return;
+      currentActiveTab = nextBtn.dataset.tabId;
+      renderOnlyActiveTab();
+      nextBtn.focus();
     });
   });
 

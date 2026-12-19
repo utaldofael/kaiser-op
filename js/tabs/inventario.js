@@ -6,7 +6,7 @@ import { calcPatente } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { showNoticeToast } from '../utils/image.js';
-import { closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
+import { bindFormGroupLabels, closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
 import { toSafeNumber } from '../utils/sanitize.js';
 
 const ARMA_ALCANCES = [
@@ -238,21 +238,28 @@ export function renderInventarioTab(container, ctx) {
           detailParts.push(`<span><span class="catalog-meta-label">Munição:</span> ${escapeHtml(item.detalhes.municao)}</span>`);
         }
 
+        const bodyId = `item-body-${escapeHtml(item.id)}`;
         return `
           <div class="item-card" data-item-id="${escapeHtml(item.id)}">
-            <div class="item-card-header" data-toggle-card>
-              <div class="item-card-title-wrap">
-                <span class="item-chevron">⌄</span>
+            <div class="item-card-header">
+              <button
+                type="button"
+                class="item-card-title-wrap accordion-trigger"
+                data-toggle-card
+                aria-expanded="false"
+                aria-controls="${bodyId}"
+              >
+                <span class="item-chevron" aria-hidden="true">⌄</span>
                 <div style="min-width:0">
                   <div class="item-card-title">${escapeHtml(item.nome)}</div>
                   <div class="item-card-sub">${subInfo.map((s) => `<span>${s}</span>`).join('')}</div>
                 </div>
-              </div>
-              <label title="Equipado" style="display:flex; align-items:center; gap:4px" onclick="event.stopPropagation()">
-                <input type="checkbox" class="equip-checkbox" data-equip ${item.equipado ? 'checked' : ''} />
+              </button>
+              <label title="Equipado" style="display:flex; align-items:center; gap:4px">
+                <input type="checkbox" class="equip-checkbox" data-equip aria-label="Equipar ${escapeHtml(item.nome)}" ${item.equipado ? 'checked' : ''} />
               </label>
             </div>
-            <div class="item-card-body">
+            <div class="item-card-body" id="${bodyId}">
               ${item.subtipo ? `<div style="font-style:italic; color:var(--color-text-muted); margin-bottom:8px; font-size:12px">${escapeHtml(item.subtipo)}</div>` : ''}
               <div class="inv-detail-grid">${detailParts.join('')}</div>
               <p style="margin:0; white-space:pre-line; line-height:1.55">${escapeHtml(item.descricao || 'Sem descrição.')}</p>
@@ -269,8 +276,13 @@ export function renderInventarioTab(container, ctx) {
       })
       .join('');
 
-    listEl.querySelectorAll('[data-toggle-card]').forEach((h) => {
-      h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
+    listEl.querySelectorAll('[data-toggle-card]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('.item-card');
+        if (!card) return;
+        const isOpen = card.classList.toggle('open');
+        btn.setAttribute('aria-expanded', String(isOpen));
+      });
     });
 
     listEl.querySelectorAll('[data-item-id]').forEach((card) => {
@@ -470,15 +482,15 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
     title: 'Adicionar Itens',
     size: 'lg',
     bodyHtml: `
-      <div class="catalog-segmented" role="tablist">
-        <button type="button" class="catalog-seg-btn active" data-seg="oficial">Itens</button>
-        <button type="button" class="catalog-seg-btn" data-seg="meus">Meus Itens</button>
+      <div class="catalog-segmented" role="tablist" aria-label="Origem dos itens">
+        <button type="button" role="tab" aria-selected="true" class="catalog-seg-btn active" data-seg="oficial">Itens</button>
+        <button type="button" role="tab" aria-selected="false" class="catalog-seg-btn" data-seg="meus">Meus Itens</button>
       </div>
 
-      <div class="catalog-tabs" role="tablist">
+      <div class="catalog-tabs" role="tablist" aria-label="Categorias de itens">
         ${ITEM_TABS.map(
           (t) =>
-            `<button type="button" class="catalog-tab-btn ${t.id === activeTipo ? 'active' : ''}" data-cat-tab="${t.id}">${t.label}</button>`
+            `<button type="button" role="tab" aria-selected="${t.id === activeTipo ? 'true' : 'false'}" class="catalog-tab-btn ${t.id === activeTipo ? 'active' : ''}" data-cat-tab="${t.id}">${t.label}</button>`
         ).join('')}
       </div>
 
@@ -544,9 +556,15 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
           .map(
             (item, idx) => `
           <div class="catalog-acc-card">
-            <div class="catalog-acc-head" data-acc-toggle>
-              <div class="catalog-acc-left">
-                <span class="catalog-acc-chevron">⌄</span>
+            <div class="catalog-acc-head">
+              <button
+                type="button"
+                class="catalog-acc-left accordion-trigger"
+                data-acc-toggle
+                aria-expanded="false"
+                aria-controls="cat-item-body-${idx}"
+              >
+                <span class="catalog-acc-chevron" aria-hidden="true">⌄</span>
                 <div style="min-width:0">
                   <div class="catalog-acc-title-line">
                     <span class="catalog-acc-title">${escapeHtml(item.nome)}</span>
@@ -554,24 +572,28 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
                   </div>
                   <div class="catalog-acc-meta">${buildItemMeta(item)}</div>
                 </div>
-              </div>
+              </button>
               <button
                 type="button"
                 class="catalog-add-btn"
                 data-add-idx="${idx}"
                 title="Adicionar à ficha"
                 aria-label="Adicionar ${escapeHtml(item.nome)}"
-                onclick="event.stopPropagation()"
               >+</button>
             </div>
-            <div class="catalog-acc-body">${escapeHtml(item.descricao || 'Sem descrição.')}</div>
+            <div class="catalog-acc-body" id="cat-item-body-${idx}">${escapeHtml(item.descricao || 'Sem descrição.')}</div>
           </div>
         `
           )
           .join('');
 
-        listEl.querySelectorAll('[data-acc-toggle]').forEach((head) => {
-          head.addEventListener('click', () => head.parentElement.classList.toggle('open'));
+        listEl.querySelectorAll('[data-acc-toggle]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const card = btn.closest('.catalog-acc-card');
+            if (!card) return;
+            const isOpen = card.classList.toggle('open');
+            btn.setAttribute('aria-expanded', String(isOpen));
+          });
         });
 
         listEl.querySelectorAll('[data-add-idx]').forEach((btn) => {
@@ -600,7 +622,10 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
       el.querySelectorAll('[data-seg]').forEach((btn) => {
         btn.addEventListener('click', () => {
           sourceMode = btn.dataset.seg;
-          el.querySelectorAll('[data-seg]').forEach((b) => b.classList.toggle('active', b === btn));
+          el.querySelectorAll('[data-seg]').forEach((b) => {
+            b.classList.toggle('active', b === btn);
+            b.setAttribute('aria-selected', String(b === btn));
+          });
           draw();
         });
       });
@@ -608,7 +633,10 @@ async function openItemCatalogModal(agenteId, agentItens, refresh) {
       el.querySelectorAll('[data-cat-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           activeTipo = btn.dataset.catTab;
-          el.querySelectorAll('[data-cat-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+          el.querySelectorAll('[data-cat-tab]').forEach((b) => {
+            b.classList.toggle('active', b === btn);
+            b.setAttribute('aria-selected', String(b === btn));
+          });
           draw();
         });
       });
@@ -837,6 +865,7 @@ function openItemModal(agenteId, tipoDefault, existing, refresh) {
         const html = renderTypeSpecificHtml(currentTipo);
         typeFieldsWrap.innerHTML = html;
         typeFieldsWrap.classList.toggle('hidden', !html);
+        bindFormGroupLabels(typeFieldsWrap);
         if (!existing && titleEl) {
           titleEl.textContent = `Novo Item (${TIPO_LABELS[currentTipo] || 'Geral'})`;
         }

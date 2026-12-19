@@ -99,11 +99,18 @@ export function renderCombateTab(container, ctx) {
         const safeMult = toSafeNumber(atk.critico_multiplicador, 2, { min: 2, max: 10, integer: true });
         const critDisplay = `${safeMargem}/x${safeMult}`;
 
+        const bodyId = `atk-body-${escapeHtml(atk.id)}`;
         return `
           <div class="item-card" data-atk-id="${escapeHtml(atk.id)}">
-            <div class="item-card-header" data-toggle-card>
-              <div class="item-card-title-wrap">
-                <span class="item-chevron">⌄</span>
+            <div class="item-card-header">
+              <button
+                type="button"
+                class="item-card-title-wrap accordion-trigger"
+                data-toggle-card
+                aria-expanded="false"
+                aria-controls="${bodyId}"
+              >
+                <span class="item-chevron" aria-hidden="true">⌄</span>
                 <div style="min-width:0">
                   <div class="item-card-title">${escapeHtml(atk.nome)}</div>
                   <div class="item-card-sub">
@@ -112,17 +119,16 @@ export function renderCombateTab(container, ctx) {
                     <span>Teste: <strong data-atk-bonus>${formatSigned(totalAtkBonus)}</strong></span>
                   </div>
                 </div>
-              </div>
+              </button>
               <button
                 type="button"
                 class="d20-btn"
                 data-roll-atk
                 title="Rolar ataque e dano de ${escapeHtml(atk.nome)}"
                 aria-label="Rolar ${escapeHtml(atk.nome)}"
-                onclick="event.stopPropagation()"
               >${D20_SVG}</button>
             </div>
-            <div class="item-card-body">
+            <div class="item-card-body" id="${bodyId}">
               <div class="inv-detail-grid">
                 <span><span class="catalog-meta-label">Perícia:</span> ${escapeHtml(periciaMeta.nome)}</span>
                 <span><span class="catalog-meta-label">Tipo:</span> ${escapeHtml(atk.tipo_dano || '—')}</span>
@@ -143,8 +149,13 @@ export function renderCombateTab(container, ctx) {
       })
       .join('');
 
-    listEl.querySelectorAll('[data-toggle-card]').forEach((h) => {
-      h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
+    listEl.querySelectorAll('[data-toggle-card]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('.item-card');
+        if (!card) return;
+        const isOpen = card.classList.toggle('open');
+        btn.setAttribute('aria-expanded', String(isOpen));
+      });
     });
 
     listEl.querySelectorAll('[data-atk-id]').forEach((card) => {

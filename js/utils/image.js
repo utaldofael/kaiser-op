@@ -28,6 +28,8 @@ export function showNoticeToast(title, detail, isError = false) {
 
   const toast = document.createElement('div');
   toast.className = 'roll-toast';
+  toast.setAttribute('role', 'status');
+  toast.setAttribute('aria-live', 'polite');
 
   const head = document.createElement('div');
   head.className = 'roll-toast-head';

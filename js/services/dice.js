@@ -76,6 +76,8 @@ export function showRollToast({ label, total, detail, natural = null }) {
 
   const toast = document.createElement('div');
   toast.className = 'roll-toast';
+  toast.setAttribute('role', 'status');
+  toast.setAttribute('aria-live', 'polite');
 
   const natBadge =
     natural === 20

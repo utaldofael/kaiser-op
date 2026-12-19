@@ -12,9 +12,21 @@ import { sanitizeImageUrl, toSafeNumber } from '../utils/sanitize.js';
 let activeGridContainer = null;
 let outsideClickBound = false;
 
-function closeAllMenus(container = activeGridContainer) {
+function closeAllMenus(container = activeGridContainer, { restoreFocus = false } = {}) {
   if (!container) return;
-  container.querySelectorAll('[data-menu]').forEach((m) => m.classList.add('hidden'));
+  let triggerToFocus = null;
+  container.querySelectorAll('[data-menu]').forEach((m) => {
+    const wasOpen = !m.classList.contains('hidden');
+    m.classList.add('hidden');
+    const toggle = m.parentElement?.querySelector('[data-menu-toggle]');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', 'false');
+      if (restoreFocus && wasOpen) triggerToFocus = toggle;
+    }
+  });
+  if (triggerToFocus && triggerToFocus.isConnected) {
+    triggerToFocus.focus();
+  }
 }
 
 function handleDocumentClick(e) {
@@ -23,9 +35,19 @@ function handleDocumentClick(e) {
   closeAllMenus(activeGridContainer);
 }
 
+function handleDocumentKeydown(e) {
+  if (e.key !== 'Escape') return;
+  if (!activeGridContainer || !activeGridContainer.isConnected) return;
+  const openMenu = activeGridContainer.querySelector('[data-menu]:not(.hidden)');
+  if (!openMenu) return;
+  e.preventDefault();
+  closeAllMenus(activeGridContainer, { restoreFocus: true });
+}
+
 function ensureOutsideClickListener() {
   if (outsideClickBound) return;
   document.addEventListener('click', handleDocumentClick);
+  document.addEventListener('keydown', handleDocumentKeydown);
   outsideClickBound = true;
 }
 
@@ -168,12 +190,21 @@ function renderAgentCard(agente) {
         </div>
 
         <div class="dropdown">
-          <button type="button" class="btn-icon" data-menu-toggle aria-label="Opções do agente" title="Opções">⚙</button>
-          <div class="dropdown-menu hidden" data-menu>
-            <button type="button" class="dropdown-item" data-action="portrait">Alterar ícone</button>
-            <button type="button" class="dropdown-item" data-action="duplicate">Duplicar ficha</button>
-            <button type="button" class="dropdown-item" data-action="export">Exportar JSON</button>
-            <button type="button" class="dropdown-item danger" data-action="delete">Deletar agente</button>
+          <button
+            type="button"
+            class="btn-icon"
+            data-menu-toggle
+            aria-label="Opções de ${escapeHtml(agente.nome)}"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="agent-menu-${escapeHtml(agente.id)}"
+            title="Opções"
+          >⚙</button>
+          <div class="dropdown-menu hidden" id="agent-menu-${escapeHtml(agente.id)}" data-menu role="menu">
+            <button type="button" class="dropdown-item" data-action="portrait" role="menuitem">Alterar ícone</button>
+            <button type="button" class="dropdown-item" data-action="duplicate" role="menuitem">Duplicar ficha</button>
+            <button type="button" class="dropdown-item" data-action="export" role="menuitem">Exportar JSON</button>
+            <button type="button" class="dropdown-item danger" data-action="delete" role="menuitem">Deletar agente</button>
           </div>
         </div>
       </div>
@@ -208,7 +239,10 @@ function bindCardEvents(container, root, isStale = () => false) {
       const menu = btn.parentElement.querySelector('[data-menu]');
       const wasOpen = !menu.classList.contains('hidden');
       closeAllMenus(container);
-      if (!wasOpen) menu.classList.remove('hidden');
+      if (!wasOpen) {
+        menu.classList.remove('hidden');
+        btn.setAttribute('aria-expanded', 'true');
+      }
     });
   });
 
