@@ -81,3 +81,53 @@ export function openModal({ title, bodyHtml, footerHtml = '', size = 'md', onMou
     onMount(container);
   }
 }
+
+/**
+ * Exibe um toast de erro seguro (usando textContent) no stack existente.
+ */
+export function showErrorToast(message, title = 'Erro') {
+  const stack = document.getElementById('toast-stack');
+  if (!stack) {
+    console.error(`[kaiser-op] ${title}: ${message}`);
+    return;
+  }
+
+  const toast = document.createElement('div');
+  toast.className = 'roll-toast';
+  toast.style.borderColor = 'var(--color-danger)';
+  toast.setAttribute('role', 'alert');
+
+  const head = document.createElement('div');
+  head.className = 'roll-toast-head';
+
+  const titleEl = document.createElement('span');
+  titleEl.className = 'roll-toast-title';
+  titleEl.style.color = 'var(--color-danger)';
+  titleEl.textContent = title;
+
+  const badgeEl = document.createElement('span');
+  badgeEl.className = 'badge badge-danger';
+  badgeEl.textContent = 'ERRO';
+
+  head.appendChild(titleEl);
+  head.appendChild(badgeEl);
+
+  const body = document.createElement('div');
+  body.style.fontSize = '12px';
+  body.style.color = 'var(--color-text-secondary)';
+  body.textContent = String(message || 'Ocorreu um erro inesperado.');
+
+  toast.appendChild(head);
+  toast.appendChild(body);
+  stack.appendChild(toast);
+
+  while (stack.children.length > 4) {
+    stack.removeChild(stack.firstChild);
+  }
+
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 200ms ease';
+    setTimeout(() => toast.remove(), 220);
+  }, 7000);
+}

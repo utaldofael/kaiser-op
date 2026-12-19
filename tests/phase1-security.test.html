@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaiser-OP — Testes Isolados da Fase 1 (Segurança e Integridade)</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0A0A0A;
+      color: #FFFFFF;
+      margin: 0;
+      padding: 24px;
+      line-height: 1.5;
+    }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    .meta { color: #A3A3A3; font-size: 13px; margin-bottom: 20px; }
+    .summary {
+      padding: 12px 16px;
+      border-radius: 8px;
+      border: 1px solid #2A2A2A;
+      background: #141414;
+      margin-bottom: 16px;
+      font-weight: 700;
+    }
+    .summary.ok { border-color: #C6F432; color: #C6F432; }
+    .summary.fail { border-color: #EF5350; color: #EF5350; }
+    .test-list { display: flex; flex-direction: column; gap: 10px; }
+    .test-item {
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: #141414;
+      border: 1px solid #2A2A2A;
+    }
+    .test-item.pass { border-left: 4px solid #C6F432; }
+    .test-item.fail { border-left: 4px solid #EF5350; }
+    .test-head { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; }
+    .test-detail { color: #A3A3A3; font-size: 12px; margin-top: 4px; font-family: monospace; white-space: pre-wrap; }
+    .sandbox-dom { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Kaiser-OP — Suíte Isolada da Fase 1</h1>
+  <p class="meta">
+    Todos os 10 testes executam com <code>localStorage</code> interceptado em memória (zero risco às fichas reais do usuário).
+  </p>
+
+  <div id="summary" class="summary">Executando testes...</div>
+  <div id="results" class="test-list"></div>
+
+  <!-- Contêineres ocultos exigidos pelas views/toasts durante os testes de DOM -->
+  <div id="toast-stack" class="sandbox-dom"></div>
+  <div id="modal-backdrop" class="sandbox-dom"><div id="modal-container"></div></div>
+  <div id="sandbox-root" class="sandbox-dom"></div>
+
+  <script type="module">
+    import {
+      CORRUPTED_BACKUP_KEY,
+      CORRUPTED_META_KEY,
+      STORAGE_KEY,
+      StorageIntegrityError,
+      localAdapter,
+    } from '../js/services/localAdapter.js';
+    import { sanitizeImageUrl } from '../js/utils/sanitize.js';
+    import { renderDashboard } from '../js/views/dashboard.js';
+    import { renderSheet } from '../js/views/sheet.js';
+
+    // Isolamento total do localStorage em memória (não lê nem modifica dados reais do usuário)
+    const realGetItem = Storage.prototype.getItem;
+    const realSetItem = Storage.prototype.setItem;
+    const realRemoveItem = Storage.prototype.removeItem;
+    const realClear = Storage.prototype.clear;
+
+    const memStore = new Map();
+    let forceQuotaError = false;
+
+    function installMemoryStorage() {
+      Storage.prototype.getItem = function (key) {
+        return memStore.has(String(key)) ? memStore.get(String(key)) : null;
+      };
+      Storage.prototype.setItem = function (key, value) {
+        if (forceQuotaError) {
+          throw new DOMException('Quota exceeded (simulado)', 'QuotaExceededError');
+        }
+        memStore.set(String(key), String(value));
+      };
+      Storage.prototype.removeItem = function (key) {
+        memStore.delete(String(key));
+      };
+      Storage.prototype.clear = function () {
+        memStore.clear();
+      };
+    }
+
+    function restoreRealStorage() {
+      Storage.prototype.getItem = realGetItem;
+      Storage.prototype.setItem = realSetItem;
+      Storage.prototype.removeItem = realRemoveItem;
+      Storage.prototype.clear = realClear;
+    }
+
+    function assert(condition, message) {
+      if (!condition) throw new Error(message);
+    }
+
+    async function assertRejects(fn, check, message) {
+      let thrown = null;
+      try {
+        await fn();
+      } catch (err) {
+        thrown = err;
+      }
+      if (!thrown) throw new Error(message || 'Esperava exceção, mas a operação concluiu.');
+      if (check && !check(thrown)) {
+        throw new Error(`${message || 'Exceção inesperada'}: ${thrown.name} (${thrown.code}) - ${thrown.message}`);
+      }
+      return thrown;
+    }
+
+    const tests = [
+      {
+        id: 1,
+        name: '1. Importação de JSON válido',
+        run: async () => {
+          memStore.clear();
+          const validBundle = {
+            version: 'kaiser-op-v1',
+            agente: {
+              nome: 'Veríssimo',
+              jogador: 'Mestre',
+              origem: 'Militar',
+              classe: 'Combatente',
+              nex: 50,
+              atributos: { agi: 2, for: 3, int: 2, pre: 3, vig: 3 },
+              portrait_url: 'https://example.com/avatar.png',
+              pv_atual: 70,
+              san_atual: 35,
+              pe_atual: 40,
+            },
+            ataques: [{ nome: 'Pistola', dano: '1d12', critico_margem: 18, critico_multiplicador: 2 }],
+            habilidades: [{ nome: 'Ataque Especial', fonte: 'oficial', categoria: 'Combatente', descricao: '+5' }],
+            rituais: [{ nome: 'Decadência', elemento: 'Morte', circulo: 1 }],
+            itens: [{ nome: 'Proteção Leve', tipo: 'protecao', categoria: 1, espacos: 2, equipado: true, detalhes: { defesa: 5 } }],
+          };
+          const created = await localAdapter.importAgenteBundle(validBundle);
+          assert(created.nome === 'Veríssimo', 'Nome não preservado');
+          assert(created.portrait_url === 'https://example.com/avatar.png', 'URL HTTPS válida foi alterada');
+          const itens = await localAdapter.listSubItems('agente_itens', created.id);
+          assert(itens.length === 1 && itens[0].detalhes.defesa === 5, 'Subitem não importado corretamente');
+          return `Agente "${created.nome}" importado com 1 item, 1 ataque, 1 habilidade e 1 ritual.`;
+        },
+      },
+      {
+        id: 2,
+        name: '2. Importação de JSON inválido',
+        run: async () => {
+          memStore.clear();
+          await assertRejects(() => localAdapter.importAgenteBundle(null), null, 'null deve ser rejeitado');
+          await assertRejects(() => localAdapter.importAgenteBundle([]), null, 'array raiz deve ser rejeitado');
+          await assertRejects(() => localAdapter.importAgenteBundle({}), null, 'objeto vazio deve ser rejeitado');
+          await assertRejects(() => localAdapter.importAgenteBundle({ agente: {} }), null, 'agente sem nome deve ser rejeitado');
+          await assertRejects(
+            () => localAdapter.importAgenteBundle({ agente: { nome: 'Teste' }, itens: 'invalido' }),
+            null,
+            'subtabela não-array deve ser rejeitada'
+          );
+          return 'Todos os 5 formatos inválidos foram rejeitados com erro explícito.';
+        },
+      },
+      {
+        id: 3,
+        name: '3. Importação contendo HTML e JavaScript malicioso (XSS)',
+        run: async () => {
+          memStore.clear();
+          window.__xssTriggered = false;
+          const xssPayload = '"><img src=x onerror="window.__xssTriggered=true">';
+          const evilBundle = {
+            agente: {
+              nome: `<script>window.__xssTriggered=true<\/script>Agente`,
+              classe: 'Combatente',
+              nex: xssPayload,
+              pv_atual: xssPayload,
+              san_atual: xssPayload,
+              pe_atual: xssPayload,
+              atributos: { agi: xssPayload, for: 1, int: 1, pre: 1, vig: 1 },
+              portrait_url: 'javascript:window.__xssTriggered=true',
+              user_id: 'attacker-uid',
+              share_token: 'attacker-token',
+              unexpectedEvilProp: 'should-be-stripped',
+            },
+            itens: [
+              {
+                nome: 'Escudo Malicioso',
+                tipo: 'protecao',
+                categoria: 1,
+                espacos: xssPayload,
+                detalhes: { defesa: xssPayload, critico_margem: xssPayload },
+              },
+            ],
+          };
+
+          const created = await localAdapter.importAgenteBundle(evilBundle);
+          assert(created.portrait_url === '', 'URL javascript: não foi bloqueada');
+          assert(sanitizeImageUrl('data:image/svg+xml,<svg onload=alert(1)>') === '', 'URL data: não foi bloqueada');
+          assert(!('unexpectedEvilProp' in created), 'Propriedade inesperada não foi removida');
+          assert(!('user_id' in created) && !('share_token' in created), 'Campos internos não foram removidos');
+          assert(typeof created.pv_atual === 'number' && Number.isFinite(created.pv_atual), 'pv_atual não foi normalizado');
+          assert(typeof created.atributos.agi === 'number', 'atributos.agi não foi normalizado');
+
+          const root = document.getElementById('sandbox-root');
+          await renderDashboard(root);
+          await renderSheet(root, created.id);
+          await new Promise((r) => setTimeout(r, 100));
+
+          assert(window.__xssTriggered === false, 'XSS foi executado!');
+          assert(!root.querySelector('img[onerror]'), 'Tag <img onerror> encontrada no DOM!');
+          assert(!root.querySelector('img[src^="javascript:"]'), 'Tag <img src="javascript:"> encontrada no DOM!');
+          root.innerHTML = '';
+          return 'Payloads XSS neutralizados na normalização e no DOM; URLs inseguras e propriedades extras descartadas.';
+        },
+      },
+      {
+        id: 4,
+        name: '4. Campos numéricos com valores inválidos',
+        run: async () => {
+          memStore.clear();
+          const created = await localAdapter.importAgenteBundle({
+            agente: {
+              nome: 'Teste Numérico',
+              classe: 'Especialista',
+              nex: 'abc',
+              pv_atual: null,
+              san_atual: {},
+              pe_atual: NaN,
+              atributos: { agi: 'NaN', for: {}, int: Infinity, pre: -50, vig: 999 },
+              deslocamento_m: 'rapido',
+              pontos_prestigio: -20,
+            },
+            itens: [{ nome: 'Item Estranho', tipo: 'geral', categoria: 'alta', espacos: 'dez' }],
+          });
+          assert(created.nex === 5, `NEX esperado 5, obtido ${created.nex}`);
+          assert(created.atributos.agi === 1 && created.atributos.for === 1 && created.atributos.int === 1, 'Atributos inválidos não voltaram ao padrão');
+          assert(created.atributos.pre === 0 && created.atributos.vig === 20, 'Limites min/max de atributos não aplicados');
+          assert(created.pontos_prestigio === 0, 'Prestígio negativo não foi normalizado');
+          const itens = await localAdapter.listSubItems('agente_itens', created.id);
+          assert(itens[0].categoria === 0 && itens[0].espacos === 1, 'Item numérico inválido não normalizado');
+          return 'Todos os campos numéricos inválidos foram convertidos para valores finitos seguros.';
+        },
+      },
+      {
+        id: 5,
+        name: '5. Importação de fichas antigas legítimas',
+        run: async () => {
+          memStore.clear();
+          const legacyBundle = {
+            agente: {
+              nome: 'Arthur Cervero',
+              classe: 'Especialista',
+              origem: 'Agente de Saúde',
+              nex: 15,
+              atributos: { agi: 2, for: 1, int: 3, pre: 2, vig: 1 },
+              pericias: { medicina: { treino: 5, outros: 2 } },
+            },
+            itens: [{ nome: 'Faca', tipo: 'arma', categoria: 0, espacos: 1, detalhes: { dano: '1d4' } }],
+          };
+          const created = await localAdapter.importAgenteBundle(legacyBundle);
+          assert(created.nome === 'Arthur Cervero', 'Nome legado não preservado');
+          assert(created.nex === 15 && created.classe === 'Especialista', 'NEX/Classe legados não preservados');
+          assert(created.pericias.medicina.treino === 5 && created.pericias.medicina.outros === 2, 'Perícia legada perdida');
+          assert(created.pericias.luta.treino === 0, 'Perícias faltantes não foram preenchidas com padrão');
+          const itens = await localAdapter.listSubItems('agente_itens', created.id);
+          assert(itens.length === 1 && itens[0].nome === 'Faca', 'Item legado não importado');
+          return 'Ficha legada sem version/trilha/subtabelas opcionais importada com 100% de compatibilidade.';
+        },
+      },
+      {
+        id: 6,
+        name: '6. Leitura de localStorage válido',
+        run: async () => {
+          memStore.clear();
+          await localAdapter.createAgente({ nome: 'Kaiser', classe: 'Especialista', nex: 5 });
+          const list = await localAdapter.listAgentes();
+          assert(list.length === 1 && list[0].nome === 'Kaiser', 'Leitura válida falhou');
+          return 'listAgentes() retornou o agente salvo corretamente.';
+        },
+      },
+      {
+        id: 7,
+        name: '7. Leitura de localStorage corrompido',
+        run: async () => {
+          memStore.clear();
+          memStore.set(STORAGE_KEY, '{corrompido: [1,2');
+          const err = await assertRejects(
+            () => localAdapter.listAgentes(),
+            (e) => e instanceof StorageIntegrityError && e.code === 'STORAGE_CORRUPTED',
+            'Leitura corrompida deveria lançar STORAGE_CORRUPTED'
+          );
+          return `Erro capturado corretamente: ${err.code}`;
+        },
+      },
+      {
+        id: 8,
+        name: '8. Preservação do conteúdo corrompido em backup',
+        run: async () => {
+          const backup = memStore.get(CORRUPTED_BACKUP_KEY);
+          const metaRaw = memStore.get(CORRUPTED_META_KEY);
+          const original = memStore.get(STORAGE_KEY);
+          assert(backup === '{corrompido: [1,2', 'Conteúdo original não foi preservado no backup');
+          assert(original === '{corrompido: [1,2', 'Chave principal corrompida foi alterada/apagada');
+          const meta = JSON.parse(metaRaw);
+          assert(meta.original_key === STORAGE_KEY && Boolean(meta.backed_up_at), 'Metadados de backup inválidos');
+          return `Backup preservado verbatim em "${CORRUPTED_BACKUP_KEY}" e chave principal mantida intacta.`;
+        },
+      },
+      {
+        id: 9,
+        name: '9. Falha de gravação no localStorage (QuotaExceededError)',
+        run: async () => {
+          memStore.clear();
+          await localAdapter.createAgente({ nome: 'Agente Existente', classe: 'Combatente', nex: 5 });
+          const beforeSnapshot = memStore.get(STORAGE_KEY);
+
+          forceQuotaError = true;
+          try {
+            const err = await assertRejects(
+              () => localAdapter.createAgente({ nome: 'Agente Sem Espaço', classe: 'Combatente', nex: 5 }),
+              (e) => e instanceof StorageIntegrityError && e.code === 'STORAGE_QUOTA_EXCEEDED',
+              'QuotaExceededError deveria lançar STORAGE_QUOTA_EXCEEDED'
+            );
+            assert(memStore.get(STORAGE_KEY) === beforeSnapshot, 'Dados anteriores alterados após falha de gravação');
+            return `Erro tratado corretamente (${err.code}): "${err.message}"`;
+          } finally {
+            forceQuotaError = false;
+          }
+        },
+      },
+      {
+        id: 10,
+        name: '10. Garantia de que dados corrompidos/existentes não sejam sobrescritos indevidamente',
+        run: async () => {
+          memStore.clear();
+          const preciousCorrupted = 'RAW_VALUABLE_DATA_BROKEN_{"agentes":[{"nome":"Dante"}]';
+          memStore.set(STORAGE_KEY, preciousCorrupted);
+
+          await assertRejects(
+            () => localAdapter.createAgente({ nome: 'Novo', classe: 'Combatente', nex: 5 }),
+            (e) => e instanceof StorageIntegrityError && e.code === 'STORAGE_CORRUPTED',
+            'createAgente deve bloquear gravação sobre banco corrompido'
+          );
+          await assertRejects(
+            () => localAdapter.importAgenteBundle({ agente: { nome: 'Importado', classe: 'Ocultista' } }),
+            (e) => e instanceof StorageIntegrityError && e.code === 'STORAGE_CORRUPTED',
+            'importAgenteBundle deve bloquear gravação sobre banco corrompido'
+          );
+
+          assert(memStore.get(STORAGE_KEY) === preciousCorrupted, 'Dados originais foram sobrescritos!');
+          assert(memStore.get(CORRUPTED_BACKUP_KEY) === preciousCorrupted, 'Backup não corresponde ao dado original!');
+          return 'Gravações subsequentes foram bloqueadas; dado original e backup permaneceram 100% intactos.';
+        },
+      },
+    ];
+
+    async function runAll() {
+      const resultsEl = document.getElementById('results');
+      const summaryEl = document.getElementById('summary');
+      let passed = 0;
+
+      installMemoryStorage();
+      try {
+        for (const t of tests) {
+          const item = document.createElement('div');
+          item.className = 'test-item';
+          try {
+            const detail = await t.run();
+            passed += 1;
+            item.classList.add('pass');
+            item.innerHTML = `<div class="test-head"><span></span><span>PASS</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = detail;
+          } catch (err) {
+            item.classList.add('fail');
+            item.innerHTML = `<div class="test-head"><span></span><span>FAIL</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = err?.stack || err?.message || String(err);
+          }
+          resultsEl.appendChild(item);
+        }
+      } finally {
+        restoreRealStorage();
+      }
+
+      summaryEl.textContent = `${passed}/${tests.length} testes aprovados`;
+      summaryEl.className = `summary ${passed === tests.length ? 'ok' : 'fail'}`;
+    }
+
+    runAll();
+  </script>
+</body>
+</html>

@@ -4,7 +4,8 @@
 
 import { CLASSES } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
-import { closeModal, escapeHtml, openModal } from '../utils/modal.js';
+import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
+import { closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
 
 let habilidadesCatalog = null;
 let origensPoderesCache = null;
@@ -114,11 +115,20 @@ export function renderHabilidadesTab(container, ctx) {
         openHabilidadeModal(agente.id, hab, refresh);
       });
 
-      card.querySelector('[data-del-hab]')?.addEventListener('click', async () => {
-        if (confirm(`Remover habilidade "${hab.nome}"?`)) {
-          await repository.deleteHabilidade(hab.id);
-          await refresh();
-        }
+      const delHabBtn = card.querySelector('[data-del-hab]');
+      delHabBtn?.addEventListener('click', async () => {
+        await runWithButtonLock(delHabBtn, () =>
+          runWithKeyLock(`hab:delete:${hab.id}`, async () => {
+            if (confirm(`Remover habilidade "${hab.nome}"?`)) {
+              try {
+                await repository.deleteHabilidade(hab.id);
+                await refresh();
+              } catch (err) {
+                showErrorToast(err.message || 'Não foi possível remover a habilidade.', 'Erro ao Salvar');
+              }
+            }
+          })
+        );
       });
     });
   };
@@ -283,16 +293,22 @@ async function openHabilidadeCatalogModal(agenteId, agentHabilidades, refresh) {
           btn.addEventListener('click', async () => {
             const chosen = items[Number(btn.dataset.addIdx)];
             if (!chosen) return;
-            await repository.createHabilidade(agenteId, {
-              nome: chosen.nome,
-              fonte: sourceMode === 'oficial' ? 'oficial' : 'custom',
-              categoria: chosen.categoria || 'Geral',
-              descricao: chosen.descricao || '',
-              imagem_url: '',
+            await runWithButtonLock(btn, async () => {
+              try {
+                await repository.createHabilidade(agenteId, {
+                  nome: chosen.nome,
+                  fonte: sourceMode === 'oficial' ? 'oficial' : 'custom',
+                  categoria: chosen.categoria || 'Geral',
+                  descricao: chosen.descricao || '',
+                  imagem_url: '',
+                });
+                await refresh();
+                btn.textContent = '✓';
+                setTimeout(() => { if (btn.isConnected) btn.textContent = '+'; }, 900);
+              } catch (err) {
+                showErrorToast(err.message || 'Não foi possível adicionar a habilidade.', 'Erro ao Salvar');
+              }
             });
-            btn.textContent = '✓';
-            setTimeout(() => { btn.textContent = '+'; }, 900);
-            await refresh();
           });
         });
       };
@@ -357,22 +373,32 @@ function openHabilidadeModal(agenteId, existing, refresh) {
       <button type="submit" form="hab-form" class="btn btn-primary">Salvar</button>
     `,
     onMount: (el) => {
-      el.querySelector('#hab-form').addEventListener('submit', async (e) => {
+      const form = el.querySelector('#hab-form');
+      const submitBtn = el.querySelector('button[type="submit"][form="hab-form"]');
+      form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const fd = new FormData(e.target);
-        const payload = {
-          nome: String(fd.get('nome') || '').trim(),
-          categoria: String(fd.get('categoria') || 'Geral'),
-          descricao: String(fd.get('descricao') || '').trim(),
-          fonte: existing?.fonte || 'custom',
-        };
-        if (existing) {
-          await repository.updateHabilidade(existing.id, payload);
-        } else {
-          await repository.createHabilidade(agenteId, payload);
-        }
-        closeModal();
-        await refresh();
+        await runWithButtonLock(submitBtn, () =>
+          runWithKeyLock(`hab:save:${existing?.id || 'new'}`, async () => {
+            const fd = new FormData(form);
+            const payload = {
+              nome: String(fd.get('nome') || '').trim(),
+              categoria: String(fd.get('categoria') || 'Geral'),
+              descricao: String(fd.get('descricao') || '').trim(),
+              fonte: existing?.fonte || 'custom',
+            };
+            try {
+              if (existing) {
+                await repository.updateHabilidade(existing.id, payload);
+              } else {
+                await repository.createHabilidade(agenteId, payload);
+              }
+              closeModal();
+              await refresh();
+            } catch (err) {
+              showErrorToast(err.message || 'Não foi possível salvar a habilidade.', 'Erro ao Salvar');
+            }
+          })
+        );
       });
     },
   });

@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaiser-OP — Testes Isolados Fase 2 / Etapa 2 (Dashboard e Inventário)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0A0A0A; color: #FFF; padding: 24px; margin: 0; }
+    .summary { padding: 12px 16px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; font-weight: 700; margin-bottom: 16px; }
+    .summary.ok { border-color: #C6F432; color: #C6F432; }
+    .summary.fail { border-color: #EF5350; color: #EF5350; }
+    .test-item { padding: 10px 14px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; margin-bottom: 8px; }
+    .test-item.pass { border-left: 4px solid #C6F432; }
+    .test-item.fail { border-left: 4px solid #EF5350; }
+    .test-head { display: flex; justify-content: space-between; font-weight: 700; }
+    .test-detail { color: #A3A3A3; font-size: 12px; font-family: monospace; margin-top: 4px; }
+    .hidden { display: none !important; }
+    .sandbox { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Kaiser-OP — Fase 2 / Etapa 2 (Dashboard e Inventário)</h1>
+  <div id="summary" class="summary">Executando testes...</div>
+  <div id="results"></div>
+
+  <div id="outside-click-target" class="sandbox"></div>
+  <div id="toast-stack" class="sandbox"></div>
+  <div id="modal-backdrop" class="sandbox"><div id="modal-container"></div></div>
+  <div id="sandbox-root" class="sandbox"></div>
+
+  <script type="module">
+    // Instrumenta document.addEventListener('click') antes de importar dashboard.js
+    const origDocAdd = document.addEventListener.bind(document);
+    let docClickListenerCount = 0;
+    document.addEventListener = function (type, fn, opts) {
+      if (type === 'click') docClickListenerCount += 1;
+      return origDocAdd(type, fn, opts);
+    };
+
+    // Isolamento total do localStorage em memória
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    const realRem = Storage.prototype.removeItem;
+    const realClr = Storage.prototype.clear;
+    const mem = new Map();
+
+    Storage.prototype.getItem = (k) => (mem.has(String(k)) ? mem.get(String(k)) : null);
+    Storage.prototype.setItem = (k, v) => mem.set(String(k), String(v));
+    Storage.prototype.removeItem = (k) => mem.delete(String(k));
+    Storage.prototype.clear = () => mem.clear();
+
+    const { localAdapter } = await import('../js/services/localAdapter.js');
+    const { calcCombateStats } = await import('../js/rules/ordem-v13.js');
+    const { renderDashboard } = await import('../js/views/dashboard.js');
+    const { renderInventarioTab } = await import('../js/tabs/inventario.js');
+
+    const root = document.getElementById('sandbox-root');
+    const modalContainer = document.getElementById('modal-container');
+    const outsideTarget = document.getElementById('outside-click-target');
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+    async function renderInvForAgent(agenteId) {
+      const agente = await localAdapter.getAgente(agenteId);
+      const itens = await localAdapter.listSubItems('agente_itens', agenteId);
+      const combate = calcCombateStats(agente, itens);
+      renderInventarioTab(root, {
+        agente,
+        itens,
+        combate,
+        saveAgentPatch: async (patch) => localAdapter.updateAgente(agenteId, patch),
+        refresh: async () => renderInvForAgent(agenteId),
+      });
+      return { agente, itens };
+    }
+
+    function setSelect(el, value) {
+      el.value = value;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    const tests = [
+      // === DASHBOARD ===
+      {
+        name: '1. Dashboard: abrir e fechar dropdown pelo botão toggle',
+        run: async () => {
+          mem.clear();
+          await localAdapter.createAgente({ nome: 'Arthur', classe: 'Especialista', nex: 10 });
+          await localAdapter.createAgente({ nome: 'Joui', classe: 'Combatente', nex: 15 });
+          await renderDashboard(root);
+
+          const toggle = root.querySelector('[data-menu-toggle]');
+          const menu = toggle.parentElement.querySelector('[data-menu]');
+          assert(menu.classList.contains('hidden'), 'Menu deveria iniciar fechado');
+
+          toggle.click();
+          assert(!menu.classList.contains('hidden'), 'Menu deveria abrir ao clicar no toggle');
+
+          toggle.click();
+          assert(menu.classList.contains('hidden'), 'Menu deveria fechar ao clicar novamente no toggle');
+          return 'Toggle abriu e fechou o dropdown corretamente.';
+        },
+      },
+      {
+        name: '2. Dashboard: abrir repetidamente e fechar com clique externo',
+        run: async () => {
+          const toggle = root.querySelector('[data-menu-toggle]');
+          const menu = toggle.parentElement.querySelector('[data-menu]');
+
+          for (let i = 1; i <= 3; i++) {
+            toggle.click();
+            assert(!menu.classList.contains('hidden'), `Ciclo ${i}: menu não abriu`);
+            outsideTarget.click();
+            assert(menu.classList.contains('hidden'), `Ciclo ${i}: menu não fechou com clique externo`);
+          }
+          return 'Menu abriu e fechou com clique externo em 3 ciclos consecutivos.';
+        },
+      },
+      {
+        name: '3. Dashboard: clicar dentro do menu não fecha indevidamente',
+        run: async () => {
+          const toggle = root.querySelector('[data-menu-toggle]');
+          const menu = toggle.parentElement.querySelector('[data-menu]');
+          toggle.click();
+          assert(!menu.classList.contains('hidden'), 'Menu deveria estar aberto');
+
+          menu.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          assert(!menu.classList.contains('hidden'), 'Clique dentro do menu fechou o menu indevidamente!');
+
+          outsideTarget.click();
+          assert(menu.classList.contains('hidden'), 'Clique externo deveria fechar após clique interno');
+          return 'Clique interno preservou menu aberto; clique externo fechou normalmente.';
+        },
+      },
+      {
+        name: '4. Dashboard: pesquisar repetidamente e reentrar sem acumular listeners',
+        run: async () => {
+          const search = root.querySelector('#dashboard-search');
+          for (const term of ['A', 'Ar', 'Art', '', 'J', 'Jo', '']) {
+            search.value = term;
+            search.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          // Simula sair e reentrar no Dashboard 3 vezes
+          await renderDashboard(root);
+          await renderDashboard(root);
+          await renderDashboard(root);
+
+          assert(docClickListenerCount === 1, `Esperava exatamente 1 listener global de click, obteve ${docClickListenerCount}`);
+          return `Após 7 pesquisas e 3 re-renderizações do Dashboard: docClickListenerCount = ${docClickListenerCount}.`;
+        },
+      },
+      {
+        name: '5. Dashboard: botões dos cards continuam funcionando após pesquisa',
+        run: async () => {
+          const search = root.querySelector('#dashboard-search');
+          search.value = 'Joui';
+          search.dispatchEvent(new Event('input', { bubbles: true }));
+
+          const cards = root.querySelectorAll('.agent-card');
+          assert(cards.length === 1, `Esperava 1 card filtrado, obteve ${cards.length}`);
+
+          cards[0].querySelector('[data-menu-toggle]').click();
+          const dupBtn = cards[0].querySelector('[data-action="duplicate"]');
+          dupBtn.click();
+          await wait(50);
+
+          const all = await localAdapter.listAgentes();
+          assert(all.length === 3 && all.some((a) => a.nome === 'Joui (Cópia)'), 'Duplicação após pesquisa falhou');
+          return 'Ação "Duplicar ficha" executou corretamente após filtrar a grade.';
+        },
+      },
+
+      // === INVENTÁRIO ===
+      {
+        name: '6. Inventário: criar item geral exibe apenas campos pertinentes e salva detalhes {}',
+        run: async () => {
+          mem.clear();
+          const ag = await localAdapter.createAgente({ nome: 'Kaiser', classe: 'Especialista', nex: 5 });
+          window.__invAgentId = ag.id;
+          await renderInvForAgent(ag.id);
+
+          root.querySelector('[data-new-tipo="geral"]').click();
+          const form = modalContainer.querySelector('#item-form');
+          assert(!form.querySelector('[name="dano"]'), 'Item geral não deveria exibir campo dano');
+          assert(!form.querySelector('[name="defesa"]'), 'Item geral não deveria exibir campo defesa');
+
+          form.querySelector('[name="nome"]').value = 'Lanterna Comum';
+          form.querySelector('[name="espacos"]').value = '1';
+          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await wait(40);
+
+          const itens = await localAdapter.listSubItems('agente_itens', ag.id);
+          assert(itens.length === 1 && itens[0].tipo === 'geral', 'Item geral não salvo');
+          assert(Object.keys(itens[0].detalhes || {}).length === 0, `Item geral não deveria ter detalhes extras: ${JSON.stringify(itens[0].detalhes)}`);
+          return 'Item geral criado com detalhes = {} e sem campos de arma/proteção.';
+        },
+      },
+      {
+        name: '7. Inventário: selecionar Arma exibe todos os campos específicos suportados',
+        run: async () => {
+          await renderInvForAgent(window.__invAgentId);
+          root.querySelector('[data-new-tipo="geral"]').click();
+          const form = modalContainer.querySelector('#item-form');
+          setSelect(form.querySelector('[name="tipo"]'), 'arma');
+
+          for (const field of ['dano', 'tipo_dano', 'critico_margem', 'critico_multiplicador', 'pericia', 'atributo_dano', 'alcance']) {
+            assert(form.querySelector(`[name="${field}"]`), `Campo de arma ausente: ${field}`);
+          }
+          assert(!form.querySelector('[name="defesa"]'), 'Arma não deveria exibir campo defesa');
+          return 'Todos os 7 campos de arma renderizados dinamicamente ao mudar tipo.';
+        },
+      },
+      {
+        name: '8. Inventário: preencher Arma, trocar para Proteção e voltar preserva valores',
+        run: async () => {
+          const form = modalContainer.querySelector('#item-form');
+          form.querySelector('[name="dano"]').value = '2d10';
+          form.querySelector('[name="tipo_dano"]').value = 'Balístico';
+          form.querySelector('[name="critico_margem"]').value = '19';
+          form.querySelector('[name="critico_multiplicador"]').value = '3';
+          form.querySelector('[name="pericia"]').value = 'pontaria';
+          form.querySelector('[name="atributo_dano"]').value = 'nenhum';
+          form.querySelector('[name="alcance"]').value = 'Médio';
+
+          setSelect(form.querySelector('[name="tipo"]'), 'protecao');
+          assert(form.querySelector('[name="defesa"]'), 'Campo defesa não apareceu ao trocar para Proteção');
+          assert(!form.querySelector('[name="dano"]'), 'Campo dano deveria sumir ao trocar para Proteção');
+
+          setSelect(form.querySelector('[name="tipo"]'), 'arma');
+          assert(form.querySelector('[name="dano"]').value === '2d10', 'Dano não foi preservado');
+          assert(form.querySelector('[name="tipo_dano"]').value === 'Balístico', 'Tipo de dano não foi preservado');
+          assert(form.querySelector('[name="critico_margem"]').value === '19', 'Margem crítica não foi preservada');
+          assert(form.querySelector('[name="critico_multiplicador"]').value === '3', 'Multiplicador não foi preservado');
+          assert(form.querySelector('[name="pericia"]').value === 'pontaria', 'Perícia não foi preservada');
+          assert(form.querySelector('[name="atributo_dano"]').value === 'nenhum', 'Atributo de dano não foi preservado');
+          assert(form.querySelector('[name="alcance"]').value === 'Médio', 'Alcance não foi preservado');
+          return 'Todos os valores de arma foram preservados após ida e volta por Proteção.';
+        },
+      },
+      {
+        name: '9. Inventário: preencher Proteção, trocar para Geral/Arma e voltar preserva Defesa',
+        run: async () => {
+          const form = modalContainer.querySelector('#item-form');
+          setSelect(form.querySelector('[name="tipo"]'), 'protecao');
+          form.querySelector('[name="defesa"]').value = '10';
+
+          setSelect(form.querySelector('[name="tipo"]'), 'geral');
+          assert(!form.querySelector('[name="defesa"]'), 'Defesa deveria ocultar em Geral');
+
+          setSelect(form.querySelector('[name="tipo"]'), 'protecao');
+          assert(form.querySelector('[name="defesa"]').value === '10', 'Valor de defesa não foi preservado');
+
+          // Salva como proteção para o próximo teste
+          form.querySelector('[name="nome"]').value = 'Colete Tático';
+          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await wait(40);
+          return 'Bônus de defesa (10) preservado ao alternar tipos e salvo com sucesso.';
+        },
+      },
+      {
+        name: '10. Inventário: editar item existente de cada tipo carrega valores e limpa obsoletos ao mudar tipo',
+        run: async () => {
+          const agId = window.__invAgentId;
+          // Cria uma arma via repository
+          const arma = await localAdapter.createSubItem('agente_itens', agId, {
+            nome: 'Katana',
+            tipo: 'arma',
+            subtipo: 'Tática',
+            categoria: 1,
+            espacos: 2,
+            equipado: false,
+            detalhes: { dano: '1d10', critico_margem: 19, critico_multiplicador: 2, alcance: '-', tipo_dano: 'Corte', pericia: 'luta', atributo_dano: 'agi' },
+            descricao: 'Espada',
+          });
+
+          await renderInvForAgent(agId);
+          // Abre edição da Katana
+          const armaCard = root.querySelector(`[data-item-id="${arma.id}"]`);
+          armaCard.querySelector('[data-edit-item]').click();
+          const form = modalContainer.querySelector('#item-form');
+          assert(form.querySelector('[name="dano"]').value === '1d10', 'Dano da Katana não carregou');
+          assert(form.querySelector('[name="critico_margem"]').value === '19', 'Margem da Katana não carregou');
+          assert(form.querySelector('[name="atributo_dano"]').value === 'agi', 'Atributo da Katana não carregou');
+
+          // Converte a Katana para Proteção e salva
+          setSelect(form.querySelector('[name="tipo"]'), 'protecao');
+          form.querySelector('[name="defesa"]').value = '7';
+          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await wait(40);
+
+          const updated = (await localAdapter.listSubItems('agente_itens', agId)).find((i) => i.id === arma.id);
+          assert(updated.tipo === 'protecao', 'Tipo não mudou para protecao');
+          assert(updated.detalhes.defesa === 7, 'Defesa não foi salva');
+          assert(!('dano' in updated.detalhes) && !('critico_margem' in updated.detalhes), `Propriedades obsoletas permaneceram: ${JSON.stringify(updated.detalhes)}`);
+
+          // Converte Proteção para Geral e salva
+          await renderInvForAgent(agId);
+          root.querySelector(`[data-item-id="${arma.id}"] [data-edit-item]`).click();
+          const form2 = modalContainer.querySelector('#item-form');
+          assert(form2.querySelector('[name="defesa"]').value === '7', 'Defesa não carregou ao editar proteção');
+          setSelect(form2.querySelector('[name="tipo"]'), 'geral');
+          form2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await wait(40);
+
+          const updated2 = (await localAdapter.listSubItems('agente_itens', agId)).find((i) => i.id === arma.id);
+          assert(updated2.tipo === 'geral' && Object.keys(updated2.detalhes).length === 0, 'Defesa obsoleta não foi limpa ao mudar para geral');
+          return 'Edição carregou todos os valores e limpeza de propriedades obsoletas funcionou em arma→proteção→geral.';
+        },
+      },
+      {
+        name: '11. Inventário: compatibilidade com itens antigos (formato mínimo anterior)',
+        run: async () => {
+          const agId = window.__invAgentId;
+          const oldWeapon = await localAdapter.createSubItem('agente_itens', agId, {
+            nome: 'Faca Antiga',
+            tipo: 'arma',
+            categoria: 0,
+            espacos: 1,
+            equipado: false,
+            detalhes: { dano: '1d4' },
+            descricao: 'Formato legado sem multiplicador/pericia/alcance',
+          });
+
+          await renderInvForAgent(agId);
+          const card = root.querySelector(`[data-item-id="${oldWeapon.id}"]`);
+          assert(card, 'Item antigo não renderizou na lista');
+          card.querySelector('[data-edit-item]').click();
+
+          const form = modalContainer.querySelector('#item-form');
+          assert(form.querySelector('[name="dano"]').value === '1d4', 'Dano legado perdido');
+          assert(form.querySelector('[name="critico_margem"]').value === '20', 'Fallback margem crítica incorreto');
+          assert(form.querySelector('[name="critico_multiplicador"]').value === '2', 'Fallback multiplicador incorreto');
+          assert(form.querySelector('[name="pericia"]').value === 'luta', 'Fallback perícia incorreto');
+
+          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await wait(40);
+
+          const saved = (await localAdapter.listSubItems('agente_itens', agId)).find((i) => i.id === oldWeapon.id);
+          assert(saved.detalhes.dano === '1d4' && saved.detalhes.critico_multiplicador === 2, 'Item legado não salvou corretamente');
+          return 'Item em formato antigo carregou com fallbacks seguros e salvou sem erros.';
+        },
+      },
+    ];
+
+    async function runAll() {
+      const resultsEl = document.getElementById('results');
+      const summaryEl = document.getElementById('summary');
+      let passed = 0;
+
+      try {
+        for (const t of tests) {
+          const item = document.createElement('div');
+          item.className = 'test-item';
+          try {
+            const detail = await t.run();
+            passed += 1;
+            item.classList.add('pass');
+            item.innerHTML = `<div class="test-head"><span></span><span>PASS</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = detail;
+          } catch (err) {
+            item.classList.add('fail');
+            item.innerHTML = `<div class="test-head"><span></span><span>FAIL</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = err?.stack || err?.message || String(err);
+          }
+          resultsEl.appendChild(item);
+        }
+      } finally {
+        Storage.prototype.getItem = realGet;
+        Storage.prototype.setItem = realSet;
+        Storage.prototype.removeItem = realRem;
+        Storage.prototype.clear = realClr;
+      }
+
+      summaryEl.textContent = `${passed}/${tests.length} testes aprovados`;
+      summaryEl.className = `summary ${passed === tests.length ? 'ok' : 'fail'}`;
+    }
+
+    runAll();
+  </script>
+</body>
+</html>

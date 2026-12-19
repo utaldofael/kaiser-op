@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaiser-OP — Testes Isolados Fase 2 / Etapa 4.2 (Concorrência)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0A0A0A; color: #FFF; padding: 24px; margin: 0; }
+    .summary { padding: 12px 16px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; font-weight: 700; margin-bottom: 16px; }
+    .summary.ok { border-color: #C6F432; color: #C6F432; }
+    .summary.fail { border-color: #EF5350; color: #EF5350; }
+    .test-item { padding: 10px 14px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; margin-bottom: 8px; }
+    .test-item.pass { border-left: 4px solid #C6F432; }
+    .test-item.fail { border-left: 4px solid #EF5350; }
+    .test-head { display: flex; justify-content: space-between; font-weight: 700; }
+    .test-detail { color: #A3A3A3; font-size: 12px; font-family: monospace; margin-top: 4px; }
+    .hidden { display: none !important; }
+    .offscreen { position: fixed; left: -9999px; top: 0; width: 1200px; }
+  </style>
+</head>
+<body>
+  <h1>Kaiser-OP — Fase 2 / Etapa 4.2 (Correções de Concorrência)</h1>
+  <div id="summary" class="summary">Executando testes...</div>
+  <div id="results"></div>
+
+  <main id="app" class="offscreen"></main>
+  <div id="toast-stack" class="offscreen"></div>
+  <div id="modal-backdrop" class="offscreen"><div id="modal-container"></div></div>
+
+  <script type="module">
+    // Instrumenta pagehide para verificar se controlador da ficha permanece vivo
+    const origWinAdd = window.addEventListener.bind(window);
+    const origWinRemove = window.removeEventListener.bind(window);
+    const activePageHide = new Set();
+    window.addEventListener = function (type, fn, opts) {
+      if (type === 'pagehide') activePageHide.add(fn);
+      return origWinAdd(type, fn, opts);
+    };
+    window.removeEventListener = function (type, fn, opts) {
+      if (type === 'pagehide') activePageHide.delete(fn);
+      return origWinRemove(type, fn, opts);
+    };
+
+    // Isola localStorage em memória
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    const realRem = Storage.prototype.removeItem;
+    const realClr = Storage.prototype.clear;
+    const mem = new Map();
+    Storage.prototype.getItem = (k) => (mem.has(String(k)) ? mem.get(String(k)) : null);
+    Storage.prototype.setItem = (k, v) => mem.set(String(k), String(v));
+    Storage.prototype.removeItem = (k) => mem.delete(String(k));
+    Storage.prototype.clear = () => mem.clear();
+
+    // Intercepta fetch para controlar latência de origens.json no teste 7
+    const origFetch = window.fetch.bind(window);
+    let origensDelayMs = 0;
+    window.fetch = async (input, init) => {
+      if (String(input).includes('origens.json') && origensDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, origensDelayMs));
+      }
+      return origFetch(input, init);
+    };
+
+    const { localAdapter } = await import('../js/services/localAdapter.js');
+    const { setRepositoryAdapter } = await import('../js/services/repository.js');
+    await import('../js/app.js');
+
+    const appRoot = document.getElementById('app');
+    const modalContainer = document.getElementById('modal-container');
+    const toastStack = document.getElementById('toast-stack');
+
+    const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+    function assert(cond, msg) { if (!cond) throw new Error(msg); }
+
+    let updateDelayMs = 100;
+    let shouldFailUpdate = false;
+    let updateCalls = 0;
+
+    const controlledAdapter = {
+      mode: 'local',
+      listAgentes: () => localAdapter.listAgentes(),
+      getAgente: (id) => localAdapter.getAgente(id),
+      createAgente: (d) => localAdapter.createAgente(d),
+      updateAgente: async (id, patch) => {
+        updateCalls += 1;
+        await wait(updateDelayMs);
+        if (shouldFailUpdate) {
+          throw new Error('Falha controlada em updateAgente');
+        }
+        return localAdapter.updateAgente(id, patch);
+      },
+      deleteAgente: (id) => localAdapter.deleteAgente(id),
+      duplicateAgente: (id) => localAdapter.duplicateAgente(id),
+      exportAgenteBundle: (id) => localAdapter.exportAgenteBundle(id),
+      importAgenteBundle: (b) => localAdapter.importAgenteBundle(b),
+      listSubItems: (t, aid) => localAdapter.listSubItems(t, aid),
+      createSubItem: (t, aid, d) => localAdapter.createSubItem(t, aid, d),
+      updateSubItem: (t, id, p) => localAdapter.updateSubItem(t, id, p),
+      deleteSubItem: (t, id) => localAdapter.deleteSubItem(t, id),
+    };
+    setRepositoryAdapter(controlledAdapter);
+
+    const agA = await localAdapter.createAgente({
+      nome: 'Agente A', classe: 'Especialista', nex: 10,
+      atributos: { agi: 2, for: 1, int: 2, pre: 2, vig: 1 },
+      pv_atual: 10, pe_atual: 2,
+      descricao: { anotacoes: 'Base A', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+    });
+    const agB = await localAdapter.createAgente({
+      nome: 'Agente B', classe: 'Combatente', nex: 10,
+      atributos: { agi: 1, for: 3, int: 1, pre: 1, vig: 2 },
+    });
+    const agC = await localAdapter.createAgente({
+      nome: 'Agente C', classe: 'Ocultista', nex: 10,
+      atributos: { agi: 1, for: 1, int: 3, pre: 3, vig: 1 },
+    });
+
+    async function goHash(hash, waitMs = 80) {
+      window.location.hash = hash;
+      await wait(waitMs);
+    }
+
+    async function openTab(tabId) {
+      appRoot.querySelector(`[data-tab-id="${tabId}"]`).click();
+      await wait(40);
+    }
+
+    const tests = [
+      {
+        name: '1. Navegação obsoleta (A → B → volta para A antes do flush) não destrói o controlador da ficha',
+        run: async () => {
+          updateDelayMs = 120;
+          shouldFailUpdate = false;
+          await goHash(`#/agente/${encodeURIComponent(agA.id)}`);
+          await openTab('descricao');
+          assert(activePageHide.size === 1, 'Controlador da Descrição deveria registrar 1 pagehide');
+
+          const ta = appRoot.querySelector('#desc-anotacoes');
+          ta.value = 'Texto A1';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+          // Inicia saída para B (flush demora 120ms), mas volta para A em 25ms
+          window.location.hash = `#/agente/${encodeURIComponent(agB.id)}`;
+          await wait(25);
+          window.location.hash = `#/agente/${encodeURIComponent(agA.id)}`;
+          await wait(200);
+
+          assert(appRoot.querySelector('#desc-anotacoes'), 'Ficha A deveria continuar montada');
+          assert(activePageHide.size === 1, `Controlador da ficha foi destruído indevidamente! pagehide=${activePageHide.size}`);
+          return 'Controlador permaneceu vivo (pagehide=1) após navegação obsoleta cancelada.';
+        },
+      },
+      {
+        name: '2. Duas navegações concorrentes (A → B → C) com salvamento bem-sucedido',
+        run: async () => {
+          updateDelayMs = 120;
+          shouldFailUpdate = false;
+          updateCalls = 0;
+
+          const ta = appRoot.querySelector('#desc-anotacoes');
+          ta.value = 'Texto A2 concorrente';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+          window.location.hash = `#/agente/${encodeURIComponent(agB.id)}`;
+          await wait(25);
+          window.location.hash = `#/agente/${encodeURIComponent(agC.id)}`;
+          await wait(260);
+
+          const savedA = await localAdapter.getAgente(agA.id);
+          assert(savedA.descricao.anotacoes === 'Texto A2 concorrente', `Texto de A não salvo: "${savedA.descricao.anotacoes}"`);
+          assert(updateCalls === 1, `Esperava 1 gravação compartilhada, obteve ${updateCalls}`);
+          assert(appRoot.querySelector('[data-field="nome"]')?.value === 'Agente C', `Esperava Agente C montado, obteve "${appRoot.querySelector('[data-field="nome"]')?.value}"`);
+          return 'Texto de A salvo uma única vez e navegação finalizou corretamente em Agente C.';
+        },
+      },
+      {
+        name: '3 & 4. Duas navegações concorrentes sob falha: bloqueia saída e NÃO dispara retry automático',
+        run: async () => {
+          updateDelayMs = 100;
+          shouldFailUpdate = false;
+          await goHash(`#/agente/${encodeURIComponent(agA.id)}`);
+          await openTab('descricao');
+          toastStack.innerHTML = '';
+          updateCalls = 0;
+
+          const ta = appRoot.querySelector('#desc-anotacoes');
+          ta.value = 'Rascunho que falha em corrida';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+          shouldFailUpdate = true;
+          try {
+            window.location.hash = `#/agente/${encodeURIComponent(agB.id)}`;
+            await wait(25);
+            window.location.hash = `#/agente/${encodeURIComponent(agC.id)}`;
+            await wait(260);
+          } finally {
+            shouldFailUpdate = false;
+          }
+
+          assert(window.location.hash === `#/agente/${encodeURIComponent(agA.id)}`, `Hash deveria voltar para A, atual: ${window.location.hash}`);
+          assert(appRoot.querySelector('#desc-anotacoes')?.value === 'Rascunho que falha em corrida', 'Rascunho foi perdido!');
+          assert(updateCalls === 1, `Retry automático indevido! Esperava 1 chamada updateAgente, obteve ${updateCalls}`);
+          const toasts = toastStack.querySelectorAll('[role="alert"]');
+          assert(toasts.length === 1, `Esperava exatamente 1 toast de erro, obteve ${toasts.length}`);
+          return 'Saída bloqueada em A, rascunho preservado, 1 chamada updateAgente e 1 toast (zero retry automático).';
+        },
+      },
+      {
+        name: '5. Nova digitação durante uma gravação em andamento continua sendo salva',
+        run: async () => {
+          updateDelayMs = 120;
+          shouldFailUpdate = false;
+          updateCalls = 0;
+
+          const ta = appRoot.querySelector('#desc-anotacoes');
+          ta.value = 'Parte 1';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+          // Dispara o primeiro flush imediatamente via blur
+          ta.dispatchEvent(new Event('blur'));
+          await wait(30);
+
+          // Enquanto a Parte 1 ainda está gravando (120ms), usuário digita Parte 2
+          ta.value = 'Parte 1 + Parte 2';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+          // Aguarda primeira gravação + follow-up automático concluírem
+          await wait(320);
+
+          const savedA = await localAdapter.getAgente(agA.id);
+          assert(savedA.descricao.anotacoes === 'Parte 1 + Parte 2', `Nova digitação durante gravação foi perdida! Salvo: "${savedA.descricao.anotacoes}"`);
+          assert(updateCalls === 2, `Esperava 2 gravações (Parte 1 + follow-up Parte 2), obteve ${updateCalls}`);
+          return 'Follow-up automático salvou "Parte 1 + Parte 2" assim que a primeira gravação terminou.';
+        },
+      },
+      {
+        name: '6. Dois botões diferentes do Interlúdio não executam gravações simultâneas',
+        run: async () => {
+          updateDelayMs = 120;
+          shouldFailUpdate = false;
+          updateCalls = 0;
+
+          appRoot.querySelector('#btn-interludio-modal').click();
+          const btnNormal = modalContainer.querySelector('[data-rest-fator="1"]');
+          const btnFull = modalContainer.querySelector('#btn-restore-full');
+          assert(btnNormal && btnFull, 'Botões do modal de Interlúdio não encontrados');
+
+          // Clica em dois botões diferentes quase simultaneamente
+          btnNormal.click();
+          btnFull.click();
+          await wait(220);
+
+          assert(updateCalls === 1, `Esperava 1 gravação (trava compartilhada sheet:interludio), obteve ${updateCalls}`);
+          assert(!modalContainer.querySelector('#btn-restore-full'), 'Modal deveria ter fechado após sucesso');
+          return 'Trava compartilhada impediu gravação simultânea entre "Normal" e "Restaurar Tudo".';
+        },
+      },
+      {
+        name: '7. Wizard não sobrescreve rota mais recente quando loadOrigens() termina atrasado',
+        run: async () => {
+          origensDelayMs = 220;
+          try {
+            window.location.hash = '#/novo-agente';
+            await wait(30);
+            window.location.hash = '#/agentes';
+            await wait(320);
+
+            assert(appRoot.querySelector('.dashboard-view'), 'Dashboard foi sobrescrito pelo Wizard atrasado!');
+            assert(!appRoot.querySelector('.wizard-wrapper'), 'Wizard renderizou sobre rota mais recente!');
+            return 'Wizard obsoleto descartou a renderização após loadOrigens(); Dashboard permaneceu ativo.';
+          } finally {
+            origensDelayMs = 0;
+          }
+        },
+      },
+    ];
+
+    async function runAll() {
+      const resultsEl = document.getElementById('results');
+      const summaryEl = document.getElementById('summary');
+      let passed = 0;
+
+      try {
+        for (const t of tests) {
+          const item = document.createElement('div');
+          item.className = 'test-item';
+          try {
+            const detail = await t.run();
+            passed += 1;
+            item.classList.add('pass');
+            item.innerHTML = `<div class="test-head"><span></span><span>PASS</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = detail;
+          } catch (err) {
+            item.classList.add('fail');
+            item.innerHTML = `<div class="test-head"><span></span><span>FAIL</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = err?.stack || err?.message || String(err);
+          }
+          resultsEl.appendChild(item);
+        }
+      } finally {
+        setRepositoryAdapter(localAdapter);
+        window.fetch = origFetch;
+        Storage.prototype.getItem = realGet;
+        Storage.prototype.setItem = realSet;
+        Storage.prototype.removeItem = realRem;
+        Storage.prototype.clear = realClr;
+      }
+
+      summaryEl.textContent = `${passed}/${tests.length} testes aprovados`;
+      summaryEl.className = `summary ${passed === tests.length ? 'ok' : 'fail'}`;
+    }
+
+    runAll();
+  </script>
+</body>
+</html>

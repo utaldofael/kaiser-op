@@ -13,7 +13,8 @@ import {
   createNewAgentData,
 } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
-import { escapeHtml } from '../utils/modal.js';
+import { escapeHtml, showErrorToast } from '../utils/modal.js';
+import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 
 const STEPS = [
   { id: 1, label: 'Atributos' },
@@ -43,8 +44,9 @@ async function loadOrigens() {
   return origensCache;
 }
 
-export async function renderWizard(root) {
+export async function renderWizard(root, { isStale = () => false } = {}) {
   const origens = await loadOrigens();
+  if (isStale()) return;
 
   const state = {
     step: 1,
@@ -445,50 +447,59 @@ export async function renderWizard(root) {
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const fd = new FormData(form);
-      const clsObj = CLASSES[chosenClass] || CLASSES.Combatente;
+      const submitBtn = form.querySelector('button[type="submit"]');
+      await runWithButtonLock(submitBtn, () =>
+        runWithKeyLock('wizard:create-agent', async () => {
+          const fd = new FormData(form);
+          const clsObj = CLASSES[chosenClass] || CLASSES.Combatente;
 
-      const payload = createNewAgentData({
-        nome: String(fd.get('nome') || 'Novo Agente'),
-        jogador: String(fd.get('jogador') || ''),
-        origem: chosenOrigin.nome,
-        classe: chosenClass,
-        atributos: state.atributos,
-        periciasOrigem: chosenOrigin.pericias || [],
-        descricao: {
-          anotacoes: '',
-          aparencia: String(fd.get('aparencia') || ''),
-          personalidade: String(fd.get('personalidade') || ''),
-          historico: String(fd.get('historico') || ''),
-          objetivo: String(fd.get('objetivo') || ''),
-        },
-      });
+          const payload = createNewAgentData({
+            nome: String(fd.get('nome') || 'Novo Agente'),
+            jogador: String(fd.get('jogador') || ''),
+            origem: chosenOrigin.nome,
+            classe: chosenClass,
+            atributos: state.atributos,
+            periciasOrigem: chosenOrigin.pericias || [],
+            descricao: {
+              anotacoes: '',
+              aparencia: String(fd.get('aparencia') || ''),
+              personalidade: String(fd.get('personalidade') || ''),
+              historico: String(fd.get('historico') || ''),
+              objetivo: String(fd.get('objetivo') || ''),
+            },
+          });
 
-      const created = await repository.createAgente(payload);
+          try {
+            const created = await repository.createAgente(payload);
 
-      // Poder da Origem
-      if (chosenOrigin?.poder) {
-        await repository.createHabilidade(created.id, {
-          nome: chosenOrigin.poder,
-          fonte: 'oficial',
-          categoria: 'Origem',
-          descricao: chosenOrigin.poderDescricao || `Poder da origem ${chosenOrigin.nome}.`,
-          imagem_url: '',
-        });
-      }
+            // Poder da Origem
+            if (chosenOrigin?.poder) {
+              await repository.createHabilidade(created.id, {
+                nome: chosenOrigin.poder,
+                fonte: 'oficial',
+                categoria: 'Origem',
+                descricao: chosenOrigin.poderDescricao || `Poder da origem ${chosenOrigin.nome}.`,
+                imagem_url: '',
+              });
+            }
 
-      // Habilidades iniciais da Classe (NEX 5% ou Mundano NEX 0%)
-      for (const hab of clsObj.habilidadesIniciais || []) {
-        await repository.createHabilidade(created.id, {
-          nome: hab.nome,
-          fonte: 'oficial',
-          categoria: hab.categoria,
-          descricao: hab.descricao,
-          imagem_url: '',
-        });
-      }
+            // Habilidades iniciais da Classe (NEX 5% ou Mundano NEX 0%)
+            for (const hab of clsObj.habilidadesIniciais || []) {
+              await repository.createHabilidade(created.id, {
+                nome: hab.nome,
+                fonte: 'oficial',
+                categoria: hab.categoria,
+                descricao: hab.descricao,
+                imagem_url: '',
+              });
+            }
 
-      window.location.hash = `#/agente/${encodeURIComponent(created.id)}`;
+            window.location.hash = `#/agente/${encodeURIComponent(created.id)}`;
+          } catch (err) {
+            showErrorToast(err.message || 'Não foi possível criar o agente.', 'Erro ao Salvar');
+          }
+        })
+      );
     });
   };
 

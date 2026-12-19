@@ -8,7 +8,28 @@
  *   - agente_itens
  */
 
-const STORAGE_KEY = 'kaiser_op_db_v1';
+import { isPlainObject, sanitizeImageUrl, validateAndNormalizeBundle } from '../utils/sanitize.js';
+
+export const STORAGE_KEY = 'kaiser_op_db_v1';
+export const CORRUPTED_BACKUP_KEY = 'kaiser_op_db_v1_corrupted_backup';
+export const CORRUPTED_META_KEY = 'kaiser_op_db_v1_corrupted_meta';
+
+const TABLE_KEYS = [
+  'agentes',
+  'agente_ataques',
+  'agente_habilidades',
+  'agente_rituais',
+  'agente_itens',
+];
+
+export class StorageIntegrityError extends Error {
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = 'StorageIntegrityError';
+    this.code = code;
+    this.details = details;
+  }
+}
 
 function generateId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -27,23 +48,139 @@ function createEmptyDb() {
   };
 }
 
-function readDb() {
+function isQuotaError(err) {
+  return (
+    err?.name === 'QuotaExceededError' ||
+    err?.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    err?.code === 22 ||
+    err?.code === 1014
+  );
+}
+
+function preserveCorruptedBackup(raw, reason) {
+  let backupSaved = false;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createEmptyDb();
-    const parsed = JSON.parse(raw);
-    return {
+    const existingBackup = localStorage.getItem(CORRUPTED_BACKUP_KEY);
+    if (existingBackup !== raw) {
+      localStorage.setItem(CORRUPTED_BACKUP_KEY, raw);
+    }
+    localStorage.setItem(
+      CORRUPTED_META_KEY,
+      JSON.stringify({
+        backed_up_at: new Date().toISOString(),
+        original_key: STORAGE_KEY,
+        reason: String(reason || 'JSON inválido'),
+        length: raw.length,
+      })
+    );
+    backupSaved = true;
+  } catch (backupErr) {
+    console.error('[localAdapter] Falha ao gravar backup do conteúdo corrompido:', backupErr);
+  }
+  return backupSaved;
+}
+
+function parseAndValidateRawDb(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    return { valid: false, reason: `JSON malformado (${err.message})` };
+  }
+
+  if (!isPlainObject(parsed)) {
+    return { valid: false, reason: 'Raiz do armazenamento não é um objeto JSON válido.' };
+  }
+
+  for (const key of TABLE_KEYS) {
+    if (parsed[key] !== undefined && !Array.isArray(parsed[key])) {
+      return { valid: false, reason: `Tabela "${key}" corrompida (esperado array).` };
+    }
+  }
+
+  return {
+    valid: true,
+    db: {
       ...createEmptyDb(),
       ...parsed,
-    };
+    },
+  };
+}
+
+function throwCorruptedError(raw, reason) {
+  const backupSaved = preserveCorruptedBackup(raw, reason);
+  const backupNotice = backupSaved
+    ? `Um backup do conteúdo original foi preservado em "${CORRUPTED_BACKUP_KEY}".`
+    : 'Não foi possível criar uma cópia de backup extra, mas os dados originais foram mantidos intactos.';
+
+  throw new StorageIntegrityError(
+    'STORAGE_CORRUPTED',
+    `Os dados locais estão corrompidos (${reason}). ${backupNotice} As gravações foram bloqueadas para evitar sobrescrever seus dados.`,
+    {
+      backupKey: CORRUPTED_BACKUP_KEY,
+      backupSaved,
+      reason,
+    }
+  );
+}
+
+function readDb() {
+  let raw;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY);
   } catch (err) {
-    console.error('[localAdapter] Erro ao ler localStorage:', err);
-    return createEmptyDb();
+    throw new StorageIntegrityError(
+      'STORAGE_READ_FAILED',
+      'Não foi possível acessar o armazenamento local (localStorage). Verifique as permissões do navegador.',
+      { cause: err }
+    );
   }
+
+  if (raw === null) return createEmptyDb();
+
+  const result = parseAndValidateRawDb(raw);
+  if (!result.valid) {
+    throwCorruptedError(raw, result.reason);
+  }
+  return result.db;
 }
 
 function writeDb(db) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+  // Impede que qualquer gravação sobrescreva dados corrompidos potencialmente recuperáveis
+  let existingRaw = null;
+  try {
+    existingRaw = localStorage.getItem(STORAGE_KEY);
+  } catch (err) {
+    throw new StorageIntegrityError(
+      'STORAGE_READ_FAILED',
+      'Não foi possível verificar o armazenamento local antes de salvar.',
+      { cause: err }
+    );
+  }
+
+  if (existingRaw !== null) {
+    const check = parseAndValidateRawDb(existingRaw);
+    if (!check.valid) {
+      throwCorruptedError(existingRaw, check.reason);
+    }
+  }
+
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+  } catch (err) {
+    if (isQuotaError(err)) {
+      throw new StorageIntegrityError(
+        'STORAGE_QUOTA_EXCEEDED',
+        'Não foi possível salvar: o espaço do armazenamento local (localStorage) está cheio. Exporte ou remova fichas antigas para liberar espaço.',
+        { cause: err }
+      );
+    }
+    throw new StorageIntegrityError(
+      'STORAGE_WRITE_FAILED',
+      'Não foi possível salvar os dados no armazenamento local. Verifique se o navegador permite gravação em localStorage.',
+      { cause: err }
+    );
+  }
 }
 
 export const localAdapter = {
@@ -78,9 +215,13 @@ export const localAdapter = {
     const db = readDb();
     const idx = db.agentes.findIndex((a) => a.id === id);
     if (idx === -1) return null;
+    const safePatch = { ...patch };
+    if (safePatch.portrait_url !== undefined) {
+      safePatch.portrait_url = sanitizeImageUrl(safePatch.portrait_url);
+    }
     db.agentes[idx] = {
       ...db.agentes[idx],
-      ...patch,
+      ...safePatch,
       id,
       updated_at: new Date().toISOString(),
     };
@@ -147,13 +288,13 @@ export const localAdapter = {
   },
 
   async importAgenteBundle(bundle) {
-    if (!bundle?.agente) throw new Error('Arquivo JSON inválido para importação.');
+    const normalized = validateAndNormalizeBundle(bundle);
     const db = readDb();
     const now = new Date().toISOString();
     const newId = generateId();
 
     const agente = {
-      ...bundle.agente,
+      ...normalized.agente,
       id: newId,
       created_at: now,
       updated_at: now,
@@ -170,10 +311,10 @@ export const localAdapter = {
       }
     };
 
-    mapInsert('agente_ataques', bundle.ataques);
-    mapInsert('agente_habilidades', bundle.habilidades);
-    mapInsert('agente_rituais', bundle.rituais);
-    mapInsert('agente_itens', bundle.itens);
+    mapInsert('agente_ataques', normalized.ataques);
+    mapInsert('agente_habilidades', normalized.habilidades);
+    mapInsert('agente_rituais', normalized.rituais);
+    mapInsert('agente_itens', normalized.itens);
 
     writeDb(db);
     return agente;

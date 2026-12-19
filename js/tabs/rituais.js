@@ -5,7 +5,9 @@
 import { RITUAL_CUSTO_PE, calcDtRituais } from '../rules/ordem-v13.js';
 import { rollFormula } from '../services/dice.js';
 import { repository } from '../services/repository.js';
-import { closeModal, escapeHtml, openModal } from '../utils/modal.js';
+import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
+import { closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
+import { toSafeNumber } from '../utils/sanitize.js';
 
 let rituaisCatalog = null;
 
@@ -51,7 +53,8 @@ export function renderRituaisTab(container, ctx) {
   } else {
     listEl.innerHTML = rituais
       .map((rit) => {
-        const custoPe = RITUAL_CUSTO_PE[rit.circulo] || 1;
+        const safeCirculo = toSafeNumber(rit.circulo, 1, { min: 1, max: 4, integer: true });
+        const custoPe = RITUAL_CUSTO_PE[safeCirculo] || 1;
         return `
           <div class="item-card" data-rit-id="${escapeHtml(rit.id)}">
             <div class="item-card-header" data-toggle-card>
@@ -61,7 +64,7 @@ export function renderRituaisTab(container, ctx) {
                   <div class="item-card-title">${escapeHtml(rit.nome)}</div>
                   <div class="item-card-sub">
                     <span><strong>${escapeHtml(rit.elemento)}</strong></span>
-                    <span>${Number(rit.circulo) || 1}º Círculo (${custoPe} PE)</span>
+                    <span>${safeCirculo}º Círculo (${custoPe} PE)</span>
                     <span>${escapeHtml(rit.execucao || 'Padrão')}</span>
                   </div>
                 </div>
@@ -123,11 +126,20 @@ export function renderRituaisTab(container, ctx) {
         openRitualModal(agente.id, rit, refresh);
       });
 
-      card.querySelector('[data-del-rit]')?.addEventListener('click', async () => {
-        if (confirm(`Remover ritual "${rit.nome}"?`)) {
-          await repository.deleteRitual(rit.id);
-          await refresh();
-        }
+      const delRitBtn = card.querySelector('[data-del-rit]');
+      delRitBtn?.addEventListener('click', async () => {
+        await runWithButtonLock(delRitBtn, () =>
+          runWithKeyLock(`rit:delete:${rit.id}`, async () => {
+            if (confirm(`Remover ritual "${rit.nome}"?`)) {
+              try {
+                await repository.deleteRitual(rit.id);
+                await refresh();
+              } catch (err) {
+                showErrorToast(err.message || 'Não foi possível remover o ritual.', 'Erro ao Salvar');
+              }
+            }
+          })
+        );
       });
     });
   }
@@ -220,7 +232,7 @@ async function openRitualCatalogModal(agenteId, agentRituais, refresh) {
                 <div style="min-width:0">
                   <div class="catalog-acc-title-line">
                     <span class="catalog-acc-title">${escapeHtml(r.nome)}</span>
-                    <span class="catalog-acc-sub">${escapeHtml(r.elemento)} · ${r.circulo}º Círculo</span>
+                    <span class="catalog-acc-sub">${escapeHtml(r.elemento)} · ${toSafeNumber(r.circulo, 1, { min: 1, max: 4, integer: true })}º Círculo</span>
                   </div>
                   <div class="catalog-acc-meta">
                     <span><span class="catalog-meta-label">Execução:</span> ${escapeHtml(r.execucao || 'Padrão')}</span>
@@ -253,11 +265,17 @@ async function openRitualCatalogModal(agenteId, agentRituais, refresh) {
           btn.addEventListener('click', async () => {
             const chosen = items[Number(btn.dataset.addIdx)];
             if (!chosen) return;
-            const { id: _id, agente_id: _aid, ...clean } = chosen;
-            await repository.createRitual(agenteId, clean);
-            btn.textContent = '✓';
-            setTimeout(() => { btn.textContent = '+'; }, 900);
-            await refresh();
+            await runWithButtonLock(btn, async () => {
+              const { id: _id, agente_id: _aid, ...clean } = chosen;
+              try {
+                await repository.createRitual(agenteId, clean);
+                await refresh();
+                btn.textContent = '✓';
+                setTimeout(() => { if (btn.isConnected) btn.textContent = '+'; }, 900);
+              } catch (err) {
+                showErrorToast(err.message || 'Não foi possível adicionar o ritual.', 'Erro ao Salvar');
+              }
+            });
           });
         });
       };
@@ -379,31 +397,41 @@ function openRitualModal(agenteId, existing, refresh) {
       <button type="submit" form="ritual-form" class="btn btn-primary">Salvar</button>
     `,
     onMount: (el) => {
-      el.querySelector('#ritual-form').addEventListener('submit', async (e) => {
+      const form = el.querySelector('#ritual-form');
+      const submitBtn = el.querySelector('button[type="submit"][form="ritual-form"]');
+      form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const fd = new FormData(e.target);
-        const payload = {
-          nome: String(fd.get('nome') || '').trim(),
-          elemento: String(fd.get('elemento') || 'Conhecimento'),
-          circulo: Number(fd.get('circulo') || 1),
-          execucao: String(fd.get('execucao') || '').trim(),
-          alcance: String(fd.get('alcance') || '').trim(),
-          alvo: String(fd.get('alvo') || '').trim(),
-          duracao: String(fd.get('duracao') || '').trim(),
-          resistencia: String(fd.get('resistencia') || '').trim(),
-          dados_base: String(fd.get('dados_base') || '').trim(),
-          dados_discente: String(fd.get('dados_discente') || '').trim(),
-          dados_verdadeiro: String(fd.get('dados_verdadeiro') || '').trim(),
-          descricao: String(fd.get('descricao') || '').trim(),
-        };
+        await runWithButtonLock(submitBtn, () =>
+          runWithKeyLock(`rit:save:${existing?.id || 'new'}`, async () => {
+            const fd = new FormData(form);
+            const payload = {
+              nome: String(fd.get('nome') || '').trim(),
+              elemento: String(fd.get('elemento') || 'Conhecimento'),
+              circulo: Number(fd.get('circulo') || 1),
+              execucao: String(fd.get('execucao') || '').trim(),
+              alcance: String(fd.get('alcance') || '').trim(),
+              alvo: String(fd.get('alvo') || '').trim(),
+              duracao: String(fd.get('duracao') || '').trim(),
+              resistencia: String(fd.get('resistencia') || '').trim(),
+              dados_base: String(fd.get('dados_base') || '').trim(),
+              dados_discente: String(fd.get('dados_discente') || '').trim(),
+              dados_verdadeiro: String(fd.get('dados_verdadeiro') || '').trim(),
+              descricao: String(fd.get('descricao') || '').trim(),
+            };
 
-        if (existing) {
-          await repository.updateRitual(existing.id, payload);
-        } else {
-          await repository.createRitual(agenteId, payload);
-        }
-        closeModal();
-        await refresh();
+            try {
+              if (existing) {
+                await repository.updateRitual(existing.id, payload);
+              } else {
+                await repository.createRitual(agenteId, payload);
+              }
+              closeModal();
+              await refresh();
+            } catch (err) {
+              showErrorToast(err.message || 'Não foi possível salvar o ritual.', 'Erro ao Salvar');
+            }
+          })
+        );
       });
     },
   });

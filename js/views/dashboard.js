@@ -4,10 +4,48 @@
 
 import { calcRecursosMax } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
-import { escapeHtml, formatShortDate, getInitials } from '../utils/modal.js';
+import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
+import { escapeHtml, formatShortDate, getInitials, showErrorToast } from '../utils/modal.js';
+import { sanitizeImageUrl, toSafeNumber } from '../utils/sanitize.js';
 
-export async function renderDashboard(root) {
-  const agentes = await repository.listAgentes();
+let activeGridContainer = null;
+let outsideClickBound = false;
+
+function closeAllMenus(container = activeGridContainer) {
+  if (!container) return;
+  container.querySelectorAll('[data-menu]').forEach((m) => m.classList.add('hidden'));
+}
+
+function handleDocumentClick(e) {
+  if (!activeGridContainer || !activeGridContainer.isConnected) return;
+  if (e.target.closest('[data-menu]') || e.target.closest('[data-menu-toggle]')) return;
+  closeAllMenus(activeGridContainer);
+}
+
+function ensureOutsideClickListener() {
+  if (outsideClickBound) return;
+  document.addEventListener('click', handleDocumentClick);
+  outsideClickBound = true;
+}
+
+export async function renderDashboard(root, { isStale = () => false } = {}) {
+  let agentes;
+  try {
+    agentes = await repository.listAgentes();
+  } catch (err) {
+    if (isStale()) return;
+    root.innerHTML = `
+      <section class="dashboard-view">
+        <div class="empty-state" style="border-color: var(--color-danger)">
+          <strong style="color: var(--color-danger)">Falha de integridade no armazenamento local</strong>
+          <p>${escapeHtml(err.message || 'Não foi possível ler os dados salvos.')}</p>
+        </div>
+      </section>
+    `;
+    showErrorToast(err.message || 'Falha ao carregar agentes.', 'Erro de Armazenamento');
+    return;
+  }
+  if (isStale()) return;
   let searchQuery = '';
 
   root.innerHTML = `
@@ -38,6 +76,9 @@ export async function renderDashboard(root) {
   const gridContainer = root.querySelector('#agents-grid-container');
   const searchInput = root.querySelector('#dashboard-search');
   const importInput = root.querySelector('#import-file-input');
+
+  activeGridContainer = gridContainer;
+  ensureOutsideClickListener();
 
   const drawGrid = (list) => {
     const filtered = searchQuery
@@ -76,21 +117,36 @@ export async function renderDashboard(root) {
   importInput.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    try {
-      const text = await file.text();
-      const bundle = JSON.parse(text);
-      await repository.importAgenteBundle(bundle);
-      renderDashboard(root);
-    } catch (err) {
-      alert(`Não foi possível importar o arquivo: ${err.message}`);
-    }
+    const importBtn = root.querySelector('#btn-import-agent');
+    await runWithButtonLock(importBtn, () =>
+      runWithKeyLock('dashboard:import', async () => {
+        try {
+          const text = await file.text();
+          let bundle;
+          try {
+            bundle = JSON.parse(text);
+          } catch {
+            throw new Error('O arquivo selecionado não contém um JSON válido.');
+          }
+          await repository.importAgenteBundle(bundle);
+          await renderDashboard(root);
+        } catch (err) {
+          showErrorToast(err.message || 'Falha ao importar o arquivo JSON.', 'Erro na Importação');
+        }
+      })
+    );
   });
 }
 
 function renderAgentCard(agente) {
   const max = calcRecursosMax(agente);
-  const avatarHtml = agente.portrait_url
-    ? `<img src="${escapeHtml(agente.portrait_url)}" alt="${escapeHtml(agente.nome)}" />`
+  const safePortrait = sanitizeImageUrl(agente.portrait_url);
+  const safeNex = toSafeNumber(agente.nex, 5, { min: 0, max: 99, integer: true });
+  const safePv = toSafeNumber(agente.pv_atual, max.pvMax, { min: 0, integer: true });
+  const safeSan = toSafeNumber(agente.san_atual, max.sanMax, { min: 0, integer: true });
+  const safePe = toSafeNumber(agente.pe_atual, max.peMax, { min: 0, integer: true });
+  const avatarHtml = safePortrait
+    ? `<img src="${escapeHtml(safePortrait)}" alt="${escapeHtml(agente.nome)}" />`
     : escapeHtml(getInitials(agente.nome));
 
   return `
@@ -101,7 +157,7 @@ function renderAgentCard(agente) {
           <div style="min-width:0">
             <h3 class="agent-card-name">${escapeHtml(agente.nome)}</h3>
             <div class="agent-card-meta">
-              ${escapeHtml(agente.classe)} · NEX ${Number(agente.nex) ?? 5}%
+              ${escapeHtml(agente.classe)} · NEX ${safeNex}%
             </div>
             <div class="agent-card-meta">
               ${escapeHtml(agente.origem || 'Sem origem')}${agente.jogador ? ` · ${escapeHtml(agente.jogador)}` : ''}
@@ -122,15 +178,15 @@ function renderAgentCard(agente) {
       <div class="agent-card-stats">
         <div class="mini-stat">
           <span class="mini-stat-label">Vida</span>
-          <span class="mini-stat-value" style="color: var(--color-pv)">${agente.pv_atual ?? max.pvMax}/${max.pvMax}</span>
+          <span class="mini-stat-value" style="color: var(--color-pv)">${safePv}/${max.pvMax}</span>
         </div>
         <div class="mini-stat">
           <span class="mini-stat-label">Sanidade</span>
-          <span class="mini-stat-value" style="color: var(--color-san)">${agente.san_atual ?? max.sanMax}/${max.sanMax}</span>
+          <span class="mini-stat-value" style="color: var(--color-san)">${safeSan}/${max.sanMax}</span>
         </div>
         <div class="mini-stat">
           <span class="mini-stat-label">Esforço</span>
-          <span class="mini-stat-value" style="color: var(--color-pe)">${agente.pe_atual ?? max.peMax}/${max.peMax}</span>
+          <span class="mini-stat-value" style="color: var(--color-pe)">${safePe}/${max.peMax}</span>
         </div>
       </div>
 
@@ -143,21 +199,21 @@ function renderAgentCard(agente) {
 }
 
 function bindCardEvents(container, root) {
-  const closeAllMenus = () => {
-    container.querySelectorAll('[data-menu]').forEach((m) => m.classList.add('hidden'));
-  };
-
   container.querySelectorAll('[data-menu-toggle]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const menu = btn.parentElement.querySelector('[data-menu]');
       const wasOpen = !menu.classList.contains('hidden');
-      closeAllMenus();
+      closeAllMenus(container);
       if (!wasOpen) menu.classList.remove('hidden');
     });
   });
 
-  document.addEventListener('click', closeAllMenus, { once: true });
+  container.querySelectorAll('[data-menu]').forEach((menu) => {
+    menu.addEventListener('click', (e) => {
+      e.stopPropagation();
+    });
+  });
 
   container.querySelectorAll('[data-action]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
@@ -166,29 +222,37 @@ function bindCardEvents(container, root) {
       const card = btn.closest('[data-agent-id]');
       const id = card?.dataset.agentId;
       if (!id) return;
-      closeAllMenus();
+      closeAllMenus(container);
 
-      if (action === 'duplicate') {
-        await repository.duplicateAgente(id);
-        renderDashboard(root);
-      } else if (action === 'export') {
-        const bundle = await repository.exportAgenteBundle(id);
-        if (!bundle) return;
-        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        const safeName = (bundle.agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
-        a.href = url;
-        a.download = `kaiser-op-${safeName}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-      } else if (action === 'delete') {
-        const name = card.querySelector('.agent-card-name')?.textContent || 'este agente';
-        if (confirm(`Deseja realmente deletar a ficha de "${name}"?`)) {
-          await repository.deleteAgente(id);
-          renderDashboard(root);
-        }
-      }
+      await runWithButtonLock(btn, () =>
+        runWithKeyLock(`dashboard:${action}:${id}`, async () => {
+          try {
+            if (action === 'duplicate') {
+              await repository.duplicateAgente(id);
+              await renderDashboard(root);
+            } else if (action === 'export') {
+              const bundle = await repository.exportAgenteBundle(id);
+              if (!bundle) return;
+              const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              const safeName = (bundle.agente.nome || 'agente').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
+              a.href = url;
+              a.download = `kaiser-op-${safeName}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+            } else if (action === 'delete') {
+              const name = card.querySelector('.agent-card-name')?.textContent || 'este agente';
+              if (confirm(`Deseja realmente deletar a ficha de "${name}"?`)) {
+                await repository.deleteAgente(id);
+                await renderDashboard(root);
+              }
+            }
+          } catch (err) {
+            showErrorToast(err.message || 'Não foi possível concluir a operação.', 'Erro ao Salvar');
+          }
+        })
+      );
     });
   });
 }
