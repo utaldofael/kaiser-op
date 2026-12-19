@@ -14,7 +14,9 @@ import {
 } from '../rules/ordem-v13.js';
 import { repository } from '../services/repository.js';
 import { openImageCropModal } from '../utils/image.js';
-import { escapeHtml, getInitials } from '../utils/modal.js';
+import { escapeHtml, getInitials, showErrorToast } from '../utils/modal.js';
+import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
+import { ALLOWED_IMAGE_MIME_TYPES, sanitizeImageUrl } from '../utils/sanitize.js';
 
 const STEPS = [
   { id: 1, label: 'Atributos' },
@@ -44,8 +46,9 @@ async function loadOrigens() {
   return origensCache;
 }
 
-export async function renderWizard(root) {
+export async function renderWizard(root, { isStale = () => false } = {}) {
   const origens = await loadOrigens();
+  if (isStale()) return;
 
   const state = {
     step: 1,
@@ -253,14 +256,21 @@ export async function renderWizard(root) {
       }
 
       listEl.innerHTML = filtered
-        .map((o) => {
+        .map((o, idx) => {
           const isOpen = state.expandedOrigins.has(o.nome);
           const isSelected = state.origem?.nome === o.nome;
+          const bodyId = `wizard-origin-body-${idx}`;
           return `
             <article class="origin-card ${isOpen ? 'open' : ''} ${isSelected ? 'is-selected' : ''}" data-origin-name="${escapeHtml(o.nome)}">
-              <div class="origin-card-head" data-origin-toggle>
-                <div class="item-card-title-wrap">
-                  <span class="item-chevron">▼</span>
+              <div class="origin-card-head">
+                <button
+                  type="button"
+                  class="item-card-title-wrap accordion-trigger"
+                  data-origin-toggle
+                  aria-expanded="${isOpen ? 'true' : 'false'}"
+                  aria-controls="${bodyId}"
+                >
+                  <span class="item-chevron" aria-hidden="true">▼</span>
                   <div>
                     <div class="item-card-title">${escapeHtml(o.nome)}</div>
                     <div class="item-card-sub">
@@ -268,15 +278,14 @@ export async function renderWizard(root) {
                       <span>Poder: <strong>${escapeHtml(o.poder)}</strong></span>
                     </div>
                   </div>
-                </div>
+                </button>
                 <button
                   type="button"
                   class="btn ${isSelected ? 'btn-primary' : 'btn-outline'} btn-sm"
                   data-choose-origin
-                  onclick="event.stopPropagation()"
                 >${isSelected ? 'Escolhida ✓' : 'Escolher'}</button>
               </div>
-              <div class="origin-card-body">
+              <div class="origin-card-body" id="${bodyId}">
                 <p style="margin:0 0 10px">${escapeHtml(o.descricao || '')}</p>
                 <p style="margin:0 0 8px"><span class="origin-highlight">Perícias treinadas.</span> ${escapeHtml(o.periciasTexto || '—')}</p>
                 <p style="margin:0"><span class="origin-highlight">${escapeHtml(o.poder)}.</span> ${escapeHtml(o.poderDescricao || '')}</p>
@@ -286,13 +295,15 @@ export async function renderWizard(root) {
         })
         .join('');
 
-      listEl.querySelectorAll('[data-origin-toggle]').forEach((head) => {
-        head.addEventListener('click', () => {
-          const card = head.parentElement;
+      listEl.querySelectorAll('[data-origin-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const card = btn.closest('.origin-card');
+          if (!card) return;
           const name = card.dataset.originName;
           if (state.expandedOrigins.has(name)) state.expandedOrigins.delete(name);
           else state.expandedOrigins.add(name);
-          card.classList.toggle('open');
+          const isOpen = card.classList.toggle('open');
+          btn.setAttribute('aria-expanded', String(isOpen));
         });
       });
 
@@ -417,16 +428,16 @@ export async function renderWizard(root) {
                 style="width:68px; height:68px; font-size:22px; border-radius:var(--radius-md)"
               >
                 ${
-                  state.final.portrait_url
-                    ? `<img src="${escapeHtml(state.final.portrait_url)}" alt="Ícone do agente" />`
+                  sanitizeImageUrl(state.final.portrait_url)
+                    ? `<img src="${escapeHtml(sanitizeImageUrl(state.final.portrait_url))}" alt="Ícone do agente" />`
                     : escapeHtml(getInitials(state.final.nome || 'AG'))
                 }
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
                 <button type="button" class="btn btn-outline btn-sm" id="wf-btn-upload">Escolher imagem</button>
-                ${state.final.portrait_url ? '<button type="button" class="btn btn-ghost btn-sm" id="wf-btn-clear-img">Remover</button>' : ''}
-                <input type="file" id="wf-file-input" accept="image/*" class="hidden" />
-                <span style="font-size:11px; color:var(--color-text-muted)">PNG, JPG ou WebP</span>
+                ${sanitizeImageUrl(state.final.portrait_url) ? '<button type="button" class="btn btn-ghost btn-sm" id="wf-btn-clear-img">Remover</button>' : ''}
+                <input type="file" id="wf-file-input" accept="${ALLOWED_IMAGE_MIME_TYPES.join(',')}" class="hidden" />
+                <span style="font-size:11px; color:var(--color-text-muted)">PNG, JPEG ou WebP</span>
               </div>
             </div>
           </div>
@@ -461,8 +472,10 @@ export async function renderWizard(root) {
 
     const form = body.querySelector('#wizard-final-form');
 
-    // Upload de imagem na etapa 4
+    // Upload e recorte 1:1 de imagem na etapa 4 (com guarda contra navegação obsoleta)
     const fileInput = body.querySelector('#wf-file-input');
+    const isStepFinalStale = () => isStale() || state.step !== 4 || !form.isConnected;
+
     body.querySelector('#wf-btn-upload')?.addEventListener('click', () => {
       fileInput.value = '';
       fileInput.click();
@@ -470,10 +483,13 @@ export async function renderWizard(root) {
     fileInput?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      openImageCropModal(file, {
+      void openImageCropModal(file, {
+        isStale: isStepFinalStale,
         onConfirm: (croppedDataUrl) => {
-          state.final.portrait_url = croppedDataUrl;
+          if (isStepFinalStale()) return true;
+          state.final.portrait_url = sanitizeImageUrl(croppedDataUrl);
           draw();
+          return true;
         },
       });
     });
@@ -491,51 +507,60 @@ export async function renderWizard(root) {
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const fd = new FormData(form);
-      const clsObj = CLASSES[chosenClass] || CLASSES.Combatente;
+      const submitBtn = form.querySelector('button[type="submit"]');
+      await runWithButtonLock(submitBtn, () =>
+        runWithKeyLock('wizard:create-agent', async () => {
+          const fd = new FormData(form);
+          const clsObj = CLASSES[chosenClass] || CLASSES.Combatente;
 
-      const payload = createNewAgentData({
-        nome: String(fd.get('nome') || 'Novo Agente'),
-        jogador: String(fd.get('jogador') || ''),
-        origem: chosenOrigin.nome,
-        classe: chosenClass,
-        atributos: state.atributos,
-        periciasOrigem: chosenOrigin.pericias || [],
-        descricao: {
-          anotacoes: '',
-          aparencia: String(fd.get('aparencia') || ''),
-          personalidade: String(fd.get('personalidade') || ''),
-          historico: String(fd.get('historico') || ''),
-          objetivo: String(fd.get('objetivo') || ''),
-        },
-      });
-      payload.portrait_url = state.final.portrait_url || '';
+          const payload = createNewAgentData({
+            nome: String(fd.get('nome') || 'Novo Agente'),
+            jogador: String(fd.get('jogador') || ''),
+            origem: chosenOrigin.nome,
+            classe: chosenClass,
+            atributos: state.atributos,
+            periciasOrigem: chosenOrigin.pericias || [],
+            descricao: {
+              anotacoes: '',
+              aparencia: String(fd.get('aparencia') || ''),
+              personalidade: String(fd.get('personalidade') || ''),
+              historico: String(fd.get('historico') || ''),
+              objetivo: String(fd.get('objetivo') || ''),
+            },
+          });
+          payload.portrait_url = sanitizeImageUrl(state.final.portrait_url || '');
 
-      const created = await repository.createAgente(payload);
+          try {
+            const created = await repository.createAgente(payload);
 
-      // Poder da Origem
-      if (chosenOrigin?.poder) {
-        await repository.createHabilidade(created.id, {
-          nome: chosenOrigin.poder,
-          fonte: 'oficial',
-          categoria: 'Origem',
-          descricao: chosenOrigin.poderDescricao || `Poder da origem ${chosenOrigin.nome}.`,
-          imagem_url: '',
-        });
-      }
+            // Poder da Origem
+            if (chosenOrigin?.poder) {
+              await repository.createHabilidade(created.id, {
+                nome: chosenOrigin.poder,
+                fonte: 'oficial',
+                categoria: 'Origem',
+                descricao: chosenOrigin.poderDescricao || `Poder da origem ${chosenOrigin.nome}.`,
+                imagem_url: '',
+              });
+            }
 
-      // Habilidades iniciais da Classe (NEX 5% ou Mundano NEX 0%)
-      for (const hab of clsObj.habilidadesIniciais || []) {
-        await repository.createHabilidade(created.id, {
-          nome: hab.nome,
-          fonte: 'oficial',
-          categoria: hab.categoria,
-          descricao: hab.descricao,
-          imagem_url: '',
-        });
-      }
+            // Habilidades iniciais da Classe (NEX 5% ou Mundano NEX 0%)
+            for (const hab of clsObj.habilidadesIniciais || []) {
+              await repository.createHabilidade(created.id, {
+                nome: hab.nome,
+                fonte: 'oficial',
+                categoria: hab.categoria,
+                descricao: hab.descricao,
+                imagem_url: '',
+              });
+            }
 
-      window.location.hash = `#/agente/${encodeURIComponent(created.id)}`;
+            window.location.hash = `#/agente/${encodeURIComponent(created.id)}`;
+          } catch (err) {
+            showErrorToast(err.message || 'Não foi possível criar o agente.', 'Erro ao Salvar');
+          }
+        })
+      );
     });
   };
 

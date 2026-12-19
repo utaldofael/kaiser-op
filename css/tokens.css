@@ -69,6 +69,7 @@
   --color-pv-dark: #E53935;
   --color-san-dark: #7E57C2;
   --color-pe-dark: #FB8C00;
+  --color-danger: #C62828;           /* Contraste WCAG AA >= 5.6:1 sobre superfícies claras */
 
   --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.08);
   --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.14);

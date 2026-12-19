@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Fase 3 — Etapa 3B: Acessibilidade Essencial</title>
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/layout.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #sandbox { position: fixed; left: -9999px; top: 0; width: 1200px; }
+    #sandbox .sheet-col-tabs { display: block !important; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Fase 3 — Etapa 3B: Acessibilidade Essencial</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+  <div id="sandbox"></div>
+  <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+    <div id="modal-container" class="modal-container" role="dialog" aria-modal="true" tabindex="-1"></div>
+  </div>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module">
+    const origFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (typeof input === 'string' && input.startsWith('./data/')) {
+        return origFetch('../data/' + input.slice('./data/'.length), init);
+      }
+      return origFetch(input, init);
+    };
+
+    import { openModal, closeModal, showErrorToast } from '../js/utils/modal.js';
+    import { showNoticeToast } from '../js/utils/image.js';
+    import { rollOrdemTest } from '../js/services/dice.js';
+    import { renderDashboard } from '../js/views/dashboard.js';
+    import { renderWizard } from '../js/views/wizard.js';
+    import { renderSheet, destroyActiveTab } from '../js/views/sheet.js';
+    import { repository } from '../js/services/repository.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const sandbox = document.getElementById('sandbox');
+    const toastRoot = document.getElementById('toast-stack');
+
+    const DB_KEY = 'kaiser_op_db_v1';
+    const backupDb = localStorage.getItem(DB_KEY);
+    const results = [];
+    const wait = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function resetEnv() {
+      destroyActiveTab();
+      localStorage.removeItem(DB_KEY);
+      toastRoot.innerHTML = '';
+      closeModal();
+      sandbox.innerHTML = '';
+      document.documentElement.removeAttribute('data-theme');
+    }
+
+    async function createSampleAgent(nome = 'Agente A11y') {
+      const ag = await repository.createAgente({
+        nome,
+        jogador: 'Tester',
+        classe: 'Combatente',
+        origem: 'Militar',
+        nex: 15,
+        atributos: { agi: 3, for: 2, int: 2, pre: 2, vig: 2 },
+      });
+      await repository.createAtaque(ag.id, { nome: 'Katana', dano: '1d10', pericia: 'luta' });
+      await repository.createItem(ag.id, { nome: 'Lanterna', tipo: 'geral', espacos: 1 });
+      await repository.createHabilidade(ag.id, { nome: 'Ataque Especial', categoria: 'Combatente' });
+      await repository.createRitual(ag.id, { nome: 'Decadência', elemento: 'Morte', circulo: 1, dados_base: '2d8+2' });
+      return ag;
+    }
+
+    async function runTest(num, name, fn) {
+      resetEnv();
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      }
+    }
+
+    // 1. Foco inicial ao abrir modal
+    await runTest(1, 'Modal: Foco inicial transferido para dentro do modal + ARIA dialog', async () => {
+      const trigger = document.createElement('button');
+      trigger.textContent = 'Abrir';
+      sandbox.appendChild(trigger);
+      trigger.focus();
+
+      openModal({
+        title: 'Teste Foco',
+        bodyHtml: '<input id="m-inp-1" type="text" /><button id="m-btn-1" type="button">Ação</button>',
+        footerHtml: '<button id="m-ok" type="button">Confirmar</button>',
+      });
+
+      const container = document.getElementById('modal-container');
+      assert(container.getAttribute('role') === 'dialog', 'role="dialog" ausente');
+      assert(container.getAttribute('aria-modal') === 'true', 'aria-modal="true" ausente');
+      const labelledBy = container.getAttribute('aria-labelledby');
+      assert(labelledBy && document.getElementById(labelledBy)?.textContent === 'Teste Foco', 'aria-labelledby inválido');
+      assert(container.contains(document.activeElement), 'Foco não entrou no modal');
+      assert(document.activeElement.id === 'm-inp-1', `Foco inicial deveria ser #m-inp-1, obtido #${document.activeElement.id}`);
+    });
+
+    // 2. Navegação com Tab (wrap)
+    await runTest(2, 'Modal: Focus trap com Tab mantém foco dentro do modal', async () => {
+      openModal({
+        title: 'Trap Tab',
+        bodyHtml: '<input id="t-1" type="text" />',
+        footerHtml: '<button id="t-last" type="button">Fim</button>',
+      });
+      const last = document.getElementById('t-last');
+      const closeBtn = document.querySelector('#modal-container [data-close-modal]');
+      last.focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+      assert(document.activeElement === closeBtn, `Tab no último elemento deveria voltar ao primeiro (${closeBtn.className}), obtido ${document.activeElement?.id}`);
+    });
+
+    // 3. Navegação com Shift + Tab (wrap reverso)
+    await runTest(3, 'Modal: Focus trap com Shift+Tab faz wrap para o último elemento', async () => {
+      openModal({
+        title: 'Trap Shift+Tab',
+        bodyHtml: '<input id="st-1" type="text" />',
+        footerHtml: '<button id="st-last" type="button">Fim</button>',
+      });
+      const closeBtn = document.querySelector('#modal-container [data-close-modal]');
+      const last = document.getElementById('st-last');
+      closeBtn.focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+      assert(document.activeElement === last, `Shift+Tab no primeiro elemento deveria ir para #st-last, obtido #${document.activeElement?.id}`);
+    });
+
+    // 4. Fechamento com Escape
+    await runTest(4, 'Modal: Fechamento com Escape', async () => {
+      openModal({ title: 'Esc', bodyHtml: '<p>Conteúdo</p>' });
+      assert(!document.getElementById('modal-backdrop').classList.contains('hidden'), 'Modal não abriu');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      assert(document.getElementById('modal-backdrop').classList.contains('hidden'), 'Modal não fechou com Escape');
+    });
+
+    // 5. Restauração do foco
+    await runTest(5, 'Modal: Restauração do foco ao elemento acionador após fechar', async () => {
+      const trigger = document.createElement('button');
+      trigger.id = 'orig-trigger';
+      trigger.textContent = 'Trigger';
+      sandbox.appendChild(trigger);
+      trigger.focus();
+
+      openModal({ title: 'Restaurar', bodyHtml: '<input id="inside-inp" />' });
+      assert(document.activeElement.id === 'inside-inp', 'Foco não moveu para dentro do modal');
+      closeModal();
+      assert(document.activeElement === trigger, `Foco não retornou ao acionador, está em ${document.activeElement?.tagName}`);
+    });
+
+    // 6. Semântica do avatar
+    await runTest(6, 'Avatar da Ficha: #btn-edit-portrait é <button type="button"> com aria-label', async () => {
+      const ag = await createSampleAgent();
+      await renderSheet(sandbox, ag.id);
+      const avatarBtn = sandbox.querySelector('#btn-edit-portrait');
+      assert(avatarBtn, '#btn-edit-portrait não encontrado');
+      assert(avatarBtn.tagName === 'BUTTON', `Esperado BUTTON, obtido ${avatarBtn.tagName}`);
+      assert(avatarBtn.getAttribute('type') === 'button', 'type="button" ausente');
+      assert((avatarBtn.getAttribute('aria-label') || '').includes('Alterar imagem'), 'aria-label ausente');
+      avatarBtn.focus();
+      assert(document.activeElement === avatarBtn, 'Avatar não aceitou foco de teclado');
+    });
+
+    // 7. Acordeões por teclado
+    await runTest(7, 'Acordeões: Cabeçalhos são <button type="button"> em Combate, Inventário, Habilidades, Rituais e Wizard', async () => {
+      const ag = await createSampleAgent();
+      await renderSheet(sandbox, ag.id);
+
+      for (const tabId of ['combate', 'habilidades', 'rituais', 'inventario']) {
+        sandbox.querySelector(`[data-tab-id="${tabId}"]`).click();
+        await wait(20);
+        const toggle = sandbox.querySelector('[data-toggle-card]');
+        assert(toggle && toggle.tagName === 'BUTTON' && toggle.type === 'button', `Acordeão em ${tabId} não é <button type="button">`);
+        toggle.focus();
+        assert(document.activeElement === toggle, `Acordeão em ${tabId} não recebeu foco`);
+      }
+
+      // Wizard origens
+      await renderWizard(sandbox);
+      sandbox.querySelector('[data-goto-step="2"]').click();
+      await wait(30);
+      const origToggle = sandbox.querySelector('[data-origin-toggle]');
+      assert(origToggle && origToggle.tagName === 'BUTTON' && origToggle.type === 'button', 'Acordeão de Origem no Wizard não é <button type="button">');
+    });
+
+    // 8. Atualização de aria-expanded e aria-controls
+    await runTest(8, 'Acordeões: aria-expanded e aria-controls sincronizados ao abrir e fechar', async () => {
+      const ag = await createSampleAgent();
+      await renderSheet(sandbox, ag.id);
+      const toggle = sandbox.querySelector('[data-toggle-card]');
+      const controlsId = toggle.getAttribute('aria-controls');
+      assert(controlsId && sandbox.querySelector(`#${CSS.escape(controlsId)}`), 'aria-controls não aponta para painel válido');
+      assert(toggle.getAttribute('aria-expanded') === 'false', 'aria-expanded inicial deveria ser false');
+
+      toggle.click();
+      assert(toggle.getAttribute('aria-expanded') === 'true', 'aria-expanded deveria atualizar para true');
+      assert(toggle.closest('.item-card').classList.contains('open'), 'Card não abriu');
+
+      toggle.click();
+      assert(toggle.getAttribute('aria-expanded') === 'false', 'aria-expanded deveria voltar para false');
+    });
+
+    // 9. Associação de labels na Ficha e em formulários dinâmicos de modais
+    await runTest(9, 'Labels: Todos os campos da Ficha e formulários dinâmicos possuem nome acessível', async () => {
+      const ag = await createSampleAgent();
+      await renderSheet(sandbox, ag.id);
+
+      const sheetFields = sandbox.querySelectorAll('input:not([type="hidden"]):not(.hidden), select, textarea');
+      const missingSheet = [];
+      for (const el of sheetFields) {
+        const hasAria = el.getAttribute('aria-label') || el.getAttribute('aria-labelledby');
+        const hasFor = el.id && sandbox.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+        const inLabel = el.closest('label');
+        if (!hasAria && !hasFor && !inLabel) missingSheet.push(el.dataset.field || el.name || el.tagName);
+      }
+      assert(missingSheet.length === 0, `Campos sem nome acessível na ficha: ${missingSheet.join(', ')}`);
+
+      // Modal dinâmico de Inventário (troca geral -> arma)
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(20);
+      sandbox.querySelector('[data-new-tipo="geral"]').click();
+      await wait(20);
+      const tipoSel = document.querySelector('#item-form select[name="tipo"]');
+      tipoSel.value = 'arma';
+      tipoSel.dispatchEvent(new Event('change'));
+      await wait(10);
+
+      const modalControls = document.querySelectorAll('#item-form input:not([type="hidden"]), #item-form select, #item-form textarea');
+      const missingModal = [];
+      for (const el of modalControls) {
+        const hasFor = el.id && document.querySelector(`#item-form label[for="${CSS.escape(el.id)}"]`);
+        if (!hasFor && !el.getAttribute('aria-label')) missingModal.push(el.name);
+      }
+      assert(missingModal.length === 0, `Campos dinâmicos sem label no modal: ${missingModal.join(', ')}`);
+      closeModal();
+    });
+
+    // 10. Estados acessíveis das abas
+    await runTest(10, 'Abas: aria-selected, aria-controls, tabindex, tabpanel e navegação por setas', async () => {
+      const ag = await createSampleAgent();
+      await renderSheet(sandbox, ag.id);
+      const tabCombate = sandbox.querySelector('#sheet-tab-combate');
+      const tabHab = sandbox.querySelector('#sheet-tab-habilidades');
+      const panel = sandbox.querySelector('#sheet-tab-content');
+
+      assert(tabCombate.getAttribute('aria-selected') === 'true', 'Aba ativa deveria ter aria-selected="true"');
+      assert(tabCombate.getAttribute('tabindex') === '0', 'Aba ativa deveria ter tabindex="0"');
+      assert(tabHab.getAttribute('aria-selected') === 'false', 'Aba inativa deveria ter aria-selected="false"');
+      assert(tabHab.getAttribute('tabindex') === '-1', 'Aba inativa deveria ter tabindex="-1"');
+      assert(panel.getAttribute('role') === 'tabpanel', 'Painel sem role="tabpanel"');
+      assert(panel.getAttribute('aria-labelledby') === 'sheet-tab-combate', 'aria-labelledby do painel incorreto');
+
+      tabCombate.focus();
+      tabCombate.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      await wait(30);
+      assert(tabHab.getAttribute('aria-selected') === 'true', 'ArrowRight não ativou próxima aba');
+      assert(panel.getAttribute('aria-labelledby') === 'sheet-tab-habilidades', 'aria-labelledby não sincronizou');
+    });
+
+    // 11. Contraste do tema claro (--color-danger >= 4.5:1)
+    await runTest(11, 'Tema Claro: Contraste de --color-danger atinge WCAG AA (>= 4.5:1)', async () => {
+      document.documentElement.setAttribute('data-theme', 'light');
+      const cs = getComputedStyle(document.documentElement);
+      const dangerHex = cs.getPropertyValue('--color-danger').trim();
+      const surfaceHex = cs.getPropertyValue('--color-surface').trim();
+      const bgHex = cs.getPropertyValue('--color-bg').trim();
+
+      const lum = (hex) => {
+        const c = hex.replace('#', '');
+        const rgb = [0, 2, 4]
+          .map((i) => parseInt(c.slice(i, i + 2), 16) / 255)
+          .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+        return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+      };
+      const ratio = (a, b) => {
+        const l1 = lum(a), l2 = lum(b);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+
+      const onSurface = ratio(dangerHex, surfaceHex);
+      const onBg = ratio(dangerHex, bgHex);
+      assert(onSurface >= 4.5, `Contraste de ${dangerHex} sobre ${surfaceHex} é ${onSurface.toFixed(2)}:1 (< 4.5:1)`);
+      assert(onBg >= 4.5, `Contraste de ${dangerHex} sobre ${bgHex} é ${onBg.toFixed(2)}:1 (< 4.5:1)`);
+    });
+
+    // 12. Menu do Dashboard por teclado
+    await runTest(12, 'Dashboard: Menu dropdown com aria-expanded, Escape e retorno de foco', async () => {
+      await createSampleAgent('Agente Menu');
+      await renderDashboard(sandbox);
+      const toggle = sandbox.querySelector('[data-menu-toggle]');
+      const menu = sandbox.querySelector('[data-menu]');
+
+      assert(toggle.getAttribute('aria-haspopup') === 'menu', 'aria-haspopup="menu" ausente');
+      assert(toggle.getAttribute('aria-expanded') === 'false', 'aria-expanded inicial deve ser false');
+      assert(menu.getAttribute('role') === 'menu', 'role="menu" ausente');
+
+      toggle.click();
+      assert(toggle.getAttribute('aria-expanded') === 'true', 'aria-expanded deveria ser true ao abrir');
+      assert(!menu.classList.contains('hidden'), 'Menu deveria abrir');
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      assert(menu.classList.contains('hidden'), 'Escape deveria fechar o menu');
+      assert(toggle.getAttribute('aria-expanded') === 'false', 'aria-expanded deveria voltar para false');
+      assert(document.activeElement === toggle, 'Foco deveria retornar ao botão do menu após Escape');
+    });
+
+    // 13. Anúncio semântico dos toasts
+    await runTest(13, 'Notificações: role="status" para informativos/rolagens e role="alert" para erros', async () => {
+      showNoticeToast('Aviso', 'Operação concluída.');
+      rollOrdemTest('Teste', 2, 5);
+      showErrorToast('Falha simulada', 'Erro');
+
+      const toasts = Array.from(toastRoot.querySelectorAll('.roll-toast'));
+      assert(toasts.length === 2, `Esperado 2 toasts (aviso + erro) no #toast-stack, encontrado ${toasts.length}`);
+      assert(toasts[0].getAttribute('role') === 'status' && toasts[0].getAttribute('aria-live') === 'polite', 'Notice toast sem role="status"/polite');
+      assert(toasts[1].getAttribute('role') === 'alert' && toasts[1].getAttribute('aria-live') === 'assertive', 'Error toast sem role="alert"/assertive');
+
+      const diceLive = document.querySelector('#dice-overlay [data-dice-live]');
+      assert(diceLive && diceLive.getAttribute('role') === 'status' && diceLive.getAttribute('aria-live') === 'polite', 'Overlay 3D sem região live role="status"/polite');
+    });
+
+    // 14. Dimensões dos controles em mobile (regra @media (max-width: 900px))
+    await runTest(14, 'Mobile: Regras CSS garantem alvos de toque confortáveis (.btn-icon, .theme-toggle-btn, .btn-sm)', async () => {
+      let hasIcon44 = false;
+      let hasBtnSm40 = false;
+      for (const sheet of Array.from(document.styleSheets)) {
+        try {
+          for (const rule of Array.from(sheet.cssRules || [])) {
+            if (rule.conditionText && rule.conditionText.includes('900px')) {
+              for (const inner of Array.from(rule.cssRules || [])) {
+                const sel = inner.selectorText || '';
+                if (sel.includes('.btn-icon') && inner.style.minHeight === '44px' && inner.style.minWidth === '44px') {
+                  hasIcon44 = true;
+                }
+                if (sel.includes('.btn-sm') && parseInt(inner.style.minHeight, 10) >= 40) {
+                  hasBtnSm40 = true;
+                }
+              }
+            }
+          }
+        } catch {}
+      }
+      assert(hasIcon44, 'Regra mobile 44x44px para .btn-icon/.theme-toggle-btn não encontrada');
+      assert(hasBtnSm40, 'Regra mobile >= 40px para .btn-sm não encontrada');
+    });
+
+    // Restaurar ambiente
+    destroyActiveTab();
+    if (backupDb !== null) localStorage.setItem(DB_KEY, backupDb);
+    else localStorage.removeItem(DB_KEY);
+    document.documentElement.removeAttribute('data-theme');
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

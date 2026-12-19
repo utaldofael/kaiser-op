@@ -1,0 +1,377 @@
+/**
+ * Validação, normalização e sanitização centralizada de dados — kaiser-op
+ * Protege importação de JSON, leitura de armazenamento e renderização contra
+ * XSS, tipos inválidos e propriedades inesperadas, mantendo compatibilidade
+ * com fichas legítimas exportadas pelo sistema.
+ */
+
+import {
+  ATRIBUTOS_META,
+  CLASSES,
+  PERICIAS_LIST,
+  calcRecursosMax,
+  createEmptyPericias,
+} from '../rules/ordem-v13.js';
+
+const VALID_CLASSES = new Set(Object.keys(CLASSES));
+const VALID_PERICIA_IDS = new Set(PERICIAS_LIST.map((p) => p.id));
+const VALID_ATTR_KEYS = new Set(ATRIBUTOS_META.map((a) => a.key));
+const VALID_ATRIBUTO_DANO = new Set([...VALID_ATTR_KEYS, 'nenhum']);
+const VALID_TREINO = new Set([0, 5, 10, 15]);
+const VALID_ITEM_TIPOS = new Set(['arma', 'municao', 'protecao', 'geral', 'amaldicoado']);
+const VALID_HABILIDADE_FONTES = new Set(['oficial', 'custom']);
+const MAX_URL_LENGTH = 2048;
+
+/**
+ * Formatos rasterizados seguros permitidos para upload e Data URLs de avatar.
+ * Limite de 150.000 caracteres corresponde a aproximadamente 112,5 KB de conteúdo binário Base64.
+ * SVG, GIF, HTML e outros formatos não autorizados são explicitamente rejeitados.
+ */
+export const ALLOWED_IMAGE_MIME_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp']);
+export const MAX_DATA_URL_LENGTH = 150000;
+const SAFE_DATA_URL_REGEX = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/i;
+
+export function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Converte um valor arbitrário em número finito seguro.
+ * Rejeita strings não numéricas, HTML, objetos, arrays, booleanos, NaN e Infinity.
+ */
+export function toSafeNumber(
+  value,
+  fallback = 0,
+  { min = -Infinity, max = Infinity, integer = false } = {}
+) {
+  if (
+    value === null ||
+    value === undefined ||
+    value === '' ||
+    typeof value === 'boolean' ||
+    typeof value === 'object'
+  ) {
+    return fallback;
+  }
+
+  const parsed = typeof value === 'string' ? Number(value.trim()) : Number(value);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+
+  const normalized = integer ? Math.trunc(parsed) : parsed;
+  return Math.min(max, Math.max(min, normalized));
+}
+
+/**
+ * Converte um valor arbitrário em string segura (rejeitando objetos/arrays).
+ */
+export function toSafeString(value, fallback = '', maxLength = 5000) {
+  if (typeof value === 'string') {
+    return value.length > maxLength ? value.slice(0, maxLength) : value;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return fallback;
+}
+
+/**
+ * Valida URL de imagem permitindo exclusivamente:
+ * - URLs HTTP/HTTPS (até 2048 caracteres); ou
+ * - Data URLs Base64 estritas de PNG, JPEG ou WebP (até 150.000 caracteres ≈ 112,5 KB binários).
+ * Rejeita SVG, GIF, HTML, javascript:, file:, blob: e Base64 malformado.
+ */
+export function sanitizeImageUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+
+  if (/^data:/i.test(trimmed)) {
+    if (trimmed.length > MAX_DATA_URL_LENGTH) return '';
+    const match = SAFE_DATA_URL_REGEX.exec(trimmed);
+    if (!match) return '';
+    const mime = match[1].toLowerCase();
+    const b64 = match[2];
+    if (!ALLOWED_IMAGE_MIME_TYPES.includes(mime)) return '';
+    if (b64.length === 0 || b64.length % 4 !== 0) return '';
+    return `data:${mime};base64,${b64}`;
+  }
+
+  if (trimmed.length > MAX_URL_LENGTH) return '';
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+
+function toSafeIsoDate(value, fallback) {
+  if (typeof value !== 'string' || !value.trim()) return fallback;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? fallback : date.toISOString();
+}
+
+function normalizeTreino(value) {
+  const num = toSafeNumber(value, 0, { min: 0, max: 15, integer: true });
+  return VALID_TREINO.has(num) ? num : 0;
+}
+
+/**
+ * Normaliza um objeto de Agente com lista branca estrita de propriedades.
+ */
+export function normalizeAgente(raw, { preserveId = false, preserveTimestamps = false } = {}) {
+  if (!isPlainObject(raw)) {
+    throw new Error('Estrutura de agente inválida.');
+  }
+
+  const rawClasse = toSafeString(raw.classe, 'Combatente', 40).trim();
+  const classe = VALID_CLASSES.has(rawClasse) ? rawClasse : 'Combatente';
+  const defaultNex = classe === 'Mundano' ? 0 : 5;
+  const nex = toSafeNumber(raw.nex, defaultNex, { min: 0, max: 99, integer: true });
+
+  const rawAttrs = isPlainObject(raw.atributos) ? raw.atributos : {};
+  const atributos = {};
+  for (const meta of ATRIBUTOS_META) {
+    atributos[meta.key] = toSafeNumber(rawAttrs[meta.key], 1, {
+      min: 0,
+      max: 20,
+      integer: true,
+    });
+  }
+
+  const rawPericias = isPlainObject(raw.pericias) ? raw.pericias : {};
+  const pericias = createEmptyPericias();
+  for (const meta of PERICIAS_LIST) {
+    const entry = isPlainObject(rawPericias[meta.id]) ? rawPericias[meta.id] : {};
+    pericias[meta.id] = {
+      treino: normalizeTreino(entry.treino),
+      outros: toSafeNumber(entry.outros, 0, { min: -99, max: 99, integer: true }),
+    };
+  }
+
+  const rawDesc = isPlainObject(raw.descricao) ? raw.descricao : {};
+  const descricao = {
+    anotacoes: toSafeString(rawDesc.anotacoes, '', 20000),
+    aparencia: toSafeString(rawDesc.aparencia, '', 20000),
+    personalidade: toSafeString(rawDesc.personalidade, '', 20000),
+    historico: toSafeString(rawDesc.historico, '', 20000),
+    objetivo: toSafeString(rawDesc.objetivo, '', 20000),
+  };
+
+  const base = {
+    nome: toSafeString(raw.nome, '', 200).trim() || 'Agente Importado',
+    jogador: toSafeString(raw.jogador, '', 200).trim(),
+    origem: toSafeString(raw.origem, '', 200).trim(),
+    classe,
+    trilha: toSafeString(raw.trilha, '', 200).trim(),
+    nex,
+    atributos,
+    deslocamento_m: toSafeNumber(raw.deslocamento_m, 9, { min: 0, max: 100 }),
+    pv_max_extra: toSafeNumber(raw.pv_max_extra, 0, { min: -999, max: 9999, integer: true }),
+    san_max_extra: toSafeNumber(raw.san_max_extra, 0, { min: -999, max: 9999, integer: true }),
+    pe_max_extra: toSafeNumber(raw.pe_max_extra, 0, { min: -999, max: 9999, integer: true }),
+    defesa_equip: toSafeNumber(raw.defesa_equip, 0, { min: -99, max: 999, integer: true }),
+    defesa_outros: toSafeNumber(raw.defesa_outros, 0, { min: -99, max: 999, integer: true }),
+    protecao_texto: toSafeString(raw.protecao_texto, '', 500),
+    resistencias: toSafeString(raw.resistencias, '', 500),
+    proficiencias: toSafeString(raw.proficiencias, CLASSES[classe].proficiencias, 500),
+    pontos_prestigio: toSafeNumber(raw.pontos_prestigio, 0, { min: 0, max: 99999, integer: true }),
+    pericias,
+    descricao,
+    portrait_url: sanitizeImageUrl(raw.portrait_url),
+  };
+
+  const recursos = calcRecursosMax(base);
+  const normalized = {
+    ...base,
+    pv_atual: toSafeNumber(raw.pv_atual, recursos.pvMax, { min: 0, max: 99999, integer: true }),
+    san_atual: toSafeNumber(raw.san_atual, recursos.sanMax, { min: 0, max: 99999, integer: true }),
+    pe_atual: toSafeNumber(raw.pe_atual, recursos.peMax, { min: 0, max: 99999, integer: true }),
+  };
+
+  if (preserveId && typeof raw.id === 'string' && raw.id.trim()) {
+    normalized.id = raw.id.trim();
+  }
+
+  if (preserveTimestamps) {
+    const now = new Date().toISOString();
+    normalized.created_at = toSafeIsoDate(raw.created_at, now);
+    normalized.updated_at = toSafeIsoDate(raw.updated_at, normalized.created_at);
+  }
+
+  return normalized;
+}
+
+export function normalizeAtaque(raw) {
+  if (!isPlainObject(raw)) {
+    throw new Error('Estrutura de ataque inválida no arquivo JSON.');
+  }
+
+  const rawPericia = toSafeString(raw.pericia, 'luta', 40).trim();
+  const rawAttrDano = toSafeString(raw.atributo_dano, 'for', 20).trim();
+
+  const normalized = {
+    nome: toSafeString(raw.nome, '', 200).trim() || 'Ataque',
+    dano: toSafeString(raw.dano, '1d4', 60).trim() || '1d4',
+    critico_margem: toSafeNumber(raw.critico_margem, 20, { min: 1, max: 20, integer: true }),
+    critico_multiplicador: toSafeNumber(raw.critico_multiplicador, 2, { min: 2, max: 10, integer: true }),
+    ataque_bonus: toSafeNumber(raw.ataque_bonus, 0, { min: -99, max: 99, integer: true }),
+    tipo_dano: toSafeString(raw.tipo_dano, '', 100).trim(),
+    alcance: toSafeString(raw.alcance, '-', 100).trim() || '-',
+    pericia: VALID_PERICIA_IDS.has(rawPericia) ? rawPericia : 'luta',
+    atributo_dano: VALID_ATRIBUTO_DANO.has(rawAttrDano) ? rawAttrDano : 'for',
+    dano_extra: Array.isArray(raw.dano_extra)
+      ? raw.dano_extra
+          .filter((entry) => typeof entry === 'string' || isPlainObject(entry))
+          .slice(0, 20)
+      : [],
+    descricao: toSafeString(raw.descricao, '', 5000).trim(),
+    imagem_url: sanitizeImageUrl(raw.imagem_url),
+  };
+
+  const sourceItemId = toSafeString(raw.source_item_id, '', 100).trim();
+  if (sourceItemId) {
+    normalized.source_item_id = sourceItemId;
+  }
+
+  return normalized;
+}
+
+export function normalizeHabilidade(raw) {
+  if (!isPlainObject(raw)) {
+    throw new Error('Estrutura de habilidade inválida no arquivo JSON.');
+  }
+
+  const rawFonte = toSafeString(raw.fonte, 'custom', 20).trim();
+  return {
+    nome: toSafeString(raw.nome, '', 200).trim() || 'Habilidade',
+    fonte: VALID_HABILIDADE_FONTES.has(rawFonte) ? rawFonte : 'custom',
+    categoria: toSafeString(raw.categoria, 'Geral', 80).trim() || 'Geral',
+    descricao: toSafeString(raw.descricao, '', 10000).trim(),
+    imagem_url: sanitizeImageUrl(raw.imagem_url),
+  };
+}
+
+export function normalizeRitual(raw) {
+  if (!isPlainObject(raw)) {
+    throw new Error('Estrutura de ritual inválida no arquivo JSON.');
+  }
+
+  return {
+    nome: toSafeString(raw.nome, '', 200).trim() || 'Ritual',
+    elemento: toSafeString(raw.elemento, 'Conhecimento', 60).trim() || 'Conhecimento',
+    circulo: toSafeNumber(raw.circulo, 1, { min: 1, max: 4, integer: true }),
+    execucao: toSafeString(raw.execucao, 'Padrão', 80).trim() || 'Padrão',
+    alcance: toSafeString(raw.alcance, 'Curto', 80).trim() || 'Curto',
+    area: toSafeString(raw.area, '', 160).trim(),
+    alvo: toSafeString(raw.alvo, '', 160).trim(),
+    duracao: toSafeString(raw.duracao, 'Instantânea', 80).trim() || 'Instantânea',
+    efeito: toSafeString(raw.efeito, '', 200).trim(),
+    resistencia: toSafeString(raw.resistencia, '', 160).trim(),
+    dados_base: toSafeString(raw.dados_base, '', 60).trim(),
+    dados_discente: toSafeString(raw.dados_discente, '', 60).trim(),
+    dados_verdadeiro: toSafeString(raw.dados_verdadeiro, '', 60).trim(),
+    descricao: toSafeString(raw.descricao, '', 10000).trim(),
+    imagem_url: sanitizeImageUrl(raw.imagem_url),
+  };
+}
+
+export function normalizeItem(raw) {
+  if (!isPlainObject(raw)) {
+    throw new Error('Estrutura de item inválida no arquivo JSON.');
+  }
+
+  const rawTipo = toSafeString(raw.tipo, 'geral', 30).trim();
+  const tipo = VALID_ITEM_TIPOS.has(rawTipo) ? rawTipo : 'geral';
+  const rawDetalhes = isPlainObject(raw.detalhes) ? raw.detalhes : {};
+  const detalhes = {};
+
+  if (rawDetalhes.dano !== undefined) {
+    detalhes.dano = toSafeString(rawDetalhes.dano, '1d6', 60).trim();
+  }
+  if (rawDetalhes.critico_margem !== undefined) {
+    detalhes.critico_margem = toSafeNumber(rawDetalhes.critico_margem, 20, {
+      min: 1,
+      max: 20,
+      integer: true,
+    });
+  }
+  if (rawDetalhes.critico_multiplicador !== undefined) {
+    detalhes.critico_multiplicador = toSafeNumber(rawDetalhes.critico_multiplicador, 2, {
+      min: 2,
+      max: 10,
+      integer: true,
+    });
+  }
+  if (rawDetalhes.defesa !== undefined) {
+    detalhes.defesa = toSafeNumber(rawDetalhes.defesa, 0, { min: -99, max: 99, integer: true });
+  }
+  if (rawDetalhes.alcance !== undefined) {
+    detalhes.alcance = toSafeString(rawDetalhes.alcance, '-', 100).trim();
+  }
+  if (rawDetalhes.tipo_dano !== undefined) {
+    detalhes.tipo_dano = toSafeString(rawDetalhes.tipo_dano, '', 100).trim();
+  }
+  if (rawDetalhes.municao !== undefined) {
+    detalhes.municao = toSafeString(rawDetalhes.municao, '', 100).trim();
+  }
+  if (rawDetalhes.pericia !== undefined) {
+    const p = toSafeString(rawDetalhes.pericia, 'luta', 40).trim();
+    detalhes.pericia = VALID_PERICIA_IDS.has(p) ? p : 'luta';
+  }
+  if (rawDetalhes.atributo_dano !== undefined) {
+    const ad = toSafeString(rawDetalhes.atributo_dano, 'for', 20).trim();
+    detalhes.atributo_dano = VALID_ATRIBUTO_DANO.has(ad) ? ad : 'for';
+  }
+
+  return {
+    nome: toSafeString(raw.nome, '', 200).trim() || 'Item',
+    tipo,
+    subtipo: toSafeString(raw.subtipo, '', 160).trim(),
+    categoria: toSafeNumber(raw.categoria, 0, { min: 0, max: 4, integer: true }),
+    espacos: toSafeNumber(raw.espacos, 1, { min: 0, max: 999 }),
+    equipado: Boolean(raw.equipado),
+    detalhes,
+    descricao: toSafeString(raw.descricao, '', 10000).trim(),
+  };
+}
+
+function normalizeSubTableArray(rawList, fieldName, normalizer) {
+  if (rawList === undefined) return [];
+  if (!Array.isArray(rawList)) {
+    throw new Error(`Campo "${fieldName}" deve ser uma lista no arquivo JSON.`);
+  }
+  return rawList.map((entry) => normalizer(entry));
+}
+
+/**
+ * Valida e normaliza um bundle completo de importação de agente.
+ */
+export function validateAndNormalizeBundle(bundle) {
+  if (!isPlainObject(bundle)) {
+    throw new Error('Arquivo JSON inválido: o conteúdo raiz deve ser um objeto.');
+  }
+
+  if (!isPlainObject(bundle.agente)) {
+    throw new Error('Arquivo JSON inválido: dados do agente ausentes ou incompatíveis.');
+  }
+
+  const rawNome = toSafeString(bundle.agente.nome, '', 200).trim();
+  if (!rawNome) {
+    throw new Error('Arquivo JSON inválido: o agente precisa possuir um nome válido.');
+  }
+
+  return {
+    agente: normalizeAgente(bundle.agente),
+    ataques: normalizeSubTableArray(bundle.ataques, 'ataques', normalizeAtaque),
+    habilidades: normalizeSubTableArray(bundle.habilidades, 'habilidades', normalizeHabilidade),
+    rituais: normalizeSubTableArray(bundle.rituais, 'rituais', normalizeRitual),
+    itens: normalizeSubTableArray(bundle.itens, 'itens', normalizeItem),
+  };
+}

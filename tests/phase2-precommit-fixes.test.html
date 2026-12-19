@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaiser-OP — Testes Pré-Commit (Modal na Rota + Flush em NEX/Classe)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0A0A0A; color: #FFF; padding: 24px; margin: 0; }
+    .summary { padding: 12px 16px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; font-weight: 700; margin-bottom: 16px; }
+    .summary.ok { border-color: #C6F432; color: #C6F432; }
+    .summary.fail { border-color: #EF5350; color: #EF5350; }
+    .test-item { padding: 10px 14px; border-radius: 8px; background: #141414; border: 1px solid #2A2A2A; margin-bottom: 8px; }
+    .test-item.pass { border-left: 4px solid #C6F432; }
+    .test-item.fail { border-left: 4px solid #EF5350; }
+    .test-head { display: flex; justify-content: space-between; font-weight: 700; }
+    .test-detail { color: #A3A3A3; font-size: 12px; font-family: monospace; margin-top: 4px; }
+    .hidden { display: none !important; }
+    .offscreen { position: fixed; left: -9999px; top: 0; width: 1200px; }
+  </style>
+</head>
+<body>
+  <h1>Kaiser-OP — Ajustes Finais Pré-Commit</h1>
+  <div id="summary" class="summary">Executando testes...</div>
+  <div id="results"></div>
+
+  <main id="app" class="offscreen"></main>
+  <div id="toast-stack" class="offscreen"></div>
+  <div id="modal-backdrop" class="hidden"><div id="modal-container"></div></div>
+
+  <script type="module">
+    const realGet = Storage.prototype.getItem;
+    const realSet = Storage.prototype.setItem;
+    const realRem = Storage.prototype.removeItem;
+    const realClr = Storage.prototype.clear;
+    const mem = new Map();
+    Storage.prototype.getItem = (k) => (mem.has(String(k)) ? mem.get(String(k)) : null);
+    Storage.prototype.setItem = (k, v) => mem.set(String(k), String(v));
+    Storage.prototype.removeItem = (k) => mem.delete(String(k));
+    Storage.prototype.clear = () => mem.clear();
+
+    const { localAdapter } = await import('../js/services/localAdapter.js');
+    const { setRepositoryAdapter } = await import('../js/services/repository.js');
+    await import('../js/app.js');
+
+    const appRoot = document.getElementById('app');
+    const modalBackdrop = document.getElementById('modal-backdrop');
+    const modalContainer = document.getElementById('modal-container');
+    const toastStack = document.getElementById('toast-stack');
+
+    const wait = (ms = 50) => new Promise((r) => setTimeout(r, ms));
+    function assert(cond, msg) { if (!cond) throw new Error(msg); }
+
+    let updateDelayMs = 20;
+    let shouldFailUpdate = false;
+
+    const controlledAdapter = {
+      mode: 'local',
+      listAgentes: () => localAdapter.listAgentes(),
+      getAgente: (id) => localAdapter.getAgente(id),
+      createAgente: (d) => localAdapter.createAgente(d),
+      updateAgente: async (id, patch) => {
+        await wait(updateDelayMs);
+        if (shouldFailUpdate) throw new Error('Falha controlada de salvamento');
+        return localAdapter.updateAgente(id, patch);
+      },
+      deleteAgente: (id) => localAdapter.deleteAgente(id),
+      duplicateAgente: (id) => localAdapter.duplicateAgente(id),
+      exportAgenteBundle: (id) => localAdapter.exportAgenteBundle(id),
+      importAgenteBundle: (b) => localAdapter.importAgenteBundle(b),
+      listSubItems: (t, aid) => localAdapter.listSubItems(t, aid),
+      createSubItem: (t, aid, d) => localAdapter.createSubItem(t, aid, d),
+      updateSubItem: (t, id, p) => localAdapter.updateSubItem(t, id, p),
+      deleteSubItem: (t, id) => localAdapter.deleteSubItem(t, id),
+    };
+    setRepositoryAdapter(controlledAdapter);
+
+    const agA = await localAdapter.createAgente({
+      nome: 'Agente A', classe: 'Combatente', nex: 10,
+      atributos: { agi: 2, for: 2, int: 2, pre: 2, vig: 2 },
+      descricao: { anotacoes: 'Inicial A', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+    });
+    const agB = await localAdapter.createAgente({
+      nome: 'Agente B', classe: 'Ocultista', nex: 15,
+      atributos: { agi: 1, for: 1, int: 3, pre: 3, vig: 1 },
+    });
+
+    async function goHash(hash, ms = 90) {
+      window.location.hash = hash;
+      await wait(ms);
+    }
+
+    async function openTab(tabId) {
+      appRoot.querySelector(`[data-tab-id="${tabId}"]`).click();
+      await wait(50);
+    }
+
+    const isModalOpen = () => !modalBackdrop.classList.contains('hidden') && modalContainer.innerHTML.trim().length > 0;
+
+    const tests = [
+      {
+        name: '1. Modal aberto na ficha A fecha ao navegar para o Dashboard',
+        run: async () => {
+          await goHash(`#/agente/${encodeURIComponent(agA.id)}`);
+          appRoot.querySelector('#btn-bonus-modal').click();
+          assert(isModalOpen(), 'Modal deveria estar aberto');
+
+          await goHash('#/agentes');
+          assert(!isModalOpen(), 'Modal permaneceu aberto ao navegar para o Dashboard!');
+          assert(appRoot.querySelector('.dashboard-view'), 'Dashboard não renderizou');
+          return 'Modal fechado automaticamente ao navegar para o Dashboard.';
+        },
+      },
+      {
+        name: '2 & 5. Modal aberto na ficha A fecha ao navegar para ficha B e conteúdo antigo é removido do DOM',
+        run: async () => {
+          await goHash(`#/agente/${encodeURIComponent(agA.id)}`);
+          appRoot.querySelector('#btn-bonus-modal').click();
+          assert(modalContainer.querySelector('#bonus-form'), 'Formulário de bônus deveria estar no modal');
+
+          await goHash(`#/agente/${encodeURIComponent(agB.id)}`);
+          assert(!isModalOpen(), 'Modal permaneceu aberto ao trocar para ficha B!');
+          assert(!modalContainer.querySelector('#bonus-form'), 'Formulário antigo do Agente A permaneceu no DOM!');
+          assert(appRoot.querySelector('[data-field="nome"]')?.value === 'Agente B', 'Ficha B não renderizou');
+          return 'Modal fechado e formulário antigo destruído ao navegar para ficha B.';
+        },
+      },
+      {
+        name: '3 & 4. Modal NÃO fecha quando navegação fica obsoleta ou usuário permanece na mesma rota',
+        run: async () => {
+          updateDelayMs = 120;
+          shouldFailUpdate = false;
+          await goHash(`#/agente/${encodeURIComponent(agA.id)}`);
+          await openTab('descricao');
+
+          // Digita algo na Descrição e abre o modal de Bônus
+          const ta = appRoot.querySelector('#desc-anotacoes');
+          ta.value = 'Pendente com modal aberto';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+          appRoot.querySelector('#btn-bonus-modal').click();
+          assert(isModalOpen(), 'Modal deveria estar aberto');
+
+          // Inicia saída para B (flush demora 120ms), mas volta para A em 25ms (navegação obsoleta + mesma rota)
+          window.location.hash = `#/agente/${encodeURIComponent(agB.id)}`;
+          await wait(25);
+          window.location.hash = `#/agente/${encodeURIComponent(agA.id)}`;
+          await wait(200);
+
+          assert(isModalOpen(), 'Modal foi fechado indevidamente quando a navegação ficou obsoleta!');
+          modalContainer.querySelector('[data-close-modal]')?.click();
+          assert(!isModalOpen(), 'Modal deveria fechar ao clicar em cancelar');
+          return 'Modal permaneceu aberto durante navegação obsoleta e retorno à mesma rota.';
+        },
+      },
+      {
+        name: '6. Alteração de NEX com Descrição pendente salva antes do redesenho',
+        run: async () => {
+          updateDelayMs = 20;
+          shouldFailUpdate = false;
+          await goHash(`#/agente/${encodeURIComponent(agA.id)}`);
+          await openTab('descricao');
+
+          const ta = appRoot.querySelector('#desc-anotacoes');
+          ta.value = 'Salvo antes do NEX';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+          // Muda NEX imediatamente sem esperar 350ms nem disparar blur
+          const nexSel = appRoot.querySelector('#sheet-nex');
+          nexSel.value = '20';
+          nexSel.dispatchEvent(new Event('change', { bubbles: true }));
+          await wait(120);
+
+          const saved = await localAdapter.getAgente(agA.id);
+          assert(saved.nex === 20, `NEX esperado 20, obtido ${saved.nex}`);
+          assert(saved.descricao.anotacoes === 'Salvo antes do NEX', `Descrição perdida ao mudar NEX! Obtido: "${saved.descricao.anotacoes}"`);
+          assert(appRoot.querySelector('#desc-anotacoes')?.value === 'Salvo antes do NEX', 'Textarea após redesenho perdeu texto');
+          return 'Descrição salva automaticamente antes do draw() provocado por NEX=20%.';
+        },
+      },
+      {
+        name: '7. Alteração de Classe com Descrição pendente salva antes do redesenho',
+        run: async () => {
+          const ta = appRoot.querySelector('#desc-anotacoes');
+          ta.value = 'Salvo antes da Classe';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+          const clsSel = appRoot.querySelector('[data-field="classe"]');
+          clsSel.value = 'Especialista';
+          clsSel.dispatchEvent(new Event('change', { bubbles: true }));
+          await wait(120);
+
+          const saved = await localAdapter.getAgente(agA.id);
+          assert(saved.classe === 'Especialista', `Classe esperada Especialista, obtida ${saved.classe}`);
+          assert(saved.descricao.anotacoes === 'Salvo antes da Classe', `Descrição perdida ao mudar Classe! Obtido: "${saved.descricao.anotacoes}"`);
+          return 'Descrição salva automaticamente antes do draw() provocado por Classe=Especialista.';
+        },
+      },
+      {
+        name: '8. Falha no flush ao alterar NEX ou Classe bloqueia o redesenho e preserva o rascunho',
+        run: async () => {
+          toastStack.innerHTML = '';
+          const ta = appRoot.querySelector('#desc-anotacoes');
+          ta.value = 'Rascunho protegido contra draw';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+          shouldFailUpdate = true;
+          try {
+            const nexSel = appRoot.querySelector('#sheet-nex');
+            nexSel.value = '35';
+            nexSel.dispatchEvent(new Event('change', { bubbles: true }));
+            await wait(80);
+            assert(nexSel.value === '20', `Select de NEX deveria reverter para 20, atual: ${nexSel.value}`);
+
+            const clsSel = appRoot.querySelector('[data-field="classe"]');
+            clsSel.value = 'Ocultista';
+            clsSel.dispatchEvent(new Event('change', { bubbles: true }));
+            await wait(80);
+            assert(clsSel.value === 'Especialista', `Select de Classe deveria reverter para Especialista, atual: ${clsSel.value}`);
+          } finally {
+            shouldFailUpdate = false;
+          }
+
+          assert(appRoot.querySelector('#desc-anotacoes') === ta, 'Textarea foi destruído por draw() indevido!');
+          assert(ta.value === 'Rascunho protegido contra draw', 'Rascunho foi perdido após falha!');
+          assert(toastStack.querySelector('[role="alert"]'), 'Toast de erro não exibido');
+          return 'Falha no flush bloqueou alterações de NEX/Classe, reverteu os selects e preservou o rascunho.';
+        },
+      },
+    ];
+
+    async function runAll() {
+      const resultsEl = document.getElementById('results');
+      const summaryEl = document.getElementById('summary');
+      let passed = 0;
+
+      try {
+        for (const t of tests) {
+          const item = document.createElement('div');
+          item.className = 'test-item';
+          try {
+            const detail = await t.run();
+            passed += 1;
+            item.classList.add('pass');
+            item.innerHTML = `<div class="test-head"><span></span><span>PASS</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = detail;
+          } catch (err) {
+            item.classList.add('fail');
+            item.innerHTML = `<div class="test-head"><span></span><span>FAIL</span></div><div class="test-detail"></div>`;
+            item.querySelector('.test-head span:first-child').textContent = t.name;
+            item.querySelector('.test-detail').textContent = err?.stack || err?.message || String(err);
+          }
+          resultsEl.appendChild(item);
+        }
+      } finally {
+        setRepositoryAdapter(localAdapter);
+        Storage.prototype.getItem = realGet;
+        Storage.prototype.setItem = realSet;
+        Storage.prototype.removeItem = realRem;
+        Storage.prototype.clear = realClr;
+      }
+
+      summaryEl.textContent = `${passed}/${tests.length} testes aprovados`;
+      summaryEl.className = `summary ${passed === tests.length ? 'ok' : 'fail'}`;
+    }
+
+    runAll();
+  </script>
+</body>
+</html>

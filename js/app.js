@@ -7,8 +7,9 @@
  */
 
 import { getStorageMode } from './services/repository.js';
+import { closeModal, escapeHtml, showErrorToast } from './utils/modal.js';
 import { renderDashboard } from './views/dashboard.js';
-import { renderSheet } from './views/sheet.js';
+import { destroyActiveTab, flushActiveTab, renderSheet } from './views/sheet.js';
 import { renderWizard } from './views/wizard.js';
 
 const THEME_STORAGE_KEY = 'kaiser_op_theme';
@@ -91,20 +92,66 @@ function updateStorageIndicator() {
 }
 
 /* ---------------- ROTEADOR ---------------- */
+let currentHash = '';
+let isRevertingHash = false;
+let navSeq = 0;
+
 async function router() {
-  const hash = window.location.hash || '#/agentes';
-  const [, route, param] = hash.split('/');
+  if (isRevertingHash) {
+    isRevertingHash = false;
+    return;
+  }
+
+  const mySeq = ++navSeq;
+  const isStale = () => mySeq !== navSeq;
+  const nextHash = window.location.hash || '#/agentes';
+
+  if (currentHash && nextHash === currentHash) {
+    return;
+  }
+
+  if (currentHash && nextHash !== currentHash) {
+    const ok = await flushActiveTab();
+    if (isStale()) return;
+    if (!ok) {
+      if (window.history && typeof window.history.replaceState === 'function') {
+        window.history.replaceState(null, '', currentHash);
+      } else {
+        isRevertingHash = true;
+        window.location.hash = currentHash;
+      }
+      return;
+    }
+    destroyActiveTab();
+    closeModal();
+  }
+
+  if (isStale()) return;
+  currentHash = nextHash;
+  const [, route, param] = nextHash.split('/');
 
   document.querySelectorAll('.nav-link[data-nav], .drawer-link[data-nav]').forEach((el) => {
     el.classList.toggle('active', el.dataset.nav === 'agentes');
   });
 
-  if (route === 'novo-agente') {
-    await renderWizard(appRoot);
-  } else if (route === 'agente' && param) {
-    await renderSheet(appRoot, decodeURIComponent(param));
-  } else {
-    await renderDashboard(appRoot);
+  try {
+    if (route === 'novo-agente') {
+      await renderWizard(appRoot, { isStale });
+    } else if (route === 'agente' && param) {
+      await renderSheet(appRoot, decodeURIComponent(param), { isStale });
+    } else {
+      await renderDashboard(appRoot, { isStale });
+    }
+  } catch (err) {
+    if (isStale()) return;
+    console.error('[router] Erro ao renderizar rota:', err);
+    appRoot.innerHTML = `
+      <div class="empty-state" style="border-color: var(--color-danger)">
+        <strong style="color: var(--color-danger)">Não foi possível carregar esta página</strong>
+        <p>${escapeHtml(err?.message || 'Erro inesperado.')}</p>
+      </div>
+    `;
+    showErrorToast(err?.message || 'Erro inesperado ao navegar.', 'Erro');
   }
 }
 

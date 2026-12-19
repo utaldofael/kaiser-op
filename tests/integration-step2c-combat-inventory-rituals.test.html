@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Integração Etapa 2C — Combate, Inventário e Rituais</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #sandbox { position: fixed; left: -9999px; top: 0; width: 900px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Integração Etapa 2C — Combate, Inventário e Rituais</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+  <div id="sandbox"></div>
+  <div id="modal-backdrop" class="hidden" aria-hidden="true">
+    <div id="modal-container" class="modal-container"></div>
+  </div>
+  <div id="toast-stack" class="toast-stack"></div>
+
+  <script type="module">
+    const origFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (typeof input === 'string' && input.startsWith('./data/')) {
+        return origFetch('../data/' + input.slice('./data/'.length), init);
+      }
+      return origFetch(input, init);
+    };
+
+    import { renderCombateTab } from '../js/tabs/combate.js';
+    import { renderInventarioTab, syncWeaponWithCombate } from '../js/tabs/inventario.js';
+    import { renderRituaisTab } from '../js/tabs/rituais.js';
+    import { calcCombateStats } from '../js/rules/ordem-v13.js';
+    import { repository } from '../js/services/repository.js';
+    import { closeModal } from '../js/utils/modal.js';
+    import { closeDiceOverlay } from '../js/utils/diceStage.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const sandbox = document.getElementById('sandbox');
+    const toastRoot = document.getElementById('toast-stack');
+
+    const DB_KEY = 'kaiser_op_db_v1';
+    const backupDb = localStorage.getItem(DB_KEY);
+    const origConfirm = window.confirm;
+    const origAlert = window.alert;
+    window.confirm = () => true;
+    window.alert = () => {};
+
+    const results = [];
+    const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function resetDb() {
+      localStorage.removeItem(DB_KEY);
+      toastRoot.innerHTML = '';
+      closeModal();
+      closeDiceOverlay();
+      sandbox.innerHTML = '';
+    }
+
+    async function createBaseAgent(nome = 'Agente 2C') {
+      return await repository.createAgente({
+        nome,
+        classe: 'Combatente',
+        origem: 'Militar',
+        nex: 15,
+        atributos: { agi: 3, for: 2, int: 1, pre: 2, vig: 2 },
+        pericias: {
+          luta: { treino: 5, outros: 2 },
+          pontaria: { treino: 5, outros: 0 },
+          ocultismo: { treino: 10, outros: 0 },
+          atletismo: { treino: 0, outros: 0 },
+        },
+        pontos_prestigio: 20,
+      });
+    }
+
+    async function runTest(num, name, fn) {
+      resetDb();
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      }
+    }
+
+    function mountCombate(ag, ataques, liveStateRef) {
+      const combate = calcCombateStats(ag, []);
+      const state = liveStateRef || { agente: ag, ataques, combate };
+      if (!state.combate) state.combate = combate;
+      return renderCombateTab(sandbox, {
+        agente: ag,
+        ataques,
+        combate: state.combate,
+        getLatestState: () => state,
+        refresh: async () => {},
+      });
+    }
+
+    // ==================== COMBATE (1–8) ====================
+
+    await runTest(1, 'Combate: Renderização do D20 SVG', async () => {
+      const ag = await createBaseAgent();
+      await repository.createAtaque(ag.id, {
+        nome: 'Katana',
+        dano: '1d10',
+        critico_margem: 19,
+        critico_multiplicador: 2,
+        pericia: 'luta',
+        atributo_dano: 'agi',
+        alcance: '-',
+      });
+      const ataques = await repository.listAtaques(ag.id);
+      mountCombate(ag, ataques);
+      const svgs = sandbox.querySelectorAll('svg.d20-icon');
+      assert(svgs.length >= 2, `Esperado >= 2 ícones D20 SVG (rolador + ataque/dano), encontrado ${svgs.length}`);
+    });
+
+    await runTest(2, 'Combate: Rolagem de ataque', async () => {
+      const ag = await createBaseAgent();
+      await repository.createAtaque(ag.id, {
+        nome: 'Faca',
+        dano: '1d4',
+        critico_margem: 19,
+        critico_multiplicador: 2,
+        ataque_bonus: 3,
+        pericia: 'luta',
+        atributo_dano: 'agi',
+      });
+      const ataques = await repository.listAtaques(ag.id);
+      mountCombate(ag, ataques);
+      sandbox.querySelector('[data-roll-atk]').click();
+      await wait(20);
+      const entry = document.querySelector('#dice-overlay .dice-entry');
+      assert(entry, 'Overlay 3D de rolagem de ataque não apareceu');
+      assert(entry.textContent.includes('Ataque: Faca'), 'Overlay não contém título "Ataque: Faca"');
+      assert(entry.textContent.includes('+10'), `Overlay deveria incluir bônus +10 (Luta 7 + bônus 3), obtido: ${entry.textContent}`);
+    });
+
+    await runTest(3, 'Combate: Rolagem combinada de ataque e dano', async () => {
+      const ag = await createBaseAgent();
+      await repository.createAtaque(ag.id, {
+        nome: 'Pistola',
+        dano: '1d12',
+        critico_margem: 18,
+        critico_multiplicador: 2,
+        pericia: 'pontaria',
+        atributo_dano: 'nenhum',
+      });
+      const ataques = await repository.listAtaques(ag.id);
+      mountCombate(ag, ataques);
+      const origRand = Math.random;
+      Math.random = () => 0.5;
+      try {
+        sandbox.querySelector('[data-roll-atk]').click();
+        await wait(20);
+      } finally {
+        Math.random = origRand;
+      }
+      const entries = document.querySelectorAll('#dice-overlay .dice-entry');
+      assert(entries.length >= 2, `Esperado 2 seções (ataque + dano combinado) no overlay, encontrado ${entries.length}`);
+      assert(
+        Array.from(entries).some((t) => t.textContent.includes('Dano')),
+        'Seção de dano combinado não encontrada'
+      );
+    });
+
+    await runTest(4, 'Combate: Crítico automático', async () => {
+      const ag = await createBaseAgent();
+      await repository.createAtaque(ag.id, {
+        nome: 'Espada Crítica',
+        dano: '1d8',
+        critico_margem: 19,
+        critico_multiplicador: 3,
+        pericia: 'luta',
+        atributo_dano: 'for',
+      });
+      const ataques = await repository.listAtaques(ag.id);
+      mountCombate(ag, ataques);
+      const origRand = Math.random;
+      Math.random = () => 0.99; // d20 = 20 (>= 19 => CRÍTICO)
+      try {
+        sandbox.querySelector('[data-roll-atk]').click();
+        await wait(20);
+      } finally {
+        Math.random = origRand;
+      }
+      const texts = Array.from(document.querySelectorAll('#dice-overlay .dice-entry')).map((t) => t.textContent);
+      assert(texts.some((t) => t.includes('CRÍTICO')), `Crítico automático não foi exibido no overlay: ${texts.join(' | ')}`);
+      assert(texts.some((t) => t.includes('x3')), `Multiplicador x3 não aplicado no crítico automático: ${texts.join(' | ')}`);
+    });
+
+    await runTest(5, 'Combate: Atualização de bônus de perícia antes da rolagem', async () => {
+      const ag = await createBaseAgent();
+      await repository.createAtaque(ag.id, {
+        nome: 'Bastão',
+        dano: '1d6',
+        pericia: 'luta',
+        atributo_dano: 'for',
+        ataque_bonus: 0,
+      });
+      const ataques = await repository.listAtaques(ag.id);
+      const liveState = { agente: ag, ataques, combate: calcCombateStats(ag, []) };
+      const ctrl = mountCombate(ag, ataques, liveState);
+      assert(sandbox.querySelector('[data-atk-bonus]').textContent === '+7', 'Bônus inicial deveria ser +7 (5+2)');
+
+      liveState.agente = {
+        ...ag,
+        pericias: { ...ag.pericias, luta: { treino: 15, outros: 5 } },
+      };
+      ctrl.syncSkillBonuses();
+      assert(sandbox.querySelector('[data-atk-bonus]').textContent === '+20', 'Bônus sincronizado deveria ser +20');
+
+      const origRand = Math.random;
+      Math.random = () => 0.5; // d20 = 11 -> 11 + 20 = 31
+      try {
+        sandbox.querySelector('[data-roll-atk]').click();
+        await wait(20);
+      } finally {
+        Math.random = origRand;
+      }
+      const atkEntry = document.querySelector('#dice-overlay .dice-entry');
+      assert(atkEntry && atkEntry.textContent.includes('31'), `Esperado total 31 com bônus atualizado, obtido: ${atkEntry?.textContent}`);
+    });
+
+    await runTest(6, 'Combate: Alcance selecionável e valor customizado preservado', async () => {
+      const ag = await createBaseAgent();
+      await repository.createAtaque(ag.id, {
+        nome: 'Arco Antigo',
+        dano: '1d8',
+        alcance: 'Personalizado 45m',
+        pericia: 'pontaria',
+        atributo_dano: 'for',
+      });
+      const ataques = await repository.listAtaques(ag.id);
+      mountCombate(ag, ataques);
+      sandbox.querySelector('[data-edit-atk]').click();
+      await wait(10);
+      const sel = document.querySelector('#attack-form select[name="alcance"]');
+      assert(sel, 'Select de alcance não encontrado no modal de ataque');
+      assert(sel.value === 'Personalizado 45m', `Valor customizado perdido: ${sel.value}`);
+      sel.value = 'Longo';
+      document.querySelector('#attack-form').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await wait(30);
+      const updated = (await repository.listAtaques(ag.id))[0];
+      assert(updated.alcance === 'Longo', `Alcance não salvo como Longo: ${updated.alcance}`);
+    });
+
+    await runTest(7, 'Combate: Proteção contra duplo clique ao salvar ataque', async () => {
+      const ag = await createBaseAgent();
+      const origCreate = repository.createAtaque.bind(repository);
+      let calls = 0;
+      repository.createAtaque = async (...args) => {
+        calls++;
+        await wait(60);
+        return origCreate(...args);
+      };
+      try {
+        mountCombate(ag, []);
+        sandbox.querySelector('#btn-new-attack').click();
+        await wait(10);
+        document.querySelector('#attack-form input[name="nome"]').value = 'Golpe Duplo';
+        const form = document.querySelector('#attack-form');
+        form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+        form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+        await wait(120);
+        assert(calls === 1, `Esperado 1 chamada a createAtaque, obtido ${calls}`);
+      } finally {
+        repository.createAtaque = origCreate;
+      }
+    });
+
+    await runTest(8, 'Combate: Falha de persistência mantém modal e dados', async () => {
+      const ag = await createBaseAgent();
+      const origCreate = repository.createAtaque.bind(repository);
+      repository.createAtaque = async () => {
+        throw new Error('Quota excedida simulada');
+      };
+      try {
+        mountCombate(ag, []);
+        sandbox.querySelector('#btn-new-attack').click();
+        await wait(10);
+        const nomeInput = document.querySelector('#attack-form input[name="nome"]');
+        nomeInput.value = 'Ataque Persistente';
+        document.querySelector('#attack-form').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+        await wait(40);
+        assert(document.querySelector('#attack-form'), 'Modal fechou indevidamente após falha');
+        assert(document.querySelector('#attack-form input[name="nome"]').value === 'Ataque Persistente', 'Texto perdido após falha');
+        assert(toastRoot.textContent.includes('Quota excedida simulada'), 'Toast de erro não exibido');
+      } finally {
+        repository.createAtaque = origCreate;
+      }
+    });
+
+    // ==================== INVENTÁRIO (9–20) ====================
+
+    function mountInv(ag, itens, onRefresh) {
+      const combate = calcCombateStats(ag, itens);
+      renderInventarioTab(sandbox, {
+        agente: ag,
+        itens,
+        combate,
+        saveAgentPatch: async () => true,
+        refresh: onRefresh || (async () => {}),
+      });
+    }
+
+    await runTest(9, 'Inventário: Criar arma com alcance selecionável', async () => {
+      const ag = await createBaseAgent();
+      mountInv(ag, []);
+      sandbox.querySelector('[data-new-tipo="arma"]').click();
+      await wait(10);
+      const form = document.querySelector('#item-form');
+      form.querySelector('[name="nome"]').value = 'Revólver';
+      form.querySelector('[name="dano"]').value = '2d6';
+      form.querySelector('[name="alcance"]').value = 'Curto';
+      form.querySelector('[name="municao"]').value = 'Balas Curtas';
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await wait(40);
+      const list = await repository.listItens(ag.id);
+      assert(list.length === 1, 'Arma não foi criada');
+      assert(list[0].tipo === 'arma', 'Tipo incorreto');
+      assert(list[0].detalhes.alcance === 'Curto', `Alcance incorreto: ${list[0].detalhes.alcance}`);
+      assert(list[0].detalhes.municao === 'Balas Curtas', `Munição incorreta: ${list[0].detalhes.municao}`);
+    });
+
+    await runTest(10, 'Inventário: Equipar arma cria ataque vinculado com source_item_id', async () => {
+      const ag = await createBaseAgent();
+      const arma = await repository.createItem(ag.id, {
+        nome: 'Katana',
+        tipo: 'arma',
+        equipado: false,
+        detalhes: { dano: '1d10', critico_margem: 19, critico_multiplicador: 2, pericia: 'luta', atributo_dano: 'agi', alcance: '-' },
+      });
+      mountInv(ag, [arma]);
+      const cb = sandbox.querySelector('[data-equip]');
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(50);
+      const ataques = await repository.listAtaques(ag.id);
+      assert(ataques.length === 1, `Esperado 1 ataque vinculado, encontrado ${ataques.length}`);
+      assert(ataques[0].source_item_id === arma.id, 'source_item_id não corresponde ao item');
+      assert(ataques[0].nome === 'Katana', 'Nome do ataque não sincronizado');
+    });
+
+    await runTest(11, 'Inventário: Desequipar arma remove ataque vinculado', async () => {
+      const ag = await createBaseAgent();
+      const arma = await repository.createItem(ag.id, {
+        nome: 'Machado',
+        tipo: 'arma',
+        equipado: true,
+        detalhes: { dano: '1d8', critico_margem: 20, critico_multiplicador: 3, pericia: 'luta', atributo_dano: 'for', alcance: '-' },
+      });
+      await syncWeaponWithCombate(ag.id, arma, true);
+      assert((await repository.listAtaques(ag.id)).length === 1, 'Pré-condição falhou');
+
+      mountInv(ag, [arma]);
+      const cb = sandbox.querySelector('[data-equip]');
+      cb.checked = false;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(50);
+      const ataques = await repository.listAtaques(ag.id);
+      assert(ataques.length === 0, `Ataque vinculado deveria ter sido removido, restaram ${ataques.length}`);
+    });
+
+    await runTest(12, 'Inventário: Editar arma equipada atualiza ataque vinculado', async () => {
+      const ag = await createBaseAgent();
+      const arma = await repository.createItem(ag.id, {
+        nome: 'Fuzil',
+        tipo: 'arma',
+        equipado: true,
+        detalhes: { dano: '2d10', critico_margem: 19, critico_multiplicador: 3, pericia: 'pontaria', atributo_dano: 'nenhum', alcance: 'Médio' },
+      });
+      await syncWeaponWithCombate(ag.id, arma, true);
+
+      mountInv(ag, [arma]);
+      sandbox.querySelector('[data-edit-item]').click();
+      await wait(10);
+      const form = document.querySelector('#item-form');
+      form.querySelector('[name="nome"]').value = 'Fuzil Modificado';
+      form.querySelector('[name="dano"]').value = '2d12';
+      form.querySelector('[name="alcance"]').value = 'Longo';
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await wait(50);
+
+      const ataques = await repository.listAtaques(ag.id);
+      assert(ataques.length === 1, `Esperado 1 ataque (sem duplicar), encontrado ${ataques.length}`);
+      assert(ataques[0].nome === 'Fuzil Modificado', `Nome não atualizado: ${ataques[0].nome}`);
+      assert(ataques[0].dano === '2d12', `Dano não atualizado: ${ataques[0].dano}`);
+      assert(ataques[0].alcance === 'Longo', `Alcance não atualizado: ${ataques[0].alcance}`);
+    });
+
+    await runTest(13, 'Inventário: Excluir arma equipada remove ataque vinculado', async () => {
+      const ag = await createBaseAgent();
+      const arma = await repository.createItem(ag.id, {
+        nome: 'Adaga',
+        tipo: 'arma',
+        equipado: true,
+        detalhes: { dano: '1d4', critico_margem: 19, critico_multiplicador: 2, pericia: 'luta', atributo_dano: 'agi' },
+      });
+      await syncWeaponWithCombate(ag.id, arma, true);
+      mountInv(ag, [arma]);
+      sandbox.querySelector('[data-del-item]').click();
+      await wait(50);
+      assert((await repository.listItens(ag.id)).length === 0, 'Item não foi removido');
+      assert((await repository.listAtaques(ag.id)).length === 0, 'Ataque vinculado não foi removido');
+    });
+
+    await runTest(14, 'Inventário: Impedir ataques duplicados (idempotência e duplo clique)', async () => {
+      const ag = await createBaseAgent();
+      const arma = await repository.createItem(ag.id, {
+        nome: 'Espingarda',
+        tipo: 'arma',
+        equipado: false,
+        detalhes: { dano: '4d6', critico_margem: 20, critico_multiplicador: 3, pericia: 'pontaria', atributo_dano: 'nenhum', alcance: 'Curto' },
+      });
+      await syncWeaponWithCombate(ag.id, arma, true);
+      await syncWeaponWithCombate(ag.id, arma, true);
+      assert((await repository.listAtaques(ag.id)).length === 1, 'syncWeaponWithCombate duplicou ataque');
+
+      mountInv(ag, [arma]);
+      const btn = sandbox.querySelector('[data-to-attack]');
+      btn.click();
+      btn.click();
+      await wait(60);
+      assert((await repository.listAtaques(ag.id)).length === 1, 'Duplo clique em + Enviar p/ Combate duplicou ataque');
+    });
+
+    await runTest(15, 'Inventário: Campo de munição preservado na criação, edição e renderização', async () => {
+      const ag = await createBaseAgent();
+      const arma = await repository.createItem(ag.id, {
+        nome: 'Submetralhadora',
+        tipo: 'arma',
+        detalhes: { dano: '2d6', municao: 'Balas Curtas', alcance: 'Curto' },
+      });
+      mountInv(ag, [arma]);
+      assert(sandbox.textContent.includes('Balas Curtas'), 'Munição não exibida nos detalhes do card');
+      sandbox.querySelector('[data-edit-item]').click();
+      await wait(10);
+      const munInput = document.querySelector('#item-form [name="municao"]');
+      assert(munInput && munInput.value === 'Balas Curtas', 'Munição não carregada no modal de edição');
+      munInput.value = 'Balas Longas';
+      document.querySelector('#item-form').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await wait(40);
+      const updated = (await repository.listItens(ag.id))[0];
+      assert(updated.detalhes.municao === 'Balas Longas', 'Munição editada não foi salva');
+    });
+
+    await runTest(16, 'Inventário: Campo de defesa opcional em geral e amaldicoado (persiste só > 0)', async () => {
+      const ag = await createBaseAgent();
+      mountInv(ag, []);
+
+      sandbox.querySelector('[data-new-tipo="geral"]').click();
+      await wait(10);
+      let form = document.querySelector('#item-form');
+      assert(form.querySelector('[name="defesa"]'), 'Campo defesa opcional deveria existir em geral');
+      form.querySelector('[name="nome"]').value = 'Lanterna';
+      form.querySelector('[name="defesa"]').value = '0';
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await wait(40);
+
+      sandbox.querySelector('[data-new-tipo="amaldicoado"]').click();
+      await wait(10);
+      form = document.querySelector('#item-form');
+      assert(form.querySelector('[name="defesa"]'), 'Campo defesa opcional deveria existir em amaldicoado');
+      form.querySelector('[name="nome"]').value = 'Amuleto de Sangue';
+      form.querySelector('[name="defesa"]').value = '2';
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await wait(40);
+
+      const list = await repository.listItens(ag.id);
+      const lanterna = list.find((i) => i.nome === 'Lanterna');
+      const amuleto = list.find((i) => i.nome === 'Amuleto de Sangue');
+      assert(Object.keys(lanterna.detalhes || {}).length === 0, `Lanterna deveria ter detalhes {}, obtido ${JSON.stringify(lanterna.detalhes)}`);
+      assert(amuleto.detalhes?.defesa === 2, `Amuleto deveria ter defesa 2, obtido ${JSON.stringify(amuleto.detalhes)}`);
+    });
+
+    await runTest(17, 'Inventário: Preservar formulário dinâmico por tipo e tempDetalhes', async () => {
+      const ag = await createBaseAgent();
+      mountInv(ag, []);
+      sandbox.querySelector('[data-new-tipo="arma"]').click();
+      await wait(10);
+      const form = document.querySelector('#item-form');
+      const tipoSel = form.querySelector('[name="tipo"]');
+      form.querySelector('[name="dano"]').value = '3d8';
+      form.querySelector('[name="municao"]').value = 'Cartuchos';
+
+      tipoSel.value = 'protecao';
+      tipoSel.dispatchEvent(new Event('change'));
+      assert(form.querySelector('[name="defesa"]').value === '5', 'Proteção deveria iniciar com 5');
+      form.querySelector('[name="defesa"]').value = '7';
+
+      tipoSel.value = 'geral';
+      tipoSel.dispatchEvent(new Event('change'));
+      assert(form.querySelector('[name="defesa"]').value === '0', 'Geral deveria iniciar com 0 sem herdar 7 da proteção');
+
+      tipoSel.value = 'protecao';
+      tipoSel.dispatchEvent(new Event('change'));
+      assert(form.querySelector('[name="defesa"]').value === '7', 'Proteção perdeu valor temporário 7');
+
+      tipoSel.value = 'arma';
+      tipoSel.dispatchEvent(new Event('change'));
+      assert(form.querySelector('[name="dano"]').value === '3d8', 'Arma perdeu dano temporário');
+      assert(form.querySelector('[name="municao"]').value === 'Cartuchos', 'Arma perdeu munição temporária');
+    });
+
+    await runTest(18, 'Inventário: Preservar source_item_id em exportação/importação JSON', async () => {
+      const ag = await createBaseAgent('Exportável');
+      const arma = await repository.createItem(ag.id, {
+        nome: 'Espada Longa',
+        tipo: 'arma',
+        equipado: true,
+        detalhes: { dano: '1d8', critico_margem: 19, critico_multiplicador: 2 },
+      });
+      await syncWeaponWithCombate(ag.id, arma, true);
+
+      const exported = await repository.exportAgenteBundle(ag.id);
+      const imported = await repository.importAgenteBundle(exported);
+      const impItens = await repository.listItens(imported.id);
+      const impAtaques = await repository.listAtaques(imported.id);
+      assert(impItens.length === 1 && impAtaques.length === 1, 'Item e ataque não foram importados');
+      assert(
+        impAtaques[0].source_item_id === impItens[0].id,
+        `source_item_id não foi remapeado para o novo ID do item importado: esperado ${impItens[0].id}, obtido ${impAtaques[0].source_item_id}`
+      );
+      // Confirma que desequipar a arma importada remove corretamente o ataque vinculado
+      await syncWeaponWithCombate(imported.id, impItens[0], false);
+      assert((await repository.listAtaques(imported.id)).length === 0, 'Vínculo source_item_id não funcionou após importação');
+
+      // Confirma também remapeamento em duplicateAgente
+      const dup = await repository.duplicateAgente(ag.id);
+      const dupItens = await repository.listItens(dup.id);
+      const dupAtaques = await repository.listAtaques(dup.id);
+      assert(dupItens.length === 1 && dupAtaques.length === 1, 'Duplicação não preservou item/ataque');
+      assert(
+        dupAtaques[0].source_item_id === dupItens[0].id,
+        `source_item_id não remapeado na duplicação: esperado ${dupItens[0].id}, obtido ${dupAtaques[0].source_item_id}`
+      );
+    });
+
+    await runTest(19, 'Inventário: Recuperação de falha parcial com compensação', async () => {
+      const ag = await createBaseAgent();
+      const arma = await repository.createItem(ag.id, {
+        nome: 'Pistola Falha Sync',
+        tipo: 'arma',
+        equipado: false,
+        detalhes: { dano: '1d12', critico_margem: 18, critico_multiplicador: 2 },
+      });
+
+      const origCreateAtk = repository.createAtaque.bind(repository);
+      repository.createAtaque = async () => {
+        throw new Error('Falha simulada ao gravar ataque');
+      };
+      try {
+        mountInv(ag, [arma]);
+        const cb = sandbox.querySelector('[data-equip]');
+        cb.checked = true;
+        cb.dispatchEvent(new Event('change', { bubbles: true }));
+        await wait(60);
+
+        const reloaded = (await repository.listItens(ag.id))[0];
+        assert(reloaded.equipado === false, 'Compensação não reverteu equipado para false no repositório');
+        assert(cb.checked === false, 'Checkbox não foi revertido para false');
+        assert(toastRoot.textContent.includes('Erro de Sincronização'), `Toast de erro não exibido: ${toastRoot.textContent}`);
+        assert(!toastRoot.textContent.includes('Arma equipada'), 'Toast de sucesso NÃO deveria ser exibido em falha parcial');
+      } finally {
+        repository.createAtaque = origCreateAtk;
+      }
+    });
+
+    await runTest(20, 'Inventário: Falha dupla (sincronização + compensação) alerta inconsistência', async () => {
+      const ag = await createBaseAgent();
+      const arma = await repository.createItem(ag.id, {
+        nome: 'Rifle Falha Dupla',
+        tipo: 'arma',
+        equipado: false,
+        detalhes: { dano: '2d10' },
+      });
+
+      const origCreateAtk = repository.createAtaque.bind(repository);
+      const origUpdateItem = repository.updateItem.bind(repository);
+      let updateCalls = 0;
+      repository.updateItem = async (...args) => {
+        updateCalls++;
+        if (updateCalls === 1) return origUpdateItem(...args);
+        throw new Error('Falha na compensação');
+      };
+      repository.createAtaque = async () => {
+        throw new Error('Falha na sincronização');
+      };
+
+      try {
+        mountInv(ag, [arma]);
+        const cb = sandbox.querySelector('[data-equip]');
+        cb.checked = true;
+        cb.dispatchEvent(new Event('change', { bubbles: true }));
+        await wait(60);
+
+        assert(updateCalls === 2, `Esperado 2 chamadas a updateItem (ação + compensação), obtido ${updateCalls}`);
+        assert(
+          toastRoot.textContent.includes('Inconsistência de Dados'),
+          `Esperado aviso de Inconsistência de Dados, obtido: ${toastRoot.textContent}`
+        );
+        assert(!toastRoot.textContent.includes('Arma equipada'), 'Não deve exibir toast de sucesso em falha dupla');
+      } finally {
+        repository.createAtaque = origCreateAtk;
+        repository.updateItem = origUpdateItem;
+      }
+    });
+
+    // ==================== RITUAIS (21–26) ====================
+
+    function mountRituais(ag, rituais, onRefresh) {
+      renderRituaisTab(sandbox, {
+        agente: ag,
+        rituais,
+        combate: calcCombateStats(ag, []),
+        refresh: onRefresh || (async () => {}),
+      });
+    }
+
+    await runTest(21, 'Rituais: Renderização dos ícones D20 SVG', async () => {
+      const ag = await createBaseAgent();
+      const rit = await repository.createRitual(ag.id, {
+        nome: 'Decadência',
+        elemento: 'Morte',
+        circulo: 1,
+        execucao: 'Padrão',
+        alcance: 'Toque',
+        alvo: '1 ser',
+        duracao: 'Instantânea',
+        resistencia: 'Fortitude reduz à metade',
+        dados_base: '2d8+2',
+        dados_discente: '3d8+3',
+      });
+      mountRituais(ag, [rit]);
+      const svgs = sandbox.querySelectorAll('.d20-pill-btn svg.d20-icon-sm');
+      assert(svgs.length >= 2, `Esperado >= 2 ícones D20 SVG nos rituais, encontrado ${svgs.length}`);
+    });
+
+    await runTest(22, 'Rituais: Seleção de Execução via select', async () => {
+      const ag = await createBaseAgent();
+      mountRituais(ag, []);
+      sandbox.querySelector('#btn-ritual-custom').click();
+      await wait(10);
+      const form = document.querySelector('#ritual-form');
+      const execSel = form.querySelector('select[name="execucao"]');
+      assert(execSel, 'Select de execução não encontrado');
+      form.querySelector('[name="nome"]').value = 'Ritual Rápido';
+      execSel.value = 'Reação';
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await wait(40);
+      const list = await repository.listRituais(ag.id);
+      assert(list[0].execucao === 'Reação', `Execução salva incorretamente: ${list[0].execucao}`);
+    });
+
+    await runTest(23, 'Rituais: Seleção de Alcance via select', async () => {
+      const ag = await createBaseAgent();
+      mountRituais(ag, []);
+      sandbox.querySelector('#btn-ritual-custom').click();
+      await wait(10);
+      const form = document.querySelector('#ritual-form');
+      const alcSel = form.querySelector('select[name="alcance"]');
+      assert(alcSel, 'Select de alcance não encontrado');
+      form.querySelector('[name="nome"]').value = 'Ritual Distante';
+      alcSel.value = 'Extremo';
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await wait(40);
+      const list = await repository.listRituais(ag.id);
+      assert(list[0].alcance === 'Extremo', `Alcance salvo incorretamente: ${list[0].alcance}`);
+    });
+
+    await runTest(24, 'Rituais: Preservação de valores customizados de execução e alcance', async () => {
+      const ag = await createBaseAgent();
+      const rit = await repository.createRitual(ag.id, {
+        nome: 'Ritual Legado',
+        elemento: 'Conhecimento',
+        circulo: 2,
+        execucao: '10 minutos (Especial)',
+        alcance: 'Veja texto',
+        alvo: '1 objeto',
+        duracao: '1 cena',
+      });
+      mountRituais(ag, [rit]);
+      sandbox.querySelector('[data-edit-rit]').click();
+      await wait(10);
+      const form = document.querySelector('#ritual-form');
+      const execSel = form.querySelector('select[name="execucao"]');
+      const alcSel = form.querySelector('select[name="alcance"]');
+      assert(execSel.value === '10 minutos (Especial)', `Execução customizada perdida: ${execSel.value}`);
+      assert(alcSel.value === 'Veja texto', `Alcance customizado perdido: ${alcSel.value}`);
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await wait(40);
+      const updated = (await repository.listRituais(ag.id))[0];
+      assert(updated.execucao === '10 minutos (Especial)', 'Execução customizada não foi preservada ao salvar');
+      assert(updated.alcance === 'Veja texto', 'Alcance customizado não foi preservado ao salvar');
+    });
+
+    await runTest(25, 'Rituais: Edição e salvamento sem perda de dados', async () => {
+      const ag = await createBaseAgent();
+      const rit = await repository.createRitual(ag.id, {
+        nome: 'Cicatrização',
+        elemento: 'Morte',
+        circulo: 1,
+        execucao: 'Padrão',
+        alcance: 'Toque',
+        alvo: '1 ser',
+        duracao: 'Instantânea',
+        resistencia: 'Nenhuma',
+        dados_base: '3d8+3',
+        descricao: 'Cura acelerada.',
+      });
+      mountRituais(ag, [rit]);
+      sandbox.querySelector('[data-edit-rit]').click();
+      await wait(10);
+      const form = document.querySelector('#ritual-form');
+      form.querySelector('[name="dados_base"]').value = '4d8+4';
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await wait(40);
+      const updated = (await repository.listRituais(ag.id))[0];
+      assert(updated.nome === 'Cicatrização', 'Nome perdido');
+      assert(updated.dados_base === '4d8+4', 'Dados base não atualizados');
+      assert(updated.descricao === 'Cura acelerada.', 'Descrição perdida');
+      assert(updated.execucao === 'Padrão' && updated.alcance === 'Toque', 'Execução/Alcance perdidos');
+    });
+
+    await runTest(26, 'Rituais: Proteção contra operações duplicadas', async () => {
+      const ag = await createBaseAgent();
+      const origCreate = repository.createRitual.bind(repository);
+      let calls = 0;
+      repository.createRitual = async (...args) => {
+        calls++;
+        await wait(60);
+        return origCreate(...args);
+      };
+      try {
+        mountRituais(ag, []);
+        sandbox.querySelector('#btn-ritual-custom').click();
+        await wait(10);
+        const form = document.querySelector('#ritual-form');
+        form.querySelector('[name="nome"]').value = 'Ritual Único';
+        form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+        form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+        await wait(120);
+        assert(calls === 1, `Esperado 1 chamada a createRitual, obtido ${calls}`);
+      } finally {
+        repository.createRitual = origCreate;
+      }
+    });
+
+    // Restaurar estado original do navegador
+    if (backupDb !== null) localStorage.setItem(DB_KEY, backupDb);
+    else localStorage.removeItem(DB_KEY);
+    window.confirm = origConfirm;
+    window.alert = origAlert;
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

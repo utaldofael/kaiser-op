@@ -346,25 +346,57 @@ export function calcRecursosMax(agente, habilidades = []) {
   };
 }
 
+function normalizeRuleText(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Verifica se há uma Mochila Militar equipada no inventário.
+ */
+export function hasMochilaMilitarEquipada(itens = []) {
+  return itens.some((item) => {
+    if (!item || !item.equipado) return false;
+    return normalizeRuleText(item.nome) === 'mochila militar';
+  });
+}
+
+/**
+ * Verifica se há uma Proteção Pesada equipada (exclui Escudo e Proteção Leve).
+ */
+export function hasProtecaoPesadaEquipada(itens = []) {
+  return itens.some((item) => {
+    if (!item || !item.equipado || item.tipo !== 'protecao') return false;
+    const nomeNorm = normalizeRuleText(item.nome);
+    const subtipoNorm = normalizeRuleText(item.subtipo);
+    if (nomeNorm.includes('escudo')) return false;
+    return nomeNorm.includes('protecao pesada') || subtipoNorm === 'protecao pesada';
+  });
+}
+
 /**
  * Calcula Carga Máxima, Carga Atual e estado de Sobrecarga.
- * Regra v1.3: 5 * FOR (mínimo 2 se FOR = 0).
- * - Inventário Otimizado: 5 * (FOR + INT)
- * - Mochila Militar (equipada ou com carga_bonus): +2 espaços na carga máxima (e ocupa 0 espaços).
+ * Regra v1.3: 5 * FOR (mínimo 2 se FOR = 0) + Inventário Otimizado (+INT na FOR) + Mochila Militar equipada (+2, não cumulativo).
+ * Sobrecarga: > max até 2 * max. Limite absoluto: 2 * max.
  */
 export function calcCarga(agente, itens = [], habilidades = []) {
   const passivos = calcPassivosHabilidades(agente, habilidades);
   const forcaEfetiva = Number(agente.atributos?.for ?? 1) + passivos.cargaForcaExtra;
-  const bonusCargaItens = itens.reduce((sum, item) => {
+  const baseMax = forcaEfetiva <= 0 ? 2 : forcaEfetiva * 5;
+  const bonusMochilaMilitar = hasMochilaMilitarEquipada(itens) ? 2 : 0;
+  const bonusCargaExtras = itens.reduce((sum, item) => {
     const bonus = Number(item.detalhes?.carga_bonus) || 0;
-    const isMochila = String(item.nome || '').toLowerCase().includes('mochila militar');
-    if (item.equipado && (bonus > 0 || isMochila)) {
-      return sum + (bonus || 2);
+    const isMochila = normalizeRuleText(item.nome).includes('mochila militar');
+    if (item.equipado && bonus > 0 && !isMochila) {
+      return sum + bonus;
     }
     return sum;
   }, 0);
-
-  const max = (forcaEfetiva <= 0 ? 2 : forcaEfetiva * 5) + bonusCargaItens;
+  const bonusCargaItens = bonusMochilaMilitar + bonusCargaExtras;
+  const max = baseMax + bonusCargaItens;
   const atual = itens.reduce((sum, item) => sum + (Number(item.espacos) || 0), 0);
   const sobrecarregado = atual > max;
   const limiteAbsoluto = max * 2;
@@ -372,6 +404,8 @@ export function calcCarga(agente, itens = [], habilidades = []) {
 
   return {
     atual: Math.round(atual * 10) / 10,
+    baseMax,
+    bonusMochilaMilitar,
     max,
     bonusCargaItens,
     limiteAbsoluto,
@@ -404,16 +438,19 @@ export function calcPatente(pontosPrestigio, itens = []) {
 }
 
 /**
- * Calcula bônus total de uma perícia (Treino + Outros + Passivos - 5 se sobrecarregado e perícia com '+').
+ * Calcula bônus total de uma perícia (Treino + Outros + Passivos - 5 em perícias '+' por Sobrecarga e/ou Proteção Pesada equipada).
  */
-export function calcPericiaTotal(agente, periciaId, sobrecarregado = false, habilidades = []) {
+export function calcPericiaTotal(agente, periciaId, sobrecarregado = false, comProtecaoPesada = false, habilidades = []) {
+  const protPesada = Array.isArray(comProtecaoPesada) ? false : Boolean(comProtecaoPesada);
+  const habsList = Array.isArray(comProtecaoPesada) ? comProtecaoPesada : habilidades;
   const meta = PERICIAS_LIST.find((p) => p.id === periciaId);
   const state = agente.pericias?.[periciaId] || { treino: 0, outros: 0 };
-  const passivos = calcPassivosHabilidades(agente, habilidades);
+  const passivos = calcPassivosHabilidades(agente, habsList);
   const treino = Number(state.treino) || 0;
   const outros = Number(state.outros) || 0;
   const bonusHabilidades = passivos.pericias[periciaId] || 0;
   const penalidadeCarga = sobrecarregado && meta?.carga ? -5 : 0;
+  const penalidadeArmadura = protPesada && meta?.carga ? -5 : 0;
   const atributo = state.atributo || meta?.atributo || 'int';
 
   return {
@@ -421,8 +458,9 @@ export function calcPericiaTotal(agente, periciaId, sobrecarregado = false, habi
     outros,
     bonusHabilidades,
     penalidadeCarga,
+    penalidadeArmadura,
     atributo,
-    total: treino + outros + bonusHabilidades + penalidadeCarga,
+    total: treino + outros + bonusHabilidades + penalidadeCarga + penalidadeArmadura,
     treinada: treino > 0,
   };
 }
@@ -433,6 +471,7 @@ export function calcPericiaTotal(agente, periciaId, sobrecarregado = false, habi
 export function calcCombateStats(agente, itens = [], habilidades = []) {
   const passivos = calcPassivosHabilidades(agente, habilidades);
   const carga = calcCarga(agente, itens, habilidades);
+  const protecaoPesadaEquipada = hasProtecaoPesadaEquipada(itens);
   const agi = Number(agente.atributos?.agi ?? 1);
 
   const itensComDefesaEquipados = itens.filter(
@@ -462,8 +501,8 @@ export function calcCombateStats(agente, itens = [], habilidades = []) {
 
   const defesa = 10 + agi + equipTotal + outros + passivos.defesaExtra + bonusInquebravel + penalidadeSobrecarga;
 
-  const fort = calcPericiaTotal(agente, 'fortitude', carga.sobrecarregado, habilidades);
-  const refl = calcPericiaTotal(agente, 'reflexos', carga.sobrecarregado, habilidades);
+  const fort = calcPericiaTotal(agente, 'fortitude', carga.sobrecarregado, protecaoPesadaEquipada, habilidades);
+  const refl = calcPericiaTotal(agente, 'reflexos', carga.sobrecarregado, protecaoPesadaEquipada, habilidades);
 
   const bloqueioDisponivel = fort.treinada;
   const bloqueioRD = bloqueioDisponivel ? fort.total + passivos.bloqueioExtra : 0;
@@ -482,6 +521,7 @@ export function calcCombateStats(agente, itens = [], habilidades = []) {
     bonusProtecoesEquipadas,
     bonusHabilidadesDefesa: passivos.defesaExtra + bonusInquebravel,
     protecoesEquipadasResumo,
+    protecaoPesadaEquipada,
     penalidadeSobrecarga,
     bloqueioDisponivel,
     bloqueioRD,
@@ -502,6 +542,138 @@ export function calcDtRituais(agente, habilidades = []) {
   const pre = Number(agente.atributos?.pre ?? 1);
   const passivos = calcPassivosHabilidades(agente, habilidades);
   return 10 + peTurno + pre + passivos.dtRituaisExtra;
+}
+
+/**
+ * Retorna o tier atual de Ataque Especial (Combatente) conforme o NEX do agente.
+ */
+export function getAtaqueEspecialTier(nex) {
+  const n = Number(nex) || 5;
+  if (n >= 85) return { bonus: 20, pe: 5 };
+  if (n >= 55) return { bonus: 15, pe: 4 };
+  if (n >= 25) return { bonus: 10, pe: 3 };
+  return { bonus: 5, pe: 2 };
+}
+
+function addExtraDiceToFormula(formula, extraDice) {
+  const base = String(formula || '1d4').trim();
+  if (!extraDice || extraDice <= 0) return base;
+  let applied = false;
+  return base.replace(/(\d+)d(\d+)/i, (_, count, sides) => {
+    applied = true;
+    return `${Number(count) + extraDice}d${sides}`;
+  }) || (applied ? base : base);
+}
+
+/**
+ * Calcula todos os bônus passivos de Habilidades (Origens, Classe, Trilhas e Poderes Paranormais)
+ * aplicáveis a um ataque específico na aba COMBATE.
+ */
+export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], itens = []) {
+  const habs = Array.isArray(habilidades) ? habilidades : [];
+  const linkedItem = attack?.source_item_id
+    ? (itens || []).find((i) => i.id === attack.source_item_id)
+    : null;
+
+  const subNorm = normalizeRuleText(linkedItem?.subtipo || attack?.subtipo || '');
+  const nomeNorm = normalizeRuleText(attack?.nome || '');
+  const tipoDanoNorm = normalizeRuleText(attack?.tipo_dano || '');
+  const periciaNorm = normalizeRuleText(attack?.pericia || 'luta');
+  const alcanceNorm = normalizeRuleText(attack?.alcance || '-');
+
+  const isArmaFogo =
+    subNorm.includes('fogo') ||
+    tipoDanoNorm.includes('balistico') ||
+    /\b(pistola|revolver|fuzil|espingarda|submetralhadora|metralhadora|bazuca|lanca-chamas|arcabuz)\b/.test(nomeNorm);
+
+  const isDisparo =
+    !isArmaFogo &&
+    (subNorm.includes('disparo') || /\b(arco|besta|balestra)\b/.test(nomeNorm));
+
+  const isCorpoACorpo =
+    !isArmaFogo &&
+    !isDisparo &&
+    (subNorm.includes('corpo a corpo') || periciaNorm === 'luta' || alcanceNorm === '-' || alcanceNorm === '');
+
+  const isTatica = subNorm.includes('tatica');
+
+  const agi = Number(agente?.atributos?.agi ?? 1);
+  const intAttr = Number(agente?.atributos?.int ?? 1);
+  const attrDanoNorm = normalizeRuleText(attack?.atributo_dano || 'nenhum');
+
+  let ataqueBonus = 0;
+  let danoBonus = 0;
+  let extraDice = 0;
+  let margemBonus = 0;
+  let multBonus = 0;
+  const fontes = [];
+
+  const seen = new Set();
+  for (const hab of habs) {
+    const norm = normalizeRuleText(hab?.nome || '');
+    if (!norm) continue;
+    const af = Boolean(hab?.afinidade);
+    const key = `${norm}|${af}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    if (norm === 'mao pesada' && isCorpoACorpo) {
+      danoBonus += 2;
+      fontes.push('Mão Pesada +2 dano');
+    } else if (norm === 'para bellum' && isArmaFogo) {
+      danoBonus += 2;
+      fontes.push('Para Bellum +2 dano');
+    } else if (norm === 'balistica avancada' && isArmaFogo) {
+      danoBonus += 2;
+      fontes.push('Balística Avançada +2 dano');
+    } else if (norm === 'ninja urbano' && isTatica && (isCorpoACorpo || isDisparo)) {
+      danoBonus += 2;
+      fontes.push('Ninja Urbano +2 dano');
+    } else if (norm === 'golpe pesado' && isCorpoACorpo) {
+      extraDice += 1;
+      fontes.push('Golpe Pesado +1d');
+    } else if (norm === 'tiro certeiro' && isDisparo) {
+      if (attrDanoNorm !== 'agi' && agi !== 0) {
+        danoBonus += agi;
+        fontes.push(`Tiro Certeiro +${agi} dano (AGI)`);
+      }
+    } else if (norm === 'tecnica letal' && isCorpoACorpo) {
+      margemBonus += 2;
+      fontes.push('Técnica Letal +2 margem');
+    } else if (norm === 'mira de elite' && isArmaFogo) {
+      if (attrDanoNorm !== 'int' && intAttr !== 0) {
+        danoBonus += intAttr;
+        fontes.push(`Mira de Elite +${intAttr} dano (INT)`);
+      }
+    } else if (norm === 'golpe de sorte') {
+      margemBonus += 1;
+      if (af) {
+        multBonus += 1;
+        fontes.push('Golpe de Sorte +1 margem, +1x crítico');
+      } else {
+        fontes.push('Golpe de Sorte +1 margem');
+      }
+    }
+  }
+
+  const danoBase = addExtraDiceToFormula(attack?.dano || '1d4', extraDice);
+  const baseMargem = Number(attack?.critico_margem) || 20;
+  const baseMult = Number(attack?.critico_multiplicador) || 2;
+  const effectiveMargem = Math.max(1, Math.min(20, baseMargem - margemBonus));
+  const effectiveMult = Math.max(2, baseMult + multBonus);
+
+  return {
+    ataqueBonus,
+    danoBonus,
+    extraDice,
+    margemBonus,
+    multBonus,
+    danoBase,
+    effectiveMargem,
+    effectiveMult,
+    fontes,
+    classificacao: { isCorpoACorpo, isArmaFogo, isDisparo, isTatica },
+  };
 }
 
 /**

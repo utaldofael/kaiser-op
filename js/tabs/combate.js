@@ -2,10 +2,17 @@
  * Aba 1 — COMBATE (Filtro, rolador livre, lista e CRUD de ataques com D20 SVG)
  */
 
-import { PERICIAS_LIST, calcPericiaTotal } from '../rules/ordem-v13.js';
+import {
+  PERICIAS_LIST,
+  calcBonusAtaqueHabilidades,
+  calcPericiaTotal,
+  getAtaqueEspecialTier,
+} from '../rules/ordem-v13.js';
 import { rollFormula, rollOrdemTest } from '../services/dice.js';
 import { repository } from '../services/repository.js';
-import { closeModal, escapeHtml, openModal } from '../utils/modal.js';
+import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
+import { closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
+import { toSafeNumber } from '../utils/sanitize.js';
 
 export const D20_SVG = `
   <svg class="d20-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
@@ -32,8 +39,84 @@ const ARMA_ALCANCES = [
 ];
 
 export function renderCombateTab(container, ctx) {
-  const { agente, ataques, habilidades = [], combate, refresh } = ctx;
+  const { agente, ataques, habilidades = [], itens = [], combate, refresh, getLatestState } = ctx;
+  const getState = () =>
+    typeof getLatestState === 'function'
+      ? getLatestState()
+      : { agente, combate, habilidades, itens };
+
+  const hasAtaqueEspecial = (state) =>
+    (state.habilidades || habilidades).some(
+      (h) => String(h?.nome || '').trim().toLowerCase() === 'ataque especial'
+    );
+
+  // Estado opcional de Ataque Especial ('off' | 'ataque' | 'dano') — desligado por padrão
+  let ataqueEspecialMode = 'off';
+
+  const formatSigned = (val) => (val >= 0 ? `+${val}` : `${val}`);
+
+  const getAttackTestStats = (atk, state) => {
+    const habsList = state.habilidades || habilidades;
+    const itensList = state.itens || itens;
+    const periciaMeta = PERICIAS_LIST.find((p) => p.id === atk.pericia) || PERICIAS_LIST.find((p) => p.id === 'luta');
+    const periciaCalc = calcPericiaTotal(
+      state.agente,
+      periciaMeta.id,
+      state.combate.carga.sobrecarregado,
+      state.combate.protecaoPesadaEquipada,
+      habsList
+    );
+    const habBonus = calcBonusAtaqueHabilidades(state.agente, atk, habsList, itensList);
+    const aeTier = getAtaqueEspecialTier(state.agente.nex);
+    const aeActive = hasAtaqueEspecial(state) ? ataqueEspecialMode : 'off';
+    const aeAtkBonus = aeActive === 'ataque' ? aeTier.bonus : 0;
+    const aeDmgBonus = aeActive === 'dano' ? aeTier.bonus : 0;
+
+    const totalAtkBonus =
+      periciaCalc.total + (Number(atk.ataque_bonus) || 0) + habBonus.ataqueBonus + aeAtkBonus;
+    const attrVal = Number(state.agente.atributos?.[periciaCalc.atributo] ?? 1);
+
+    const attrDanoVal =
+      atk.atributo_dano && atk.atributo_dano !== 'nenhum'
+        ? toSafeNumber(state.agente.atributos?.[atk.atributo_dano], 0, { integer: true })
+        : 0;
+    const totalDanoMod = attrDanoVal + habBonus.danoBonus + aeDmgBonus;
+    const danoFormula = totalDanoMod
+      ? `${habBonus.danoBase}${totalDanoMod > 0 ? '+' + totalDanoMod : totalDanoMod}`
+      : habBonus.danoBase;
+
+    const safeMargem = toSafeNumber(habBonus.effectiveMargem, 20, { min: 1, max: 20, integer: true });
+    const safeMult = toSafeNumber(habBonus.effectiveMult, 2, { min: 2, max: 10, integer: true });
+    const critDice = String(habBonus.danoBase).replace(
+      /(\d+)d(\d+)/gi,
+      (_, c, s) => `${Number(c) * safeMult}d${s}`
+    );
+    const critFormula = totalDanoMod
+      ? `${critDice}${totalDanoMod > 0 ? '+' + totalDanoMod : totalDanoMod}`
+      : critDice;
+
+    const fontes = [...habBonus.fontes];
+    if (aeActive === 'ataque') fontes.push(`Ataque Especial +${aeTier.bonus} teste (${aeTier.pe} PE)`);
+    if (aeActive === 'dano') fontes.push(`Ataque Especial +${aeTier.bonus} dano (${aeTier.pe} PE)`);
+
+    return {
+      periciaMeta,
+      totalAtkBonus,
+      attrVal,
+      danoFormula,
+      critFormula,
+      safeMargem,
+      safeMult,
+      fontes,
+      aeActive,
+      aeTier,
+    };
+  };
+
   let filterText = '';
+  const initialState = getState();
+  const showAeBar = hasAtaqueEspecial(initialState);
+  const initialAeTier = getAtaqueEspecialTier(initialState.agente.nex);
 
   container.innerHTML = `
     <div class="tab-toolbar">
@@ -50,6 +133,19 @@ export function renderCombateTab(container, ctx) {
       />
       <button type="submit" class="d20-btn" title="Rolar fórmula" aria-label="Rolar dados">${D20_SVG}</button>
     </form>
+
+    ${
+      showAeBar
+        ? `<div class="ataque-especial-bar" id="ataque-especial-bar">
+            <span class="ataque-especial-label">Ataque Especial (+${initialAeTier.bonus} · ${initialAeTier.pe} PE)</span>
+            <div class="ataque-especial-pills" role="group" aria-label="Modo de Ataque Especial">
+              <button type="button" class="ae-pill active" data-ae-mode="off">Off</button>
+              <button type="button" class="ae-pill" data-ae-mode="ataque">+${initialAeTier.bonus} Teste</button>
+              <button type="button" class="ae-pill" data-ae-mode="dano">+${initialAeTier.bonus} Dano</button>
+            </div>
+          </div>`
+        : ''
+    }
 
     <div id="attacks-list"></div>
   `;
@@ -73,48 +169,56 @@ export function renderCombateTab(container, ctx) {
       return;
     }
 
+    const currentState = getState();
+
     listEl.innerHTML = filtered
       .map((atk) => {
-        const periciaMeta = PERICIAS_LIST.find((p) => p.id === atk.pericia) || PERICIAS_LIST.find((p) => p.id === 'luta');
-        const periciaCalc = calcPericiaTotal(agente, periciaMeta.id, combate.carga.sobrecarregado, habilidades);
-        const totalAtkBonus = periciaCalc.total + (Number(atk.ataque_bonus) || 0);
-        const attrDanoVal = atk.atributo_dano && atk.atributo_dano !== 'nenhum'
-          ? Number(agente.atributos?.[atk.atributo_dano] ?? 0)
-          : 0;
-        const danoDisplay = attrDanoVal
-          ? `${atk.dano || '1d4'}${attrDanoVal > 0 ? '+' + attrDanoVal : attrDanoVal}`
-          : atk.dano || '1d4';
-        const critDisplay = `${atk.critico_margem || 20}/x${atk.critico_multiplicador || 2}`;
+        const stats = getAttackTestStats(atk, currentState);
+        const critDisplay = `${stats.safeMargem}/x${stats.safeMult}`;
+        const bonusTooltip = stats.fontes.length ? stats.fontes.join(' · ') : '';
 
+        const bodyId = `atk-body-${escapeHtml(atk.id)}`;
         return `
           <div class="item-card" data-atk-id="${escapeHtml(atk.id)}">
-            <div class="item-card-header" data-toggle-card>
-              <div class="item-card-title-wrap">
-                <span class="item-chevron">⌄</span>
+            <div class="item-card-header">
+              <button
+                type="button"
+                class="item-card-title-wrap accordion-trigger"
+                data-toggle-card
+                aria-expanded="false"
+                aria-controls="${bodyId}"
+              >
+                <span class="item-chevron" aria-hidden="true">⌄</span>
                 <div style="min-width:0">
                   <div class="item-card-title">${escapeHtml(atk.nome)}</div>
-                  <div class="item-card-sub">
-                    <span>Dano: <strong>${escapeHtml(danoDisplay)}</strong></span>
+                  <div class="item-card-sub" title="${escapeHtml(bonusTooltip)}">
+                    <span>Dano: <strong>${escapeHtml(stats.danoFormula)}</strong></span>
                     <span>Crítico: <strong>${escapeHtml(critDisplay)}</strong></span>
-                    <span>Teste: <strong>${totalAtkBonus >= 0 ? '+' + totalAtkBonus : totalAtkBonus}</strong></span>
+                    <span>Teste: <strong data-atk-bonus>${formatSigned(stats.totalAtkBonus)}</strong></span>
                   </div>
                 </div>
-              </div>
+              </button>
               <button
                 type="button"
                 class="d20-btn"
                 data-roll-atk
                 title="Rolar ataque e dano de ${escapeHtml(atk.nome)}"
                 aria-label="Rolar ${escapeHtml(atk.nome)}"
-                onclick="event.stopPropagation()"
               >${D20_SVG}</button>
             </div>
-            <div class="item-card-body">
+            <div class="item-card-body" id="${bodyId}">
               <div class="inv-detail-grid">
-                <span><span class="catalog-meta-label">Perícia:</span> ${escapeHtml(periciaMeta.nome)}</span>
+                <span><span class="catalog-meta-label">Perícia:</span> ${escapeHtml(stats.periciaMeta.nome)}</span>
                 <span><span class="catalog-meta-label">Tipo:</span> ${escapeHtml(atk.tipo_dano || '—')}</span>
                 <span><span class="catalog-meta-label">Alcance:</span> ${escapeHtml(atk.alcance || '-')}</span>
               </div>
+              ${
+                stats.fontes.length
+                  ? `<div class="atk-bonus-badges">
+                      ${stats.fontes.map((f) => `<span class="badge badge-accent">${escapeHtml(f)}</span>`).join('')}
+                    </div>`
+                  : ''
+              }
               ${atk.descricao ? `<p style="margin:0; white-space:pre-line">${escapeHtml(atk.descricao)}</p>` : ''}
               <div class="item-card-actions">
                 <button type="button" class="btn-danger-text" data-del-atk>Remover</button>
@@ -130,8 +234,13 @@ export function renderCombateTab(container, ctx) {
       })
       .join('');
 
-    listEl.querySelectorAll('[data-toggle-card]').forEach((h) => {
-      h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
+    listEl.querySelectorAll('[data-toggle-card]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('.item-card');
+        if (!card) return;
+        const isOpen = card.classList.toggle('open');
+        btn.setAttribute('aria-expanded', String(isOpen));
+      });
     });
 
     listEl.querySelectorAll('[data-atk-id]').forEach((card) => {
@@ -139,60 +248,69 @@ export function renderCombateTab(container, ctx) {
       const atk = ataques.find((a) => a.id === id);
       if (!atk) return;
 
-      const periciaMeta = PERICIAS_LIST.find((p) => p.id === atk.pericia) || PERICIAS_LIST.find((p) => p.id === 'luta');
-      const periciaCalc = calcPericiaTotal(agente, periciaMeta.id, combate.carga.sobrecarregado, habilidades);
-      const totalAtkBonus = periciaCalc.total + (Number(atk.ataque_bonus) || 0);
-      const attrVal = Number(agente.atributos?.[periciaCalc.atributo] ?? 1);
-      const attrDanoVal = atk.atributo_dano && atk.atributo_dano !== 'nenhum'
-        ? Number(agente.atributos?.[atk.atributo_dano] ?? 0)
-        : 0;
-
-      const buildDanoFormula = () =>
-        attrDanoVal
-          ? `${atk.dano || '1d4'}${attrDanoVal > 0 ? '+' + attrDanoVal : attrDanoVal}`
-          : atk.dano || '1d4';
-
-      // Clique no D20 do card: rola o Teste de Ataque + Dano (ou Crítico se cair na margem!)
+      // Clique no D20: rola Teste de Ataque + Dano (ou Crítico automático pela margem efetiva), usando bônus passivos e Ataque Especial
       card.querySelector('[data-roll-atk]')?.addEventListener('click', () => {
-        const res = rollOrdemTest(`Ataque: ${atk.nome}`, attrVal, totalAtkBonus);
-        const margem = Number(atk.critico_margem) || 20;
-        if (res.chosen >= margem) {
-          const mult = Number(atk.critico_multiplicador) || 2;
-          const baseCrit = String(atk.dano || '1d4').replace(/(\d+)d(\d+)/gi, (_, c, s) => `${Number(c) * mult}d${s}`);
-          const critFormula = attrDanoVal
-            ? `${baseCrit}${attrDanoVal > 0 ? '+' + attrDanoVal : attrDanoVal}`
-            : baseCrit;
-          rollFormula(`Dano Crítico (x${mult}): ${atk.nome}`, critFormula);
+        const latest = getState();
+        const stats = getAttackTestStats(atk, latest);
+        const aeAtkSuffix = stats.aeActive === 'ataque' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
+        const aeDmgSuffix = stats.aeActive === 'dano' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
+        const res = rollOrdemTest(`Ataque: ${atk.nome}${aeAtkSuffix}`, stats.attrVal, stats.totalAtkBonus);
+        if (res.chosen >= stats.safeMargem) {
+          rollFormula(`Dano Crítico (x${stats.safeMult}): ${atk.nome}${aeDmgSuffix}`, stats.critFormula);
         } else {
-          rollFormula(`Dano: ${atk.nome}`, buildDanoFormula());
+          rollFormula(`Dano: ${atk.nome}${aeDmgSuffix}`, stats.danoFormula);
         }
       });
 
       card.querySelector('[data-roll-dmg]')?.addEventListener('click', () => {
-        rollFormula(`Dano: ${atk.nome}`, buildDanoFormula());
+        const latest = getState();
+        const stats = getAttackTestStats(atk, latest);
+        const aeDmgSuffix = stats.aeActive === 'dano' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
+        rollFormula(`Dano: ${atk.nome}${aeDmgSuffix}`, stats.danoFormula);
       });
 
       card.querySelector('[data-roll-crit]')?.addEventListener('click', () => {
-        const mult = Number(atk.critico_multiplicador) || 2;
-        const base = String(atk.dano || '1d4').replace(/(\d+)d(\d+)/gi, (_, c, s) => `${Number(c) * mult}d${s}`);
-        const formula = attrDanoVal ? `${base}${attrDanoVal > 0 ? '+' + attrDanoVal : attrDanoVal}` : base;
-        rollFormula(`Crítico (x${mult}): ${atk.nome}`, formula);
+        const latest = getState();
+        const stats = getAttackTestStats(atk, latest);
+        const aeDmgSuffix = stats.aeActive === 'dano' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
+        rollFormula(`Crítico (x${stats.safeMult}): ${atk.nome}${aeDmgSuffix}`, stats.critFormula);
       });
 
       card.querySelector('[data-edit-atk]')?.addEventListener('click', () => {
         openAttackModal(agente.id, atk, refresh);
       });
 
-      card.querySelector('[data-del-atk]')?.addEventListener('click', async () => {
-        if (confirm(`Remover ataque "${atk.nome}"?`)) {
-          await repository.deleteAtaque(atk.id);
-          await refresh();
-        }
+      const delAtkBtn = card.querySelector('[data-del-atk]');
+      delAtkBtn?.addEventListener('click', async () => {
+        await runWithButtonLock(delAtkBtn, () =>
+          runWithKeyLock(`atk:delete:${atk.id}`, async () => {
+            if (confirm(`Remover ataque "${atk.nome}"?`)) {
+              try {
+                await repository.deleteAtaque(atk.id);
+                await refresh();
+              } catch (err) {
+                showErrorToast(err.message || 'Não foi possível remover o ataque.', 'Erro ao Salvar');
+              }
+            }
+          })
+        );
       });
     });
   };
 
   drawList();
+
+  const aeBar = container.querySelector('#ataque-especial-bar');
+  aeBar?.querySelectorAll('[data-ae-mode]').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      ataqueEspecialMode = pill.dataset.aeMode || 'off';
+      aeBar.classList.toggle('is-active', ataqueEspecialMode !== 'off');
+      aeBar.querySelectorAll('[data-ae-mode]').forEach((p) => {
+        p.classList.toggle('active', p === pill);
+      });
+      drawList();
+    });
+  });
 
   container.querySelector('#combate-filter').addEventListener('input', (e) => {
     filterText = e.target.value.trim();
@@ -210,6 +328,22 @@ export function renderCombateTab(container, ctx) {
   container.querySelector('#btn-new-attack').addEventListener('click', () => {
     openAttackModal(agente.id, null, refresh);
   });
+
+  const syncSkillBonuses = (periciaId = null) => {
+    const latest = getState();
+    listEl.querySelectorAll('[data-atk-id]').forEach((card) => {
+      const atk = ataques.find((a) => a.id === card.dataset.atkId);
+      if (!atk) return;
+      const { periciaMeta, totalAtkBonus } = getAttackTestStats(atk, latest);
+      if (periciaId && periciaMeta.id !== periciaId) return;
+      const bonusEl = card.querySelector('[data-atk-bonus]');
+      if (bonusEl) {
+        bonusEl.textContent = formatSigned(totalAtkBonus);
+      }
+    });
+  };
+
+  return { syncSkillBonuses };
 }
 
 function openAttackModal(agenteId, existing, refresh) {
@@ -244,10 +378,17 @@ function openAttackModal(agenteId, existing, refresh) {
     .map((o) => `<option value="${o.val}" ${atk.atributo_dano === o.val ? 'selected' : ''}>${o.label}</option>`)
     .join('');
 
-  const curAlcance = String(atk.alcance || '-').toLowerCase();
-  const alcanceOpts = ARMA_ALCANCES.map(
-    (o) => `<option value="${o.value}" ${o.value.toLowerCase() === curAlcance ? 'selected' : ''}>${o.label}</option>`
-  ).join('');
+  const curAlcanceRaw = String(atk.alcance || '-').trim() || '-';
+  const hasStdAlcance = ARMA_ALCANCES.some((o) => o.value.toLowerCase() === curAlcanceRaw.toLowerCase());
+  const alcanceOpts = [
+    ...(hasStdAlcance ? [] : [{ value: curAlcanceRaw, label: curAlcanceRaw }]),
+    ...ARMA_ALCANCES,
+  ]
+    .map(
+      (o) =>
+        `<option value="${escapeHtml(o.value)}" ${o.value.toLowerCase() === curAlcanceRaw.toLowerCase() ? 'selected' : ''}>${escapeHtml(o.label)}</option>`
+    )
+    .join('');
 
   openModal({
     title: existing ? 'Editar Ataque' : 'Novo Ataque',
@@ -300,29 +441,39 @@ function openAttackModal(agenteId, existing, refresh) {
       <button type="submit" form="attack-form" class="btn btn-primary">Salvar</button>
     `,
     onMount: (el) => {
-      el.querySelector('#attack-form').addEventListener('submit', async (e) => {
+      const form = el.querySelector('#attack-form');
+      const submitBtn = el.querySelector('button[type="submit"][form="attack-form"]');
+      form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const fd = new FormData(e.target);
-        const payload = {
-          nome: String(fd.get('nome') || '').trim(),
-          pericia: String(fd.get('pericia') || 'luta'),
-          ataque_bonus: Number(fd.get('ataque_bonus') || 0),
-          dano: String(fd.get('dano') || '1d4').trim(),
-          atributo_dano: String(fd.get('atributo_dano') || 'nenhum'),
-          critico_margem: Number(fd.get('critico_margem') || 20),
-          critico_multiplicador: Number(fd.get('critico_multiplicador') || 2),
-          tipo_dano: String(fd.get('tipo_dano') || '').trim(),
-          alcance: String(fd.get('alcance') || '-'),
-          descricao: String(fd.get('descricao') || '').trim(),
-        };
+        await runWithButtonLock(submitBtn, () =>
+          runWithKeyLock(`atk:save:${existing?.id || 'new'}`, async () => {
+            const fd = new FormData(form);
+            const payload = {
+              nome: String(fd.get('nome') || '').trim(),
+              pericia: String(fd.get('pericia') || 'luta'),
+              ataque_bonus: Number(fd.get('ataque_bonus') || 0),
+              dano: String(fd.get('dano') || '1d4').trim(),
+              atributo_dano: String(fd.get('atributo_dano') || 'nenhum'),
+              critico_margem: Number(fd.get('critico_margem') || 20),
+              critico_multiplicador: Number(fd.get('critico_multiplicador') || 2),
+              tipo_dano: String(fd.get('tipo_dano') || '').trim(),
+              alcance: String(fd.get('alcance') || '-').trim(),
+              descricao: String(fd.get('descricao') || '').trim(),
+            };
 
-        if (existing) {
-          await repository.updateAtaque(existing.id, payload);
-        } else {
-          await repository.createAtaque(agenteId, payload);
-        }
-        closeModal();
-        await refresh();
+            try {
+              if (existing) {
+                await repository.updateAtaque(existing.id, payload);
+              } else {
+                await repository.createAtaque(agenteId, payload);
+              }
+              closeModal();
+              await refresh();
+            } catch (err) {
+              showErrorToast(err.message || 'Não foi possível salvar o ataque.', 'Erro ao Salvar');
+            }
+          })
+        );
       });
     },
   });

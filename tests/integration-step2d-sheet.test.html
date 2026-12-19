@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Integração Etapa 2D — Ficha Principal (sheet.js)</title>
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #sandbox { position: fixed; left: -9999px; top: 0; width: 1200px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Integração Etapa 2D — Ficha Principal (sheet.js)</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+  <div id="sandbox"></div>
+  <div id="modal-backdrop" class="hidden" aria-hidden="true">
+    <div id="modal-container" class="modal-container"></div>
+  </div>
+  <div id="toast-stack" class="toast-stack"></div>
+
+  <script type="module">
+    const origFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (typeof input === 'string' && input.startsWith('./data/')) {
+        return origFetch('../data/' + input.slice('./data/'.length), init);
+      }
+      return origFetch(input, init);
+    };
+
+    import { renderSheet, beforeLeaveSheet, destroyActiveTab } from '../js/views/sheet.js';
+    import { repository } from '../js/services/repository.js';
+    import { closeModal } from '../js/utils/modal.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const sandbox = document.getElementById('sandbox');
+    const toastRoot = document.getElementById('toast-stack');
+
+    const DB_KEY = 'kaiser_op_db_v1';
+    const backupDb = localStorage.getItem(DB_KEY);
+    const origConfirm = window.confirm;
+    const origAlert = window.alert;
+    window.confirm = () => true;
+    window.alert = () => {};
+
+    const results = [];
+    const wait = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function resetEnv() {
+      destroyActiveTab();
+      localStorage.removeItem(DB_KEY);
+      toastRoot.innerHTML = '';
+      closeModal();
+      sandbox.innerHTML = '';
+    }
+
+    async function createAgent(nome = 'Agente 2D', extra = {}) {
+      return await repository.createAgente({
+        nome,
+        classe: 'Combatente',
+        origem: 'Militar',
+        nex: 15,
+        atributos: { agi: 3, for: 2, int: 2, pre: 2, vig: 2 },
+        pericias: {
+          fortitude: { treino: 5, outros: 0 },
+          reflexos: { treino: 5, outros: 0 },
+          luta: { treino: 5, outros: 0 },
+        },
+        defesa_equip: 0,
+        defesa_outros: 0,
+        ...extra,
+      });
+    }
+
+    async function runTest(num, name, fn) {
+      resetEnv();
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      }
+    }
+
+    // ==================== RETRATO (1–5) ====================
+
+    await runTest(1, 'Retrato: Abertura do seletor de retrato (openPortraitPickerModal)', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('#btn-edit-portrait').click();
+      await wait(20);
+      assert(document.querySelector('#portrait-url-input'), 'Input de URL do seletor de retrato não abriu');
+      assert(document.querySelector('#btn-save-portrait'), 'Botão salvar do seletor de retrato não encontrado');
+    });
+
+    await runTest(2, 'Retrato: Seleção e atualização de retrato (HTTPS e Data URL PNG)', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+      const validPngDataUrl =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+      sandbox.querySelector('#btn-edit-portrait').click();
+      await wait(20);
+      const urlInput = document.querySelector('#portrait-url-input');
+      urlInput.value = validPngDataUrl;
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#btn-save-portrait').click();
+      await wait(40);
+
+      const img = sandbox.querySelector('#btn-edit-portrait img');
+      assert(img && img.src === validPngDataUrl, 'Avatar na ficha não foi atualizado com a Data URL PNG');
+      assert(document.getElementById('modal-backdrop').classList.contains('hidden'), 'Modal deveria fechar após sucesso');
+    });
+
+    await runTest(3, 'Retrato: Persistência do retrato no repositório', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+      const httpsUrl = 'https://example.com/agente-retrato.png';
+
+      sandbox.querySelector('#btn-edit-portrait').click();
+      await wait(20);
+      const urlInput = document.querySelector('#portrait-url-input');
+      urlInput.value = httpsUrl;
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#btn-save-portrait').click();
+      await wait(40);
+
+      const persisted = await repository.getAgente(ag.id);
+      assert(persisted.portrait_url === httpsUrl, `portrait_url não persistido: ${persisted.portrait_url}`);
+    });
+
+    await runTest(4, 'Retrato: Tratamento de falha de persistência mantém modal aberto e sem sucesso', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+
+      const origUpdate = repository.updateAgente.bind(repository);
+      repository.updateAgente = async () => {
+        throw new Error('QuotaExceededError simulado');
+      };
+      try {
+        sandbox.querySelector('#btn-edit-portrait').click();
+        await wait(20);
+        const urlInput = document.querySelector('#portrait-url-input');
+        urlInput.value = 'https://example.com/falha.png';
+        urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('#btn-save-portrait').click();
+        await wait(50);
+
+        assert(!document.getElementById('modal-backdrop').classList.contains('hidden'), 'Modal fechou indevidamente após falha');
+        assert(toastRoot.textContent.includes('QuotaExceededError simulado'), 'Toast de erro não exibido');
+        assert(!toastRoot.textContent.includes('Imagem atualizada'), 'Toast de sucesso NÃO deveria aparecer em falha');
+      } finally {
+        repository.updateAgente = origUpdate;
+      }
+    });
+
+    await runTest(5, 'Retrato: Rejeição de imagem inválida (javascript: e Data URL SVG)', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('#btn-edit-portrait').click();
+      await wait(20);
+
+      const urlInput = document.querySelector('#portrait-url-input');
+      urlInput.value = 'javascript:alert(1)';
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#btn-save-portrait').click();
+      await wait(30);
+      assert(!document.getElementById('modal-backdrop').classList.contains('hidden'), 'URL javascript: não foi bloqueada');
+      assert(toastRoot.textContent.includes('URL Inválida'), 'Erro de URL inválida não exibido');
+
+      toastRoot.innerHTML = '';
+      urlInput.value = 'data:image/svg+xml;base64,PHN2Zy8+';
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#btn-save-portrait').click();
+      await wait(30);
+      assert(!document.getElementById('modal-backdrop').classList.contains('hidden'), 'Data URL SVG não foi bloqueada');
+      const persisted = await repository.getAgente(ag.id);
+      assert(!persisted.portrait_url, 'Imagem inválida foi persistida indevidamente');
+    });
+
+    // ==================== EQUIPAMENTOS (6–11) ====================
+
+    await runTest(6, 'Equipamentos: Atualização de [data-equip-total] salva delta manual corretamente', async () => {
+      const ag = await createAgent();
+      await repository.createItem(ag.id, {
+        nome: 'Proteção Leve',
+        tipo: 'protecao',
+        equipado: true,
+        detalhes: { defesa: 5 },
+      });
+      await renderSheet(sandbox, ag.id);
+
+      const equipInp = sandbox.querySelector('[data-equip-total]');
+      assert(equipInp && equipInp.value === '5', `Equip. inicial deveria ser 5, obtido ${equipInp?.value}`);
+      assert(sandbox.querySelector('.defense-shield-val').textContent === '18', 'Defesa inicial deveria ser 10 + 3(AGI) + 5(Prot) = 18');
+
+      // Altera total Equip. para 7 -> delta manual deve ser 2
+      equipInp.value = '7';
+      equipInp.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(40);
+
+      const updated = await repository.getAgente(ag.id);
+      assert(updated.defesa_equip === 2, `defesa_equip deveria ser 2 (delta), obtido ${updated.defesa_equip}`);
+      assert(sandbox.querySelector('.defense-shield-val').textContent === '20', 'Defesa deveria atualizar para 20');
+      assert(sandbox.querySelectorAll('.reaction-box-val')[1].textContent === '25', 'Esquiva deveria atualizar para 20 + 5 = 25');
+    });
+
+    await runTest(7, 'Equipamentos: Atualização do resumo de proteções equipadas', async () => {
+      const ag = await createAgent();
+      await repository.createItem(ag.id, {
+        nome: 'Colete Pesado',
+        tipo: 'protecao',
+        equipado: true,
+        detalhes: { defesa: 10 },
+      });
+      await renderSheet(sandbox, ag.id);
+      const protInput = sandbox.querySelector('[data-field="protecao_texto"]');
+      assert(protInput.value.includes('Colete Pesado'), `Resumo de proteções não refletido: ${protInput.value}`);
+      assert(protInput.value.includes('+10'), `Bônus +10 não refletido no resumo: ${protInput.value}`);
+    });
+
+    await runTest(8, 'Equipamentos: Atualização da Defesa após equipar proteção no Inventário', async () => {
+      const ag = await createAgent();
+      await repository.createItem(ag.id, {
+        nome: 'Escudo Tático',
+        tipo: 'protecao',
+        equipado: false,
+        detalhes: { defesa: 4 },
+      });
+      await renderSheet(sandbox, ag.id);
+      assert(sandbox.querySelector('.defense-shield-val').textContent === '13', 'Defesa inicial deveria ser 13');
+      assert(sandbox.querySelector('[data-equip-total]').value === '0', 'Equip. inicial deveria ser 0');
+
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(20);
+      const cb = sandbox.querySelector('[data-equip]');
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(60);
+
+      assert(sandbox.querySelector('[data-equip-total]').value === '4', 'Equip. deveria atualizar para 4');
+      assert(sandbox.querySelector('.defense-shield-val').textContent === '17', 'Defesa deveria atualizar para 17');
+      assert(sandbox.querySelector('[data-field="protecao_texto"]').value.includes('Escudo Tático'), 'Resumo não atualizado ao equipar');
+    });
+
+    await runTest(9, 'Equipamentos: Atualização após desequipar proteção no Inventário', async () => {
+      const ag = await createAgent();
+      await repository.createItem(ag.id, {
+        nome: 'Proteção Leve',
+        tipo: 'protecao',
+        equipado: true,
+        detalhes: { defesa: 5 },
+      });
+      await renderSheet(sandbox, ag.id);
+      assert(sandbox.querySelector('.defense-shield-val').textContent === '18', 'Pré-condição: Defesa 18');
+
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(20);
+      const cb = sandbox.querySelector('[data-equip]');
+      cb.checked = false;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(60);
+
+      assert(sandbox.querySelector('[data-equip-total]').value === '0', 'Equip. deveria voltar para 0');
+      assert(sandbox.querySelector('.defense-shield-val').textContent === '13', 'Defesa deveria voltar para 13');
+      assert(sandbox.querySelector('[data-field="protecao_texto"]').value === '', 'Resumo deveria limpar ao desequipar');
+    });
+
+    await runTest(10, 'Equipamentos: Preservação dos valores anteriores quando a persistência falhar', async () => {
+      const ag = await createAgent('Agente Falha Def', { defesa_equip: 3 });
+      await renderSheet(sandbox, ag.id);
+      const equipInp = sandbox.querySelector('[data-equip-total]');
+      assert(equipInp.value === '3', 'Equip. inicial deveria ser 3');
+
+      const origUpdate = repository.updateAgente.bind(repository);
+      repository.updateAgente = async () => {
+        throw new Error('Falha ao salvar defesa');
+      };
+      try {
+        equipInp.value = '9';
+        equipInp.dispatchEvent(new Event('change', { bubbles: true }));
+        await wait(40);
+        assert(equipInp.value === '3', `Input deveria restaurar valor anterior 3, obtido ${equipInp.value}`);
+        assert(sandbox.querySelector('.defense-shield-val').textContent === '16', 'Defesa não deveria mudar após falha');
+        assert(toastRoot.textContent.includes('Falha ao salvar defesa'), 'Erro não exibido ao usuário');
+      } finally {
+        repository.updateAgente = origUpdate;
+      }
+    });
+
+    await runTest(11, 'Equipamentos: Atualização de [data-equip-total] sem re-renderização completa', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+      const equipInpBefore = sandbox.querySelector('[data-equip-total]');
+      const tabContentBefore = sandbox.querySelector('#sheet-tab-content');
+
+      equipInpBefore.value = '4';
+      equipInpBefore.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(40);
+
+      const equipInpAfter = sandbox.querySelector('[data-equip-total]');
+      const tabContentAfter = sandbox.querySelector('#sheet-tab-content');
+      assert(equipInpBefore === equipInpAfter, 'O nó DOM de [data-equip-total] foi destruído (houve draw completo)');
+      assert(tabContentBefore === tabContentAfter, 'O nó DOM de #sheet-tab-content foi destruído (houve draw completo)');
+      assert(sandbox.querySelector('.defense-shield-val').textContent === '17', 'Defesa não atualizada localmente');
+    });
+
+    // ==================== ACESSIBILIDADE (12–14) ====================
+
+    await runTest(12, 'Acessibilidade: Pentagrama implementado como botões <button type="button"> reais', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+      const btns = sandbox.querySelectorAll('button.pentagram-hex-val-btn[data-roll-attr]');
+      assert(btns.length === 5, `Esperado 5 botões de atributo no pentagrama, encontrado ${btns.length}`);
+      for (const btn of btns) {
+        assert(btn.tagName === 'BUTTON', `Elemento não é <button>: ${btn.tagName}`);
+        assert(btn.getAttribute('type') === 'button', 'Botão sem type="button" (risco de submit acidental)');
+      }
+      const divRoleBtns = sandbox.querySelectorAll('.pentagram-hex-hit[role="button"]');
+      assert(divRoleBtns.length === 0, 'Ainda existe div[role="button"] no pentagrama');
+    });
+
+    await runTest(13, 'Acessibilidade: Ativação por teclado (Enter / Espaço) e mouse', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+      const agiBtn = sandbox.querySelector('button[data-roll-attr="agi"]');
+      assert(agiBtn, 'Botão de AGI não encontrado');
+      agiBtn.focus();
+      assert(document.activeElement === agiBtn, 'Botão de AGI não recebeu foco');
+
+      // Botão nativo <button type="button"> é ativado por click (mouse, Enter e Espaço no navegador)
+      agiBtn.click();
+      await wait(20);
+      const diceOverlay = document.querySelector('#dice-overlay');
+      assert(diceOverlay && !diceOverlay.classList.contains('hidden') && diceOverlay.textContent.includes('Agilidade'), `Rolagem de Agilidade não disparou: ${diceOverlay?.textContent}`);
+    });
+
+    await runTest(14, 'Acessibilidade: Nome acessível (aria-label) e estilo de foco visível', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+      const btns = sandbox.querySelectorAll('button.pentagram-hex-val-btn[data-roll-attr]');
+      for (const btn of btns) {
+        const label = btn.getAttribute('aria-label') || '';
+        assert(label.startsWith('Rolar '), `aria-label ausente ou inadequado: "${label}"`);
+      }
+
+      // Verifica existência de regra CSS :focus-visible para .pentagram-hex-val-btn nas stylesheets carregadas
+      let hasFocusVisibleRule = false;
+      for (const sheet of Array.from(document.styleSheets)) {
+        try {
+          for (const rule of Array.from(sheet.cssRules || [])) {
+            if (rule.selectorText && rule.selectorText.includes('.pentagram-hex-val-btn:focus-visible')) {
+              hasFocusVisibleRule = true;
+            }
+          }
+        } catch {}
+      }
+      assert(hasFocusVisibleRule, 'Regra CSS .pentagram-hex-val-btn:focus-visible não encontrada');
+    });
+
+    // ==================== REGRESSÕES (15–18) ====================
+
+    await runTest(15, 'Regressão: Edição de atributos (commitAttrEdits) preserva modo edição em falha e salva em sucesso', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+
+      sandbox.querySelector('#btn-toggle-attr-edit').click();
+      await wait(10);
+      const forInp = sandbox.querySelector('[data-edit-attr="for"]');
+      assert(forInp, 'Modo de edição de atributos não abriu');
+      forInp.value = '4';
+
+      // Simula falha -> mantém modo edição aberto
+      const origUpdate = repository.updateAgente.bind(repository);
+      repository.updateAgente = async () => { throw new Error('Erro de gravação'); };
+      try {
+        sandbox.querySelector('#btn-toggle-attr-edit').click();
+        await wait(40);
+        assert(sandbox.querySelector('[data-edit-attr="for"]')?.value === '4', 'Modo edição fechou ou perdeu valor após falha');
+      } finally {
+        repository.updateAgente = origUpdate;
+      }
+
+      // Tenta salvar novamente -> sucesso
+      sandbox.querySelector('#btn-toggle-attr-edit').click();
+      await wait(40);
+      const updated = await repository.getAgente(ag.id);
+      assert(updated.atributos.for === 4, `Atributo FOR não foi salvo como 4: ${updated.atributos.for}`);
+      assert(sandbox.querySelector('button[data-roll-attr="for"]').textContent.trim() === '4', 'Botão FOR não refletiu valor 4');
+    });
+
+    await runTest(16, 'Regressão: Descrição pendente continua sendo salva antes de navegação', async () => {
+      const ag = await createAgent();
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="descricao"]').click();
+      await wait(20);
+      const hist = sandbox.querySelector('[data-desc-key="historico"]');
+      assert(hist, 'Campo historico na aba Descrição não encontrado');
+      hist.value = 'Texto pendente salvo no flush da 2D';
+      hist.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const ok = await beforeLeaveSheet();
+      assert(ok === true, 'beforeLeaveSheet deveria retornar true após flush bem-sucedido');
+      const persisted = await repository.getAgente(ag.id);
+      assert(
+        persisted.descricao?.historico === 'Texto pendente salvo no flush da 2D',
+        `Descrição pendente não foi salva: ${persisted.descricao?.historico}`
+      );
+    });
+
+    await runTest(17, 'Regressão: Estado visual permanece isolado entre agentes', async () => {
+      const agA = await createAgent('Agente A');
+      const agB = await createAgent('Agente B');
+      await renderSheet(sandbox, agA.id);
+
+      // Ativa modo edição, abre menu mobile e troca para aba inventário no Agente A
+      sandbox.querySelector('#btn-toggle-attr-edit').click();
+      sandbox.querySelector('#mobile-fab-toggle').click();
+      sandbox.querySelector('[data-tab-id="inventario"]').click();
+      await wait(20);
+      assert(sandbox.querySelector('[data-edit-attr]'), 'Pré-condição: modo edição ativo em A');
+
+      // Abre Agente B -> estado deve iniciar limpo
+      await renderSheet(sandbox, agB.id);
+      assert(!sandbox.querySelector('[data-edit-attr]'), 'Agente B herdou modo de edição de A');
+      assert(sandbox.querySelector('#mobile-fab-menu').classList.contains('hidden'), 'Agente B herdou menu mobile aberto');
+      assert(sandbox.querySelector('[data-tab-id="combate"]').classList.contains('active'), 'Agente B deveria iniciar na aba Combate');
+    });
+
+    await runTest(18, 'Regressão: Foco e cards expandidos são preservados nas atualizações locais', async () => {
+      const ag = await createAgent();
+      await repository.createAtaque(ag.id, {
+        nome: 'Katana 2D',
+        dano: '1d10',
+        pericia: 'luta',
+        atributo_dano: 'agi',
+      });
+      await renderSheet(sandbox, ag.id);
+
+      const atkCard = sandbox.querySelector('[data-atk-id]');
+      atkCard.querySelector('[data-toggle-card]').click();
+      assert(atkCard.classList.contains('open'), 'Card de ataque deveria estar expandido');
+
+      const equipInp = sandbox.querySelector('[data-equip-total]');
+      equipInp.focus();
+      equipInp.value = '2';
+      equipInp.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(40);
+
+      assert(document.activeElement === equipInp, 'Foco foi perdido após atualização local de [data-equip-total]');
+      assert(sandbox.querySelector('[data-atk-id]').classList.contains('open'), 'Card expandido foi fechado indevidamente');
+    });
+
+    // Restaurar ambiente
+    destroyActiveTab();
+    if (backupDb !== null) localStorage.setItem(DB_KEY, backupDb);
+    else localStorage.removeItem(DB_KEY);
+    window.confirm = origConfirm;
+    window.alert = origAlert;
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>
