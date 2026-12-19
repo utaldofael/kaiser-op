@@ -353,8 +353,8 @@
       // Botão nativo <button type="button"> é ativado por click (mouse, Enter e Espaço no navegador)
       agiBtn.click();
       await wait(20);
-      const toast = toastRoot.querySelector('.roll-toast');
-      assert(toast && toast.textContent.includes('Agilidade'), `Rolagem de Agilidade não disparou: ${toast?.textContent}`);
+      const diceOverlay = document.querySelector('#dice-overlay');
+      assert(diceOverlay && !diceOverlay.classList.contains('hidden') && diceOverlay.textContent.includes('Agilidade'), `Rolagem de Agilidade não disparou: ${diceOverlay?.textContent}`);
     });
 
     await runTest(14, 'Acessibilidade: Nome acessível (aria-label) e estilo de foco visível', async () => {

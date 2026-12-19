@@ -340,10 +340,12 @@
       showErrorToast('Falha simulada', 'Erro');
 
       const toasts = Array.from(toastRoot.querySelectorAll('.roll-toast'));
-      assert(toasts.length === 3, `Esperado 3 toasts, encontrado ${toasts.length}`);
+      assert(toasts.length === 2, `Esperado 2 toasts (aviso + erro) no #toast-stack, encontrado ${toasts.length}`);
       assert(toasts[0].getAttribute('role') === 'status' && toasts[0].getAttribute('aria-live') === 'polite', 'Notice toast sem role="status"/polite');
-      assert(toasts[1].getAttribute('role') === 'status' && toasts[1].getAttribute('aria-live') === 'polite', 'Roll toast sem role="status"/polite');
-      assert(toasts[2].getAttribute('role') === 'alert' && toasts[2].getAttribute('aria-live') === 'assertive', 'Error toast sem role="alert"/assertive');
+      assert(toasts[1].getAttribute('role') === 'alert' && toasts[1].getAttribute('aria-live') === 'assertive', 'Error toast sem role="alert"/assertive');
+
+      const diceLive = document.querySelector('#dice-overlay [data-dice-live]');
+      assert(diceLive && diceLive.getAttribute('role') === 'status' && diceLive.getAttribute('aria-live') === 'polite', 'Overlay 3D sem região live role="status"/polite');
     });
 
     // 14. Dimensões dos controles em mobile (regra @media (max-width: 900px))
