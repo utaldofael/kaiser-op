@@ -278,7 +278,7 @@ export async function renderSheet(root, agenteId) {
       </section>
     `;
 
-    bindSheetEvents(root, { agente, combate, max, saveAgentPatch, refresh });
+    bindSheetEvents(root, { agente, combate, max, saveAgentPatch, refresh, redraw: draw });
     renderActiveTab(root.querySelector('#sheet-tab-content'), {
       agente,
       ataques,
@@ -386,7 +386,7 @@ function renderSkillRow(agente, pericia, sobrecarregado) {
   `;
 }
 
-function bindSheetEvents(root, { agente, combate, max, saveAgentPatch }) {
+function bindSheetEvents(root, { agente, combate, max, saveAgentPatch, redraw }) {
   // Campos de texto do cabeçalho e notas
   root.querySelectorAll('[data-field]').forEach((el) => {
     el.addEventListener('change', async () => {
@@ -411,9 +411,10 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch }) {
     });
   });
 
-  // NEX
+  // NEX (permite 0% para Mundano)
   root.querySelector('#sheet-nex')?.addEventListener('change', async (e) => {
-    await saveAgentPatch({ nex: Number(e.target.value) || 5 });
+    const parsed = Number(e.target.value);
+    await saveAgentPatch({ nex: Number.isNaN(parsed) ? 5 : parsed });
   });
 
   // Botões de passo das barras PV / SAN / PE
@@ -506,11 +507,11 @@ function bindSheetEvents(root, { agente, combate, max, saveAgentPatch }) {
     });
   });
 
-  // Troca de abas
+  // Troca de abas (sem disparar write desnecessário no storage/Supabase)
   root.querySelectorAll('[data-tab-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
       currentActiveTab = btn.dataset.tabId;
-      saveAgentPatch({}, true);
+      redraw();
     });
   });
 }
