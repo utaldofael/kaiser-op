@@ -931,3 +931,405 @@
   color: var(--color-text-muted);
   text-align: right;
 }
+
+/* ==========================================================================
+   WIZARD DE CRIAÇÃO DE AGENTE (4 ETAPAS)
+   ========================================================================== */
+
+.wizard-wrapper {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.wizard-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 16px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  flex-wrap: wrap;
+}
+
+.stepper-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.stepper-item:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-elevated);
+}
+
+.stepper-item.active {
+  color: var(--color-accent);
+}
+
+.stepper-item.done {
+  color: var(--color-text);
+}
+
+.stepper-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.stepper-item.active .stepper-dot {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.stepper-item.done .stepper-dot {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.stepper-line {
+  width: 48px;
+  height: 1px;
+  background-color: var(--color-border-strong);
+}
+
+/* Etapa 1: Atributos */
+.wizard-attrs-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 32px;
+  align-items: center;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 32px;
+}
+
+.wizard-attrs-copy p {
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--color-text-secondary);
+  margin: 0 0 18px;
+}
+
+.points-counter-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  margin-bottom: 18px;
+}
+
+.points-counter-val {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--color-accent);
+}
+
+.points-counter-val.is-over {
+  color: var(--color-danger);
+}
+
+.wizard-pentagram-stage {
+  position: relative;
+  width: 360px;
+  height: 350px;
+  margin: 0 auto;
+  max-width: 100%;
+}
+
+.wizard-pentagram-svg {
+  width: 100%;
+  height: 100%;
+}
+
+.wizard-attr-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background-color: var(--color-bg);
+  border: 2px solid var(--color-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition-fast);
+}
+
+.wizard-attr-pill:hover {
+  border-color: var(--color-accent);
+}
+
+.wizard-attr-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wizard-attr-step {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wizard-attr-step:hover:not(:disabled) {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.wizard-attr-num {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 800;
+  min-width: 18px;
+  text-align: center;
+}
+
+.wizard-attr-name {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.wizard-attr-sigla {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--color-accent);
+  line-height: 1;
+}
+
+/* Etapa 2: Origem (Acordeão) */
+.wizard-intro {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 20px 24px;
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+.wizard-intro p {
+  margin: 0 0 10px;
+}
+
+.wizard-intro p:last-child {
+  margin-bottom: 0;
+}
+
+.origin-accordion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.origin-card {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  transition: border-color var(--transition-fast);
+}
+
+.origin-card.is-selected {
+  border-color: var(--color-accent);
+}
+
+.origin-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  cursor: pointer;
+}
+
+.origin-card-head:hover {
+  background-color: var(--color-surface-elevated);
+}
+
+.origin-card-body {
+  display: none;
+  padding: 16px 18px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+.origin-card.open .origin-card-body {
+  display: block;
+}
+
+.origin-highlight {
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
+/* Etapa 3: Classe (3 Colunas) */
+.mundano-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.classes-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.class-card {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  height: 520px;
+  transition: border-color var(--transition-fast);
+}
+
+.class-card.is-selected {
+  border-color: var(--color-accent);
+}
+
+.class-card-header {
+  padding: 16px 18px 12px;
+  border-bottom: 2px solid var(--color-accent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.class-card-header h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.class-card-scroll {
+  padding: 16px 18px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+
+.class-card-scroll p {
+  margin: 0;
+}
+
+.class-specs {
+  padding: 10px 12px;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.class-card-footer {
+  padding: 14px 18px;
+  border-top: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+  display: flex;
+  justify-content: center;
+}
+
+.class-card-footer .btn {
+  width: 100%;
+}
+
+/* Etapa 4: Toques Finais */
+.wizard-final-card {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.wizard-final-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.wizard-summary-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 960px) {
+  .wizard-attrs-grid {
+    grid-template-columns: 1fr;
+    padding: 20px;
+  }
+
+  .classes-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .class-card {
+    height: auto;
+    max-height: 460px;
+  }
+
+  .stepper-line {
+    display: none;
+  }
+}

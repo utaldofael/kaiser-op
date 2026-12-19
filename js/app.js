@@ -8,6 +8,7 @@
 import { getStorageMode } from './services/repository.js';
 import { renderDashboard } from './views/dashboard.js';
 import { renderSheet } from './views/sheet.js';
+import { renderWizard } from './views/wizard.js';
 
 const appRoot = document.getElementById('app');
 
@@ -25,7 +26,9 @@ async function router() {
     el.classList.toggle('active', el.dataset.nav === 'agentes');
   });
 
-  if (route === 'agente' && param) {
+  if (route === 'novo-agente') {
+    await renderWizard(appRoot);
+  } else if (route === 'agente' && param) {
     await renderSheet(appRoot, decodeURIComponent(param));
   } else {
     await renderDashboard(appRoot);

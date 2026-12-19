@@ -1,28 +1,210 @@
 [
-  { "nome": "Acadêmico", "pericias": ["ciencias", "investigacao"], "poder": "Saber é Poder" },
-  { "nome": "Agente de Saúde", "pericias": ["intuicao", "medicina"], "poder": "Técnica Medicinal" },
-  { "nome": "Amnésico", "pericias": [], "poder": "Vislumbres do Passado" },
-  { "nome": "Artista", "pericias": ["artes", "enganacao"], "poder": "Magnum Opus" },
-  { "nome": "Atleta", "pericias": ["acrobacia", "atletismo"], "poder": "110%" },
-  { "nome": "Chef", "pericias": ["fortitude", "profissao"], "poder": "Ingrediente Secreto" },
-  { "nome": "Criminoso", "pericias": ["crime", "furtividade"], "poder": "O Crime Compensa" },
-  { "nome": "Cultista Arrependido", "pericias": ["ocultismo", "religiao"], "poder": "Traços do Outro Lado" },
-  { "nome": "Desgarrado", "pericias": ["fortitude", "sobrevivencia"], "poder": "Calejado" },
-  { "nome": "Engenheiro", "pericias": ["profissao", "tecnologia"], "poder": "Ferramentas Favoritas" },
-  { "nome": "Executivo", "pericias": ["diplomacia", "profissao"], "poder": "Processo Otimizado" },
-  { "nome": "Investigador", "pericias": ["investigacao", "percepcao"], "poder": "Faro para Pistas" },
-  { "nome": "Lutador", "pericias": ["luta", "reflexos"], "poder": "Mão Pesada" },
-  { "nome": "Magnata", "pericias": ["diplomacia", "pilotagem"], "poder": "Patrocinador da Ordem" },
-  { "nome": "Mercenário", "pericias": ["iniciativa", "intimidacao"], "poder": "Posição de Combate" },
-  { "nome": "Militar", "pericias": ["pontaria", "tatica"], "poder": "Para Bellum" },
-  { "nome": "Operário", "pericias": ["fortitude", "profissao"], "poder": "Ferramenta de Trabalho" },
-  { "nome": "Policial", "pericias": ["percepcao", "pontaria"], "poder": "Patrulha" },
-  { "nome": "Religioso", "pericias": ["religiao", "vontade"], "poder": "Acalentar" },
-  { "nome": "Servidor Público", "pericias": ["intuicao", "vontade"], "poder": "Espírito Cívico" },
-  { "nome": "Teórico da Conspiração", "pericias": ["investigacao", "ocultismo"], "poder": "Eu Já Sabia" },
-  { "nome": "T.I.", "pericias": ["investigacao", "tecnologia"], "poder": "Motor de Busca" },
-  { "nome": "Trabalhador Rural", "pericias": ["adestramento", "sobrevivencia"], "poder": "Desbravador" },
-  { "nome": "Trambiqueiro", "pericias": ["crime", "enganacao"], "poder": "Impostor" },
-  { "nome": "Universitário", "pericias": ["atualidades", "investigacao"], "poder": "Dedicação" },
-  { "nome": "Vítima", "pericias": ["reflexos", "vontade"], "poder": "Cicatrizes Psicológicas" }
+  {
+    "nome": "Acadêmico",
+    "pericias": ["ciencias", "investigacao"],
+    "periciasTexto": "Ciências e Investigação.",
+    "descricao": "Você era um pesquisador ou professor universitário. De forma proposital ou não, seus estudos tocaram em assuntos misteriosos e chamaram a atenção da Ordo Realitas.",
+    "poder": "Saber é Poder",
+    "poderDescricao": "Quando faz um teste usando Intelecto, você pode gastar 2 PE para receber +5 nesse teste."
+  },
+  {
+    "nome": "Agente de Saúde",
+    "pericias": ["intuicao", "medicina"],
+    "periciasTexto": "Intuição e Medicina.",
+    "descricao": "Você era um profissional da saúde como um enfermeiro, farmacêutico, médico, psicólogo ou socorrista, treinado no atendimento e cuidado de pessoas.",
+    "poder": "Técnica Medicinal",
+    "poderDescricao": "Sempre que cura um personagem, você adiciona seu Intelecto no total de PV curados."
+  },
+  {
+    "nome": "Amnésico",
+    "pericias": [],
+    "periciasTexto": "Duas à escolha do mestre.",
+    "descricao": "Você perdeu a maior parte da memória. Sabe apenas o próprio nome, ou nem isso. Sua amnésia pode ser resultado de um trauma paranormal ou mesmo de um ritual.",
+    "poder": "Vislumbres do Passado",
+    "poderDescricao": "Uma vez por sessão, você pode fazer um teste de Intelecto (DT 10) para reconhecer pessoas ou lugares familiares que tenha encontrado antes de perder a memória. Se passar, recebe 1d4 pistas ou informações úteis."
+  },
+  {
+    "nome": "Artista",
+    "pericias": ["artes", "enganacao"],
+    "periciasTexto": "Artes e Enganação.",
+    "descricao": "Você era um ator, músico, escritor, dançarino, influenciador... Seu trabalho pode ter sido inspirado por uma experiência paranormal do passado e o que o público acha que é criatividade, a Ordem sabe que tem um motivo mais sombrio.",
+    "poder": "Magnum Opus",
+    "poderDescricao": "Você é famoso por uma de suas obras. Uma vez por missão, pode determinar que um personagem envolvido em uma cena de interação o reconheça. Você recebe +5 em testes de Presença e de perícias baseadas em Presença contra aquele personagem."
+  },
+  {
+    "nome": "Atleta",
+    "pericias": ["acrobacia", "atletismo"],
+    "periciasTexto": "Acrobacia e Atletismo.",
+    "descricao": "Você competia em um esporte individual ou por equipe, como natação ou futebol. Seu alto desempenho pode ser fruto de alguma influência paranormal que nem mesmo você conhecia.",
+    "poder": "110%",
+    "poderDescricao": "Quando faz um teste de perícia usando Força ou Agilidade (exceto Luta e Pontaria), você pode gastar 2 PE para receber +5 nesse teste."
+  },
+  {
+    "nome": "Chef",
+    "pericias": ["fortitude", "profissao"],
+    "periciasTexto": "Fortitude e Profissão (cozinheiro).",
+    "descricao": "Você é um cozinheiro amador ou profissional. Talvez trabalhasse em um restaurante, talvez simplesmente gostasse de cozinhar para a família e amigos.",
+    "poder": "Ingrediente Secreto",
+    "poderDescricao": "Em cenas de interlúdio, você pode fazer a ação alimentar-se para cozinhar um prato especial. Você, e todos os membros do grupo que se alimentarem, recebem o benefício de dois pratos."
+  },
+  {
+    "nome": "Criminoso",
+    "pericias": ["crime", "furtividade"],
+    "periciasTexto": "Crime e Furtividade.",
+    "descricao": "Você vivia uma vida fora da lei, seja como mero batedor de carteiras, seja como membro de uma facção criminosa. Em algum momento, você se envolveu em um assunto da Ordem.",
+    "poder": "O Crime Compensa",
+    "poderDescricao": "No final de uma missão, escolha um item encontrado na missão. Em sua próxima missão, você pode incluir esse item em seu inventário sem que ele conte em seu limite de itens por patente."
+  },
+  {
+    "nome": "Cultista Arrependido",
+    "pericias": ["ocultismo", "religiao"],
+    "periciasTexto": "Ocultismo e Religião.",
+    "descricao": "Você fez parte de algum culto paranormal. Talvez fossem ignorantes iludidos, que acreditavam estar contatando entidades benevolentes. Talvez soubessem exatamente o que estavam fazendo.",
+    "poder": "Traços do Outro Lado",
+    "poderDescricao": "Você possui um poder paranormal à sua escolha. Porém, começa o jogo com metade da Sanidade normal para sua classe."
+  },
+  {
+    "nome": "Desgarrado",
+    "pericias": ["fortitude", "sobrevivencia"],
+    "periciasTexto": "Fortitude e Sobrevivência.",
+    "descricao": "Você não vivia de acordo com as normas da sociedade. Podia ser um eremita, uma pessoa em situação de rua ou simplesmente alguém que descobriu o paranormal e abandonou sua rotina.",
+    "poder": "Calejado",
+    "poderDescricao": "Você recebe +1 PV para cada 5% de NEX."
+  },
+  {
+    "nome": "Engenheiro",
+    "pericias": ["profissao", "tecnologia"],
+    "periciasTexto": "Profissão e Tecnologia.",
+    "descricao": "Enquanto acadêmicos estão preocupados com teorias, você colocar a mão na massa, seja como engenheiro profissional, seja como inventivo faz-tudo.",
+    "poder": "Ferramentas Favoritas",
+    "poderDescricao": "Um item a sua escolha (exceto armas) conta como uma categoria abaixo (por exemplo, um item de categoria II conta como categoria I para você)."
+  },
+  {
+    "nome": "Executivo",
+    "pericias": ["diplomacia", "profissao"],
+    "periciasTexto": "Diplomacia e Profissão.",
+    "descricao": "Você possuía um trabalho de escritório em uma grande empresa, banco ou corporação. Era um administrador, advogado, contador ou de qualquer outra profissão que lida com papelada e burocracia.",
+    "poder": "Processo Otimizado",
+    "poderDescricao": "Sempre que faz um teste de perícia durante um teste estendido, ou uma ação para revisar documentos, pode pagar 2 PE para receber +5 nesse teste."
+  },
+  {
+    "nome": "Investigador",
+    "pericias": ["investigacao", "percepcao"],
+    "periciasTexto": "Investigação e Percepção.",
+    "descricao": "Você era um investigador do governo, como um perito forense ou policial federal, ou privado, como um detetive particular. Pode ter tido contato com o paranormal em algum caso.",
+    "poder": "Faro para Pistas",
+    "poderDescricao": "Uma vez por cena, quando fizer um teste para procurar pistas, você pode gastar 1 PE para receber +5 nesse teste."
+  },
+  {
+    "nome": "Lutador",
+    "pericias": ["luta", "reflexos"],
+    "periciasTexto": "Luta e Reflexos.",
+    "descricao": "Você pratica uma arte marcial ou esporte de luta, ou cresceu em um bairro perigoso onde aprendeu briga de rua.",
+    "poder": "Mão Pesada",
+    "poderDescricao": "Você recebe +2 em rolagens de dano com ataques corpo a corpo."
+  },
+  {
+    "nome": "Magnata",
+    "pericias": ["diplomacia", "pilotagem"],
+    "periciasTexto": "Diplomacia e Pilotagem.",
+    "descricao": "Você possui muito dinheiro ou patrimônio. Pode ser o herdeiro de uma família tradicional ligada ao oculto ou um grande empresário.",
+    "poder": "Patrocinador da Ordem",
+    "poderDescricao": "Seu limite de crédito é sempre considerado um acima do atual."
+  },
+  {
+    "nome": "Mercenário",
+    "pericias": ["iniciativa", "intimidacao"],
+    "periciasTexto": "Iniciativa e Intimidação.",
+    "descricao": "Você é um soldado de aluguel, que trabalha sozinho ou como parte de alguma organização que vende serviços militares.",
+    "poder": "Posição de Combate",
+    "poderDescricao": "No primeiro turno de cada cena de ação, você pode gastar 2 PE para receber uma ação de movimento adicional."
+  },
+  {
+    "nome": "Militar",
+    "pericias": ["pontaria", "tatica"],
+    "periciasTexto": "Pontaria e Tática.",
+    "descricao": "Você serviu em uma força militar, como o exército ou a marinha. Tem boa mira e disciplina tática.",
+    "poder": "Para Bellum",
+    "poderDescricao": "Você recebe +2 em rolagens de dano com armas de fogo."
+  },
+  {
+    "nome": "Operário",
+    "pericias": ["fortitude", "profissao"],
+    "periciasTexto": "Fortitude e Profissão.",
+    "descricao": "Pedreiro, maquinista, instalador de fiação elétrica... Você trabalhava em uma função pesada e prática.",
+    "poder": "Ferramenta de Trabalho",
+    "poderDescricao": "Escolha uma arma simples ou tática que faça sentido com sua profissão (como marreta ou machadinha). Você sabe usar a arma escolhida e recebe +1 em testes de ataque, rolagens de dano e margem de ameaça com ela."
+  },
+  {
+    "nome": "Policial",
+    "pericias": ["percepcao", "pontaria"],
+    "periciasTexto": "Percepção e Pontaria.",
+    "descricao": "Você fez parte de uma força de segurança pública, civil ou militar. Em alguma patrulha ou chamado, acabou se deparando com o paranormal.",
+    "poder": "Patrulha",
+    "poderDescricao": "Você recebe +2 em Defesa."
+  },
+  {
+    "nome": "Religioso",
+    "pericias": ["religiao", "vontade"],
+    "periciasTexto": "Religião e Vontade.",
+    "descricao": "Você é devoto ou sacerdote de uma fé. Independentemente da religião que pratica, se dedica a auxiliar as pessoas com problemas espirituais.",
+    "poder": "Acalentar",
+    "poderDescricao": "Você recebe +5 em testes de Religião para acalmar. Além disso, quando acalma uma pessoa, ela recebe um número de pontos de Sanidade igual a 1d6 + a sua Presença."
+  },
+  {
+    "nome": "Servidor Público",
+    "pericias": ["intuicao", "vontade"],
+    "periciasTexto": "Intuição e Vontade.",
+    "descricao": "Você possuía carreira em um órgão do governo, lidando com o público ou com documentos confidenciais.",
+    "poder": "Espírito Cívico",
+    "poderDescricao": "Sempre que faz um teste para ajudar, você pode gastar 1 PE para aumentar o bônus concedido em +2."
+  },
+  {
+    "nome": "Teórico da Conspiração",
+    "pericias": ["investigacao", "ocultismo"],
+    "periciasTexto": "Investigação e Ocultismo.",
+    "descricao": "A humanidade nunca pisou na lua? Reptilianos ocupam importantes cargos públicos? Você sempre desconfiou que havia algo escondido — e descobriu que parte era verdade.",
+    "poder": "Eu Já Sabia",
+    "poderDescricao": "Você não se abala com entidades ou anomalias. Afinal, sempre soube que isso tudo existia. Você recebe resistência a dano mental igual ao seu Intelecto."
+  },
+  {
+    "nome": "T.I.",
+    "pericias": ["investigacao", "tecnologia"],
+    "periciasTexto": "Investigação e Tecnologia.",
+    "descricao": "Programador, engenheiro de software ou simplesmente 'o cara da T.I.', você tem treinamento e experiência para lidar com sistemas informatizados.",
+    "poder": "Motor de Busca",
+    "poderDescricao": "A critério do Mestre, sempre que tiver acesso a internet, você pode gastar 2 PE para substituir um teste de perícia qualquer por um teste de Tecnologia."
+  },
+  {
+    "nome": "Trabalhador Rural",
+    "pericias": ["adestramento", "sobrevivencia"],
+    "periciasTexto": "Adestramento e Sobrevivência.",
+    "descricao": "Você trabalhava no campo ou em áreas isoladas, como fazendeiro, pescador, biólogo ou veterinário. Conhece os perigos da natureza.",
+    "poder": "Desbravador",
+    "poderDescricao": "Quando faz um teste de Adestramento ou Sobrevivência, você pode gastar 2 PE para receber +5 nesse teste. Além disso, você não sofre penalidade em deslocamento por terreno difícil."
+  },
+  {
+    "nome": "Trambiqueiro",
+    "pericias": ["crime", "enganacao"],
+    "periciasTexto": "Crime e Enganação.",
+    "descricao": "Uma vida digna exige muito trabalho, então você preferiu apostar na lábia e em pequenos golpes para sobreviver.",
+    "poder": "Impostor",
+    "poderDescricao": "Uma vez por cena, você pode gastar 2 PE para substituir um teste de perícia qualquer por um teste de Enganação."
+  },
+  {
+    "nome": "Universitário",
+    "pericias": ["atualidades", "investigacao"],
+    "periciasTexto": "Atualidades e Investigação.",
+    "descricao": "Você era aluno de uma faculdade. Em sua rotina de estudos, bibliotecas e festas, acabou descobrindo algo que não deveria.",
+    "poder": "Dedicação",
+    "poderDescricao": "Você recebe +1 ponto de esforço adicional e ganha +1 PE adicional a cada NEX ímpar (15%, 25%, 35%...). Além disso, seu limite de gastos de PE aumenta em +1."
+  },
+  {
+    "nome": "Vítima",
+    "pericias": ["reflexos", "vontade"],
+    "periciasTexto": "Reflexos e Vontade.",
+    "descricao": "Em algum momento de sua vida, você encontrou o paranormal — e sobreviveu para contar história.",
+    "poder": "Cicatrizes Psicológicas",
+    "poderDescricao": "Você recebe +1 de Sanidade para cada 5% de NEX."
+  }
 ]

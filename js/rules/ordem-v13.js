@@ -4,7 +4,7 @@
  */
 
 export const NEX_OPTIONS = [
-  5, 10, 15, 20, 25, 30, 35, 40, 45, 50,
+  0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50,
   55, 60, 65, 70, 75, 80, 85, 90, 95, 99,
 ];
 
@@ -21,6 +21,18 @@ export const CLASSES = {
     periciasResumo: 'Luta ou Pontaria + Fortitude ou Reflexos + (1 + INT)',
     grauTreinamentoBase: 2,
     trilhas: ['Aniquilador', 'Comandante de Campo', 'Guerreiro', 'Operações Especiais', 'Tropa de Choque'],
+    resumo: 'Treinado para lutar com todo tipo de armas, e com a força e a coragem para encarar os perigos de frente. É o tipo de agente que prefere abordagens mais diretas e costuma atirar primeiro e perguntar depois.',
+    descricao: [
+      'Do mercenário especialista em armas de fogo até o perito em espadas, combatentes apresentam uma gama enorme de habilidades e técnicas especiais que aprimoram sua eficiência no campo de batalha, tornando-os membros essenciais em qualquer missão de extermínio.',
+      'Além de treinar seu corpo, o combatente também é perito em liderar seus aliados em batalha e cuidar de seu equipamento de combate, sempre preparado para assumir a linha de frente quando a coisa fica feia.',
+    ],
+    habilidadesIniciais: [
+      {
+        nome: 'Ataque Especial',
+        categoria: 'Combatente',
+        descricao: 'Quando faz um ataque, você pode gastar 2 PE para receber +5 no teste de ataque ou na rolagem de dano. Conforme avança de NEX, pode gastar mais PE para aumentar esse bônus (NEX 25%: 3 PE para +10; NEX 55%: 4 PE para +15; NEX 85%: 5 PE para +20).',
+      },
+    ],
   },
   Especialista: {
     nome: 'Especialista',
@@ -34,6 +46,23 @@ export const CLASSES = {
     periciasResumo: '(7 + INT) perícias à escolha',
     grauTreinamentoBase: 5,
     trilhas: ['Atirador de Elite', 'Infiltrador', 'Médico de Campo', 'Negociador', 'Técnico'],
+    resumo: 'Um agente que confia mais em esperteza do que em força bruta. Um especialista se vale de conhecimento técnico, raciocínio rápido ou mesmo lábia para resolver mistérios e enfrentar o paranormal.',
+    descricao: [
+      'Cientistas, inventores, pesquisadores e técnicos de vários tipos são exemplos de especialistas, que são tão variados quanto as áreas do conhecimento e da tecnologia. Alguns ainda preferem estudar engenharia social e se tornam excelentes espiões infiltrados, ou mesmo estudam técnicas especiais de combate como artes marciais e tiro à distância.',
+      'O que une todos os especialistas é sua incrível capacidade de aprender e improvisar usando seu intelecto e conhecimento avançado, que pode tirar o grupo todo dos mais diversos tipos de enrascadas.',
+    ],
+    habilidadesIniciais: [
+      {
+        nome: 'Eclético',
+        categoria: 'Especialista',
+        descricao: 'Quando faz um teste de uma perícia, você pode gastar 2 PE para receber os benefícios de ser treinado nesta perícia.',
+      },
+      {
+        nome: 'Perito',
+        categoria: 'Especialista',
+        descricao: 'Escolha duas perícias nas quais você é treinado (exceto Luta e Pontaria). Quando faz um teste de uma dessas perícias, pode gastar 2 PE para somar +1d6 no resultado do teste (NEX 25%: 3 PE/+1d8; NEX 55%: 4 PE/+1d10; NEX 85%: 5 PE/+1d12).',
+      },
+    ],
   },
   Ocultista: {
     nome: 'Ocultista',
@@ -47,6 +76,42 @@ export const CLASSES = {
     periciasResumo: 'Ocultismo + Vontade + (3 + INT)',
     grauTreinamentoBase: 3,
     trilhas: ['Conduíte', 'Flagelador', 'Graduado', 'Intuitivo', 'Lâmina Paranormal'],
+    resumo: 'O Outro Lado é misterioso, perigoso e, de certa forma, cativante. Muitos estudiosos das entidades se perdem em seus reinos obscuros em busca de poder, mas existem aqueles que visam compreender e dominar os mistérios paranormais para usá-los para combater o próprio Outro Lado.',
+    descricao: [
+      'Esse tipo de agente não é apenas um conhecedor do oculto, como também possui talento para se conectar com elementos paranormais.',
+      'Ao contrário da crendice popular, ocultistas não são intrinsecamente malignos. Para a Ordem, o Paranormal é uma força que pode ser usada para os mais diversos propósitos, de acordo com a intenção de seu usuário. Entretanto, o Outro Lado cobra um preço alto da mente de quem o manipula.',
+    ],
+    habilidadesIniciais: [
+      {
+        nome: 'Escolhido pelo Outro Lado',
+        categoria: 'Ocultista',
+        descricao: 'Você teve uma experiência paranormal e foi marcado pelo Outro Lado, absorvendo o conhecimento e poder necessários para realizar rituais. Você pode lançar rituais de 1º círculo (2º em NEX 25%, 3º em NEX 55%, 4º em NEX 85%). Começa com três rituais de 1º círculo e aprende um ritual adicional a cada aumento de NEX.',
+      },
+    ],
+  },
+  Mundano: {
+    nome: 'Mundano',
+    pvInicial: 8,
+    pvPorNex: 0,
+    peInicial: 1,
+    pePorNex: 0,
+    sanInicial: 8,
+    sanPorNex: 0,
+    proficiencias: 'Nenhuma',
+    periciasResumo: '(1 + INT) perícias à escolha',
+    grauTreinamentoBase: 0,
+    trilhas: [],
+    resumo: 'Uma pessoa comum (NEX 0%) que ainda não recebeu treinamento formal da Ordo Realitas nem teve contato profundo com o Outro Lado.',
+    descricao: [
+      'Ideal para campanhas introdutórias onde os personagens descobrem o paranormal durante a própria história antes de escolherem sua classe em NEX 5%.',
+    ],
+    habilidadesIniciais: [
+      {
+        nome: 'Empenho',
+        categoria: 'Geral',
+        descricao: 'Você pode não ter treinamento especial, mas compensa com esforço e dedicação. Quando faz um teste de perícia, você pode gastar 1 PE para receber +2 nesse teste.',
+      },
+    ],
   },
 };
 
@@ -120,10 +185,11 @@ export const RITUAL_CUSTO_PE = {
 };
 
 /**
- * Nível de exposição N: 5% -> 1, 10% -> 2, ..., 95% -> 19, 99% -> 20
+ * Nível de exposição N: 0% ou 5% -> 1, 10% -> 2, ..., 95% -> 19, 99% -> 20
  */
 export function calcNivelExposicao(nex) {
-  const n = Number(nex) || 5;
+  const n = Number(nex);
+  if (Number.isNaN(n) || n <= 5) return 1;
   if (n >= 99) return 20;
   return Math.max(1, Math.floor(n / 5));
 }
@@ -137,7 +203,8 @@ export function calcPePorTurno(nex) {
  */
 export function calcRecursosMax(agente) {
   const cls = CLASSES[agente.classe] || CLASSES.Combatente;
-  const n = calcNivelExposicao(agente.nex);
+  const isMundano = agente.classe === 'Mundano' || Number(agente.nex) === 0;
+  const n = isMundano ? 1 : calcNivelExposicao(agente.nex);
   const vig = Number(agente.atributos?.vig ?? 1);
   const pre = Number(agente.atributos?.pre ?? 1);
 
@@ -180,7 +247,7 @@ export function calcPatente(pontosPrestigio, itens = []) {
   const pts = Math.max(0, Number(pontosPrestigio) || 0);
   const patente = PATENTES.find((p) => pts >= p.minPrestigio) || PATENTES[PATENTES.length - 1];
 
-  const contagem = [0, 0, 0, 0]; // índices 0..3 correspondem às Categorias I..IV
+  const contagem = [0, 0, 0, 0];
   for (const item of itens) {
     const cat = Number(item.categoria) || 0;
     if (cat >= 1 && cat <= 4) {
@@ -222,7 +289,6 @@ export function calcCombateStats(agente, itens = []) {
   const carga = calcCarga(agente, itens);
   const agi = Number(agente.atributos?.agi ?? 1);
 
-  // Soma bônus de defesa de proteções equipadas no inventário
   const bonusProtecoesEquipadas = itens
     .filter((i) => i.tipo === 'protecao' && i.equipado)
     .reduce((sum, i) => sum + (Number(i.detalhes?.defesa) || 0), 0);
@@ -291,21 +357,24 @@ export function createNewAgentData({
   origem = 'Investigador',
   classe = 'Combatente',
   trilha = '',
-  nex = 5,
+  nex = null,
+  atributos = null,
   periciasOrigem = [],
+  descricao = null,
 } = {}) {
   const cls = CLASSES[classe] || CLASSES.Combatente;
+  const resolvedNex = nex !== null && nex !== undefined ? Number(nex) : cls.nome === 'Mundano' ? 0 : 5;
   const pericias = createEmptyPericias();
 
-  // Aplica perícias treinadas da origem se informadas
+  // Perícias treinadas da Origem
   for (const pid of periciasOrigem) {
     if (pericias[pid]) {
       pericias[pid].treino = 5;
     }
   }
 
-  // Ocultista começa com Ocultismo e Vontade treinadas por regra
-  if (classe === 'Ocultista') {
+  // Ocultista começa com Ocultismo e Vontade treinadas automaticamente
+  if (cls.nome === 'Ocultista') {
     pericias.ocultismo.treino = 5;
     pericias.vontade.treino = 5;
   }
@@ -316,8 +385,16 @@ export function createNewAgentData({
     origem,
     classe: cls.nome,
     trilha,
-    nex: Number(nex) || 5,
-    atributos: { agi: 1, for: 1, int: 1, pre: 1, vig: 1 },
+    nex: resolvedNex,
+    atributos: atributos
+      ? {
+          agi: Number(atributos.agi ?? 1),
+          for: Number(atributos.for ?? 1),
+          int: Number(atributos.int ?? 1),
+          pre: Number(atributos.pre ?? 1),
+          vig: Number(atributos.vig ?? 1),
+        }
+      : { agi: 1, for: 1, int: 1, pre: 1, vig: 1 },
     deslocamento_m: 9,
     pv_max_extra: 0,
     san_max_extra: 0,
@@ -330,11 +407,11 @@ export function createNewAgentData({
     pontos_prestigio: 0,
     pericias,
     descricao: {
-      anotacoes: '',
-      aparencia: '',
-      personalidade: '',
-      historico: '',
-      objetivo: '',
+      anotacoes: descricao?.anotacoes || '',
+      aparencia: descricao?.aparencia || '',
+      personalidade: descricao?.personalidade || '',
+      historico: descricao?.historico || '',
+      objetivo: descricao?.objetivo || '',
     },
     portrait_url: '',
   };
