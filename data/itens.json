@@ -1,0 +1,173 @@
+[
+  {
+    "nome": "Faca",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Corpo a Corpo - Leve",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": { "dano": "1d4", "critico_margem": 19, "critico_multiplicador": 2, "alcance": "Curto", "tipo_dano": "Corte", "pericia": "luta", "atributo_dano": "for" },
+    "descricao": "Uma lâmina afiada, como uma navalha, faca de cozinha ou canivete. É uma arma ágil e pode ser arremessada."
+  },
+  {
+    "nome": "Bastão",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Corpo a Corpo - Uma Mão",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": { "dano": "1d6", "critico_margem": 20, "critico_multiplicador": 2, "alcance": "-", "tipo_dano": "Impacto", "pericia": "luta", "atributo_dano": "for" },
+    "descricao": "Um cilindro de madeira maciça ou metal, como um taco de beisebol ou cassetete. Pode ser empunhado com uma mão (1d6) ou duas mãos (1d8)."
+  },
+  {
+    "nome": "Revólver",
+    "tipo": "arma",
+    "subtipo": "Armas Simples - Fogo - Leve",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": { "dano": "2d6", "critico_margem": 19, "critico_multiplicador": 3, "alcance": "Curto", "tipo_dano": "Balístico", "pericia": "pontaria", "atributo_dano": "nenhum" },
+    "descricao": "A arma de fogo mais comum e confiável. Usa balas curtas."
+  },
+  {
+    "nome": "Pistola",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Fogo - Leve",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": { "dano": "1d12", "critico_margem": 18, "critico_multiplicador": 2, "alcance": "Curto", "tipo_dano": "Balístico", "pericia": "pontaria", "atributo_dano": "nenhum" },
+    "descricao": "Uma arma de mão semiautomática comum entre policiais e soldados. Usa balas curtas."
+  },
+  {
+    "nome": "Katana",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Corpo a Corpo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": { "dano": "1d10", "critico_margem": 19, "critico_multiplicador": 2, "alcance": "-", "tipo_dano": "Corte", "pericia": "luta", "atributo_dano": "agi" },
+    "descricao": "Originária do Japão, esta espada longa e levemente curvada transcendeu os séculos. É uma arma ágil. Se você for veterano em Luta, pode usá-la como uma arma de uma mão."
+  },
+  {
+    "nome": "Fuzil de Assalto",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Fogo - Duas Mãos",
+    "categoria": 2,
+    "espacos": 2,
+    "detalhes": { "dano": "2d10", "critico_margem": 19, "critico_multiplicador": 3, "alcance": "Médio", "tipo_dano": "Balístico", "pericia": "pontaria", "atributo_dano": "nenhum" },
+    "descricao": "Arma de fogo padrão da maioria dos exércitos modernos, capaz de disparar rajadas automáticas. Usa balas longas."
+  },
+  {
+    "nome": "Espingarda",
+    "tipo": "arma",
+    "subtipo": "Armas Táticas - Fogo - Duas Mãos",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": { "dano": "4d6", "critico_margem": 20, "critico_multiplicador": 3, "alcance": "Curto", "tipo_dano": "Balístico", "pericia": "pontaria", "atributo_dano": "nenhum" },
+    "descricao": "Arma de fogo longa e com cano liso. Causa apenas metade do dano em alcance médio ou maior. Usa cartuchos."
+  },
+  {
+    "nome": "Balas Curtas",
+    "tipo": "municao",
+    "subtipo": "Munição",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Munição básica usada em pistolas, revólveres e submetralhadoras. Um pacote dura duas cenas."
+  },
+  {
+    "nome": "Balas Longas",
+    "tipo": "municao",
+    "subtipo": "Munição",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Munição mais potente usada em fuzis e metralhadoras. Um pacote dura uma cena."
+  },
+  {
+    "nome": "Cartuchos",
+    "tipo": "municao",
+    "subtipo": "Munição",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Usados em espingardas. Um pacote dura uma cena."
+  },
+  {
+    "nome": "Proteção Leve",
+    "tipo": "protecao",
+    "subtipo": "Proteção Leve",
+    "categoria": 1,
+    "espacos": 2,
+    "detalhes": { "defesa": 5 },
+    "descricao": "Jaqueta de couro pesada ou colete de kevlar. Fornece +5 na Defesa."
+  },
+  {
+    "nome": "Proteção Pesada",
+    "tipo": "protecao",
+    "subtipo": "Proteção Pesada",
+    "categoria": 2,
+    "espacos": 5,
+    "detalhes": { "defesa": 10 },
+    "descricao": "Equipamento utilizado por forças especiais da polícia e pelo exército. Fornece +10 na Defesa e resistência a balístico, corte, impacto e perfuração 2. Penalidade de armadura –5."
+  },
+  {
+    "nome": "Escudo",
+    "tipo": "protecao",
+    "subtipo": "Proteção Pesada (Uma Mão)",
+    "categoria": 0,
+    "espacos": 2,
+    "detalhes": { "defesa": 2 },
+    "descricao": "Um escudo moderno de policarbonato ou metal usado por tropas de choque. Fornece +2 na Defesa."
+  },
+  {
+    "nome": "Componentes Ritualísticos",
+    "tipo": "geral",
+    "subtipo": "Equipamento Paranormal",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Um conjunto de objetos usados na conjuração de rituais de um elemento específico (Sangue, Morte, Conhecimento ou Energia)."
+  },
+  {
+    "nome": "Kit de Perícia",
+    "tipo": "geral",
+    "subtipo": "Acessório",
+    "categoria": 0,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Conjunto de ferramentas necessárias para exercer algumas perícias sem sofrer penalidade de –5 (ex: Medicina, Tecnologia, Crime)."
+  },
+  {
+    "nome": "Cicatrizante",
+    "tipo": "geral",
+    "subtipo": "Medicamento",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Spray medicinal que acelera a cicatrização. Você pode gastar uma ação padrão para aplicar em si mesmo ou em um ser adjacente, recuperando 2d8+2 PV."
+  },
+  {
+    "nome": "Lanterna Tática",
+    "tipo": "geral",
+    "subtipo": "Acessório",
+    "categoria": 1,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Ilumina um cone de 9m. Você pode gastar uma ação de movimento para mirar a luz nos olhos de um ser em alcance curto; ele fica ofuscado por 1 rodada."
+  },
+  {
+    "nome": "Mochila Militar",
+    "tipo": "geral",
+    "subtipo": "Acessório",
+    "categoria": 1,
+    "espacos": 0,
+    "detalhes": {},
+    "descricao": "Uma mochila leve e de alta qualidade. Não ocupa espaços e aumenta sua capacidade de carga em +2 espaços."
+  },
+  {
+    "nome": "Amuleto Sagrado",
+    "tipo": "amaldicoado",
+    "subtipo": "Item Amaldiçoado - Conhecimento",
+    "categoria": 2,
+    "espacos": 1,
+    "detalhes": {},
+    "descricao": "Um símbolo de fé imbuído com energia do Outro Lado. Fornece +2 em testes de Religião e Vontade."
+  }
+]

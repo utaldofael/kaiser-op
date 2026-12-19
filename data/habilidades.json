@@ -1,0 +1,122 @@
+[
+  {
+    "nome": "Ataque Especial",
+    "categoria": "Combatente",
+    "descricao": "Quando faz um ataque, você pode gastar 2 PE para receber +5 no teste de ataque ou na rolagem de dano. Conforme avança de NEX, pode gastar mais PE para aumentar esse bônus (NEX 25%: 3 PE para +10; NEX 55%: 4 PE para +15; NEX 85%: 5 PE para +20)."
+  },
+  {
+    "nome": "Armamento Pesado",
+    "categoria": "Combatente",
+    "descricao": "Você recebe proficiência com armas pesadas. Pré-requisito: FOR 2."
+  },
+  {
+    "nome": "Combate Defensivo",
+    "categoria": "Combatente",
+    "descricao": "Quando usa a ação agredir, você pode combater defensivamente. Se fizer isso, até seu próximo turno sofre –1d20 em todos os testes de ataque, mas recebe +5 na Defesa. Pré-requisito: INT 2."
+  },
+  {
+    "nome": "Golpe Demolidor",
+    "categoria": "Combatente",
+    "descricao": "Quando usa a manobra quebrar ou ataca um objeto, você pode gastar 1 PE para causar dois dados de dano extra do mesmo tipo de sua arma. Pré-requisito: FOR 2, treinado em Luta."
+  },
+  {
+    "nome": "Golpe Pesado",
+    "categoria": "Combatente",
+    "descricao": "O dano de suas armas corpo a corpo aumenta em mais um dado do mesmo tipo."
+  },
+  {
+    "nome": "Reflexos Defensivos",
+    "categoria": "Combatente",
+    "descricao": "Você recebe +2 em Defesa e em testes de resistência. Pré-requisito: AGI 2."
+  },
+  {
+    "nome": "Saque Rápido",
+    "categoria": "Combatente",
+    "descricao": "Você pode sacar ou guardar itens como uma ação livre (em vez de ação de movimento). Além disso, caso esteja usando a regra opcional de contagem de munição, uma vez por rodada pode recarregar uma arma de disparo como uma ação livre. Pré-requisito: treinado em Iniciativa."
+  },
+  {
+    "nome": "Tiro Certeiro",
+    "categoria": "Combatente",
+    "descricao": "Se estiver usando uma arma de disparo, você soma sua Agilidade nas rolagens de dano e ignora a penalidade contra alvos envolvidos em combate corpo a corpo. Pré-requisito: treinado em Pontaria."
+  },
+  {
+    "nome": "Eclético",
+    "categoria": "Especialista",
+    "descricao": "Quando faz um teste de uma perícia, você pode gastar 2 PE para receber os benefícios de ser treinado nesta perícia."
+  },
+  {
+    "nome": "Perito",
+    "categoria": "Especialista",
+    "descricao": "Escolha duas perícias nas quais você é treinado (exceto Luta e Pontaria). Quando faz um teste de uma dessas perícias, pode gastar 2 PE para somar +1d6 no resultado do teste. Em NEX 25% pode gastar 3 PE para +1d8; em NEX 55%, 4 PE para +1d10; em NEX 85%, 5 PE para +1d12."
+  },
+  {
+    "nome": "Artista Marcial",
+    "categoria": "Especialista",
+    "descricao": "Seus ataques desarmados causam 1d6 pontos de dano, podem causar dano letal e contam como armas ágeis. Em NEX 35%, o dano aumenta para 1d8 e, em NEX 70%, para 1d10."
+  },
+  {
+    "nome": "Balística Avançada",
+    "categoria": "Especialista",
+    "descricao": "Você recebe proficiência com armas táticas de fogo e +2 em rolagens de dano com armas de fogo."
+  },
+  {
+    "nome": "Mochila de Utilidades",
+    "categoria": "Especialista",
+    "descricao": "Um item à sua escolha (exceto vestimentas) conta como uma categoria abaixo e ocupa 1 espaço a menos."
+  },
+  {
+    "nome": "Primeira Impressão",
+    "categoria": "Especialista",
+    "descricao": "Você recebe +2d20 no primeiro teste de Diplomacia, Enganação, Intimidação ou Intuição que fizer em uma cena."
+  },
+  {
+    "nome": "Escolhido pelo Outro Lado",
+    "categoria": "Ocultista",
+    "descricao": "Você pode lançar rituais de 1º círculo. À medida que aumenta seu NEX, pode lançar rituais de círculos maiores (2º círculo em NEX 25%, 3º círculo em NEX 55% e 4º círculo em NEX 85%). Começa com três rituais de 1º círculo e aprende um ritual adicional a cada aumento de NEX."
+  },
+  {
+    "nome": "Camuflar Ocultismo",
+    "categoria": "Ocultista",
+    "descricao": "Você pode gastar uma ação livre para esconder símbolos e sigilos desenhados ou gravados em objetos ou em sua pele, tornando-os invisíveis para outras pessoas além de você mesmo. Além disso, quando lança um ritual, pode gastar +2 PE para lançá-lo sem usar componentes ritualísticos e sem gesticular."
+  },
+  {
+    "nome": "Especialista em Elemento",
+    "categoria": "Ocultista",
+    "descricao": "Escolha um elemento. A DT para resistir aos seus rituais desse elemento aumenta em +2."
+  },
+  {
+    "nome": "Ritual Potente",
+    "categoria": "Ocultista",
+    "descricao": "Você soma seu Intelecto nas rolagens de dano ou nos efeitos de cura de seus rituais. Pré-requisito: INT 2."
+  },
+  {
+    "nome": "Tatuagem Ritualística",
+    "categoria": "Ocultista",
+    "descricao": "Símbolos marcados em sua pele reduzem em –1 PE o custo de rituais de alcance pessoal que tenham você como alvo."
+  },
+  {
+    "nome": "Afortunado",
+    "categoria": "Paranormal",
+    "descricao": "Energia. Uma vez por rolagem, você pode rolar novamente um resultado 1 em qualquer dado que não seja d20."
+  },
+  {
+    "nome": "Expansão de Conhecimento",
+    "categoria": "Paranormal",
+    "descricao": "Conhecimento. Você aprende um poder de classe que não pertença à sua classe (caso o poder possua pré-requisitos, precisa preenchê-los). Pré-requisito: Conhecimento 1."
+  },
+  {
+    "nome": "Potencial Aprimorado",
+    "categoria": "Paranormal",
+    "descricao": "Morte. Você recebe +1 ponto de esforço adicional por NEX (retroativo e futuro)."
+  },
+  {
+    "nome": "Sangue de Ferro",
+    "categoria": "Paranormal",
+    "descricao": "Sangue. Você recebe +2 pontos de vida adicionais por NEX (retroativo e futuro)."
+  },
+  {
+    "nome": "Surto Temporal",
+    "categoria": "Paranormal",
+    "descricao": "Morte. Uma vez por cena, durante seu turno, você pode gastar 3 PE para realizar uma ação padrão adicional. Pré-requisito: Morte 2."
+  }
+]
