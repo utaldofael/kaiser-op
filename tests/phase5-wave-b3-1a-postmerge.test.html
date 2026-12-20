@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Onda B3.1-A — Robustez Pós-Merge (Combate, Rituais e Sheet)</title>
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #sandbox { position: fixed; left: -9999px; top: 0; width: 1100px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Onda B3.1-A — Robustez Pós-Merge (Combate, Rituais e Sheet)</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+  <div id="sandbox"></div>
+  <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+    <div id="modal-container" class="modal-container" role="dialog" aria-modal="true" tabindex="-1"></div>
+  </div>
+  <div id="dice-overlay" class="dice-overlay hidden" aria-hidden="true"></div>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module">
+    const origFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (typeof input === 'string' && input.startsWith('./data/')) {
+        return origFetch('../data/' + input.slice('./data/'.length), init);
+      }
+      return origFetch(input, init);
+    };
+
+    import { repository, setRepositoryAdapter } from '../js/services/repository.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+    import { createSupabaseAdapter } from '../js/services/supabaseAdapter.js';
+    import { closeDiceOverlay, revealDiceOverlay } from '../js/utils/diceStage.js';
+    import { renderSheet, destroyActiveTab } from '../js/views/sheet.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const sandbox = document.getElementById('sandbox');
+    const toastRoot = document.getElementById('toast-stack');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const results = [];
+    const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function createVersionedMockSupabase({ updateDelayMs = 25 } = {}) {
+      const log = [];
+      const store = {
+        agentes: [],
+        agente_itens: [],
+        agente_ataques: [],
+        agente_habilidades: [],
+        agente_rituais: [],
+        usuario_itens_custom: [],
+      };
+      let seq = 1;
+      let shouldFailNext = false;
+
+      return {
+        log,
+        store,
+        setFailNextUpdate(v) { shouldFailNext = v; },
+        from(table) {
+          return {
+            select() {
+              const filters = [];
+              const exec = async () => {
+                let rows = [...(store[table] || [])];
+                for (const f of filters) rows = rows.filter((r) => r[f.col] === f.val);
+                return { data: rows, error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                order() { return builder; },
+                maybeSingle: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                single: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                then: (res, rej) => exec().then(res, rej),
+              };
+              return builder;
+            },
+            insert(payload) {
+              return {
+                select: () => ({
+                  single: async () => {
+                    const row = {
+                      id: `20000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`,
+                      version: 1,
+                      created_at: new Date().toISOString(),
+                      updated_at: new Date().toISOString(),
+                      ...structuredClone(payload),
+                    };
+                    store[table].push(row);
+                    return { data: structuredClone(row), error: null };
+                  },
+                }),
+              };
+            },
+            update(patch) {
+              const filters = [];
+              const entry = { op: 'update', table, patch: structuredClone(patch), filters };
+              log.push(entry);
+              const execUpdate = async () => {
+                if (updateDelayMs > 0) await wait(updateDelayMs);
+                if (shouldFailNext) {
+                  shouldFailNext = false;
+                  return { data: null, error: new TypeError('Failed to fetch') };
+                }
+                const idx = (store[table] || []).findIndex((row) =>
+                  filters.every((f) => row[f.col] === f.val)
+                );
+                if (idx === -1) return { data: null, error: null };
+                const prev = store[table][idx];
+                const next = {
+                  ...prev,
+                  ...structuredClone(patch),
+                  version: (prev.version || 1) + 1,
+                  updated_at: new Date().toISOString(),
+                };
+                store[table][idx] = next;
+                return { data: structuredClone(next), error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                select: () => ({ maybeSingle: execUpdate, single: execUpdate }),
+              };
+              return builder;
+            },
+            delete() {
+              return {
+                eq: async (col, val) => {
+                  store[table] = (store[table] || []).filter((r) => r[col] !== val);
+                  return { error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    }
+
+    async function createBaseAgent(overrides = {}) {
+      return repository.createAgente({
+        nome: 'Agente B31A',
+        classe: 'Combatente',
+        origem: 'Militar',
+        nex: 15,
+        pv_atual: 30,
+        pe_atual: 10,
+        san_atual: 15,
+        atributos: { agi: 2, for: 2, int: 2, pre: 2, vig: 2 },
+        pericias: {},
+        descricao: { anotacoes: '', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+        ...overrides,
+      });
+    }
+
+    async function runTest(num, name, fn) {
+      destroyActiveTab();
+      setRepositoryAdapter(localAdapter);
+      localStorage.removeItem(STORAGE_KEY);
+      sandbox.innerHTML = '';
+      toastRoot.innerHTML = '';
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      } finally {
+        destroyActiveTab();
+        setRepositoryAdapter(localAdapter);
+      }
+    }
+
+    // 1. Dois gastos rápidos de PE (Ataque Especial em combate.js) + 3º bloqueado por saldo insuficiente
+    await runTest(1, 'Combate: dois gastos rápidos de PE deduzem ambos corretamente e 3º bloqueia por saldo insuficiente', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 30 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await createBaseAgent({ classe: 'Combatente', nex: 5, pe_atual: 5 });
+
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-ae-mode="ataque"]').click();
+      const spendBtn = sandbox.querySelector('#btn-spend-ae-pe');
+      assert(spendBtn && !spendBtn.classList.contains('hidden'), 'Botão Gastar PE do Ataque Especial não visível');
+
+      // 3 cliques rápidos (custo = 2 PE cada; saldo = 5 PE -> deve debitar 2x -> 1 PE, 3º bloqueado)
+      spendBtn.click();
+      spendBtn.click();
+      spendBtn.click();
+      await wait(220);
+
+      assert(mock.store.agentes[0].pe_atual === 1, `Esperado pe_atual=1, obtido ${mock.store.agentes[0].pe_atual}`);
+      assert(mock.store.agentes[0].version === 3, `Esperado version=3 (apenas 2 saves), obtido ${mock.store.agentes[0].version}`);
+      assert(toastRoot.textContent.includes('Esforço Insuficiente'), 'Toast de Esforço Insuficiente não exibido no 3º clique');
+    });
+
+    // 2. Gastos simultâneos de PE (ritual) e alteração de outro recurso (PV)
+    await runTest(2, 'Rituais + Sheet: gasto de PE de ritual e alteração simultânea de PV preservam ambos', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 30 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await createBaseAgent({ classe: 'Ocultista', nex: 15, pv_atual: 20, pe_atual: 10 });
+      await repository.createRitual(ag.id, {
+        nome: 'Decadência',
+        elemento: 'Morte',
+        circulo: 1,
+        execucao: 'Padrão',
+        alcance: 'Toque',
+        alvo: '1 ser',
+        duracao: 'Instantânea',
+        descricao: 'Teste',
+      });
+
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="rituais"]').click();
+      await wait(20);
+
+      const spendRitBtn = sandbox.querySelector('[data-spend-rit-pe]');
+      const pvMinusBtn = sandbox.querySelector('[data-res="pv"][data-delta="-1"]');
+      assert(spendRitBtn && pvMinusBtn, 'Controles de ritual/PV não encontrados');
+
+      spendRitBtn.click();
+      pvMinusBtn.click();
+      await wait(180);
+
+      assert(mock.store.agentes[0].pe_atual === 9, `Esperado pe_atual=9, obtido ${mock.store.agentes[0].pe_atual}`);
+      assert(mock.store.agentes[0].pv_atual === 19, `Esperado pv_atual=19, obtido ${mock.store.agentes[0].pv_atual}`);
+      assert(mock.store.agentes[0].version === 3, `Esperado version=3, obtido ${mock.store.agentes[0].version}`);
+    });
+
+    // 3. Perda de SAN e atualização concorrente de outro recurso
+    await runTest(3, 'Rituais: perda de SAN (Invocando o Medo) e alteração concorrente de PE não se sobrescrevem', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 30 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await createBaseAgent({ classe: 'Ocultista', nex: 15, san_atual: 20, pe_atual: 12 });
+      await repository.createRitual(ag.id, {
+        nome: 'Cinerária',
+        elemento: 'Medo',
+        circulo: 1,
+        execucao: 'Padrão',
+        alcance: 'Curto',
+        alvo: 'Área',
+        duracao: 'Cena',
+        descricao: 'Ritual de Medo',
+      });
+
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="rituais"]').click();
+      await wait(20);
+
+      const medoBtn = sandbox.querySelector('[data-apply-medo-cost]');
+      const peMinusBtn = sandbox.querySelector('[data-res="pe"][data-delta="-1"]');
+      assert(medoBtn && peMinusBtn, 'Botões de Invocando o Medo / PE não encontrados');
+
+      peMinusBtn.click();
+      medoBtn.click();
+      await wait(180);
+
+      assert(mock.store.agentes[0].pe_atual === 11, `PE perdido: ${mock.store.agentes[0].pe_atual}`);
+      assert(mock.store.agentes[0].san_atual === 19, `SAN atual incorreto: ${mock.store.agentes[0].san_atual}`);
+      assert(mock.store.agentes[0].san_max_extra === -1, `SAN permanente incorreto: ${mock.store.agentes[0].san_max_extra}`);
+    });
+
+    // 4. Invocando o Medo duas vezes rápidas acumula perda de SAN atual e permanente
+    await runTest(4, 'Invocando o Medo: dois cliques rápidos acumulam perda de SAN atual e SAN permanente sem sobrescrita', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 30 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await createBaseAgent({ classe: 'Ocultista', nex: 15, san_atual: 20, san_max_extra: 0 });
+      await repository.createRitual(ag.id, {
+        nome: 'Cinerária',
+        elemento: 'Medo',
+        circulo: 1,
+        execucao: 'Padrão',
+        alcance: 'Curto',
+        alvo: 'Área',
+        duracao: 'Cena',
+        descricao: 'Ritual de Medo',
+      });
+
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="rituais"]').click();
+      await wait(20);
+
+      const medoBtn = sandbox.querySelector('[data-apply-medo-cost]');
+      medoBtn.click();
+      medoBtn.click();
+      await wait(200);
+
+      assert(mock.store.agentes[0].san_atual === 18, `Esperado san_atual=18, obtido ${mock.store.agentes[0].san_atual}`);
+      assert(mock.store.agentes[0].san_max_extra === -2, `Esperado san_max_extra=-2, obtido ${mock.store.agentes[0].san_max_extra}`);
+      assert(mock.store.agentes[0].version === 3, `Esperado version=3, obtido ${mock.store.agentes[0].version}`);
+    });
+
+    // 5. Falha de rede durante gasto de recurso não exibe toast de sucesso falso
+    await runTest(5, 'Falha de rede durante gasto de PE exibe erro e não mostra toast de sucesso falso', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 20 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await createBaseAgent({ classe: 'Combatente', nex: 5, pe_atual: 6 });
+
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-ae-mode="ataque"]').click();
+      mock.setFailNextUpdate(true);
+
+      sandbox.querySelector('#btn-spend-ae-pe').click();
+      await wait(100);
+
+      assert(mock.store.agentes[0].pe_atual === 6, 'PE não deveria ter sido alterado na falha de rede');
+      assert(!toastRoot.textContent.includes('PE gastos'), 'Toast de sucesso falso exibido após erro de rede');
+      assert(toastRoot.textContent.includes('Erro ao Salvar'), 'Toast de erro não exibido');
+    });
+
+    // 6. Conflito de versão durante gasto de PE não exibe sucesso falso e preserva rascunhos
+    await runTest(6, 'Conflito de versão durante gasto de PE exibe Conflito de Versão sem sucesso falso', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 20 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await createBaseAgent({ classe: 'Combatente', nex: 5, pe_atual: 6 });
+
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-ae-mode="ataque"]').click();
+      mock.store.agentes[0].version = 2; // edição externa
+
+      sandbox.querySelector('#btn-spend-ae-pe').click();
+      await wait(100);
+
+      assert(mock.store.agentes[0].pe_atual === 6, 'PE não deveria mudar sob conflito');
+      assert(!toastRoot.textContent.includes('PE gastos'), 'Toast de sucesso falso exibido sob conflito');
+      assert(toastRoot.textContent.includes('Conflito de Versão'), 'Toast de Conflito de Versão não exibido');
+    });
+
+    // 7. Agente excluído durante uma operação (updated === null)
+    await runTest(7, 'Sheet: agente excluído remotamente (updated === null) exibe Ficha Não Encontrada e retorna erro', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 20 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await createBaseAgent({ pv_atual: 20 });
+
+      await renderSheet(sandbox, ag.id);
+      mock.store.agentes.length = 0; // excluído em outra sessão
+
+      sandbox.querySelector('[data-res="pv"][data-delta="-1"]').click();
+      await wait(100);
+
+      assert(toastRoot.textContent.includes('Ficha Não Encontrada'), 'Toast de Ficha Não Encontrada não exibido');
+    });
+
+    // 8. Resposta assíncrona obsoleta (isStale() === true) não muta DOM nem exibe toast
+    await runTest(8, 'Sheet: resposta assíncrona obsoleta após navegação é ignorada sem mutar input nem exibir toast', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 60 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await createBaseAgent({ pv_atual: 20 });
+
+      let navigatedAway = false;
+      await renderSheet(sandbox, ag.id, { isStale: () => navigatedAway });
+
+      sandbox.querySelector('[data-res="pv"][data-delta="-1"]').click();
+      navigatedAway = true; // simula troca de rota antes da resposta voltar
+      await wait(120);
+
+      assert(toastRoot.querySelectorAll('.roll-toast').length === 0, 'Toast não deveria aparecer para view obsoleta');
+      assert(sandbox.querySelector('[data-res-input="pv"]')?.value === '20', 'Input de PV não deveria ter sido alterado por resposta obsoleta');
+    });
+
+    // 9. Atualização da defesa e status crítico após alteração de PV via botão [data-res="pv"]
+    await runTest(9, 'Sheet: botão [data-res="pv"] atualiza barra, status crítico e preserva valor esperado da defesa', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 15 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await createBaseAgent({
+        pv_atual: 5,
+        pv_max_extra: 0,
+        atributos: { agi: 2, for: 2, int: 2, pre: 2, vig: 2 },
+        defesa_equip: 3,
+        defesa_outros: 1,
+      });
+
+      await renderSheet(sandbox, ag.id);
+      const expectedDefense = '16'; // 10 + AGI(2) + Equip(3) + Outros(1)
+      assert(sandbox.querySelector('.defense-shield-val')?.textContent.trim() === expectedDefense, 'Defesa inicial divergente');
+
+      const pvMinus5 = sandbox.querySelector('[data-res="pv"][data-delta="-5"]');
+      assert(pvMinus5, 'Botão -5 de PV não encontrado');
+      pvMinus5.click();
+      await wait(80);
+
+      assert(mock.store.agentes[0].pv_atual === 0, `Esperado pv_atual=0, obtido ${mock.store.agentes[0].pv_atual}`);
+      const statusSlot = sandbox.querySelector('[data-res-status="pv"]');
+      assert(statusSlot && statusSlot.textContent.includes('MORRENDO'), 'Status MORRENDO não atualizado após botão -5 PV');
+      assert(
+        sandbox.querySelector('.defense-shield-val')?.textContent.trim() === expectedDefense,
+        `Defesa divergente após alteração de PV: obtido "${sandbox.querySelector('.defense-shield-val')?.textContent.trim()}"`
+      );
+    });
+
+    // 10. Integração onApplySan (rituais.js) × diceStage.js: falha reabilita botão; sucesso aplica SAN
+    await runTest(10, 'Rituais × DiceStage: onApplySan reabilita botão em falha sem is-applied e aplica SAN no sucesso', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 20 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await createBaseAgent({
+        classe: 'Ocultista',
+        nex: 15,
+        san_atual: 20,
+        san_max_extra: 0,
+        atributos: { agi: 1, for: 1, int: 1, pre: 2, vig: 1 },
+        pericias: { ocultismo: { treino: 0, outros: 0 } },
+      });
+      await repository.createRitual(ag.id, {
+        nome: 'Decadência',
+        elemento: 'Morte',
+        circulo: 1,
+        execucao: 'Padrão',
+        alcance: 'Toque',
+        alvo: '1 ser',
+        duracao: 'Instantânea',
+        descricao: 'Teste de Custo do Paranormal',
+      });
+
+      await renderSheet(sandbox, ag.id);
+      sandbox.querySelector('[data-tab-id="rituais"]').click();
+      await wait(20);
+
+      const origRandom = Math.random;
+      try {
+        Math.random = () => 0; // força rolagem 1 (falha severa garantida contra DT 21)
+        const testBtn = sandbox.querySelector('[data-paranormal-test]');
+        assert(testBtn, 'Botão de teste de Custo do Paranormal não encontrado');
+        testBtn.click();
+      } finally {
+        Math.random = origRandom;
+      }
+
+      revealDiceOverlay({ skipEffects: true });
+      const applySanBtn = document.querySelector('[data-apply-paranormal-san]');
+      assert(applySanBtn, 'Botão [data-apply-paranormal-san] não encontrado no overlay');
+
+      // 1) Falha de rede: onApplySan rejeita, diceStage captura e reabilita o botão sem is-applied
+      mock.setFailNextUpdate(true);
+      applySanBtn.click();
+      await wait(100);
+
+      assert(applySanBtn.disabled === false, 'Botão deveria ser reabilitado após falha em onApplySan');
+      assert(!applySanBtn.classList.contains('is-applied'), 'Botão não deveria receber classe is-applied na falha');
+      assert(!applySanBtn.textContent.includes('Sanidade aplicada'), 'Texto de sucesso não deveria aparecer na falha');
+      assert(mock.store.agentes[0].san_atual === 20 && mock.store.agentes[0].san_max_extra === 0, 'SAN não deveria mudar na falha');
+
+      // 2) Nova tentativa com sucesso: aplica SAN atual e -1 SAN permanente (falha severa)
+      applySanBtn.click();
+      await wait(120);
+
+      assert(applySanBtn.classList.contains('is-applied'), 'Botão deveria receber is-applied no sucesso');
+      assert(applySanBtn.textContent.includes('Sanidade aplicada'), 'Texto de sucesso ausente após aplicação');
+      assert(mock.store.agentes[0].san_atual === 19, `Esperado san_atual=19, obtido ${mock.store.agentes[0].san_atual}`);
+      assert(mock.store.agentes[0].san_max_extra === -1, `Esperado san_max_extra=-1, obtido ${mock.store.agentes[0].san_max_extra}`);
+
+      closeDiceOverlay();
+    });
+
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    else localStorage.removeItem(STORAGE_KEY);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

@@ -220,13 +220,16 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
 
   const saveAgentPatchDetailed = (patchOrBuilder, rerender = true) => {
     const executeSave = async () => {
+      if (stale()) {
+        return { ok: false, conflict: false, stale: true };
+      }
       try {
         const patch =
           typeof patchOrBuilder === 'function'
             ? patchOrBuilder(getLatestState())
             : patchOrBuilder;
         if (!patch || typeof patch !== 'object') {
-          return { ok: true, conflict: false };
+          return { ok: false, conflict: false, skipped: true };
         }
         const expectedVersion =
           Number.isInteger(agente?.version) && agente.version >= 1
@@ -234,15 +237,26 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
             : undefined;
         const options = expectedVersion !== undefined ? { expectedVersion } : {};
         const updated = await repository.updateAgente(agenteId, patch, options);
-        if (updated) {
-          agente = updated;
-          setActiveRollAgent(agente);
+        if (stale()) {
+          return { ok: false, conflict: false, stale: true };
         }
+        if (!updated) {
+          showErrorToast(
+            'Esta ficha não foi encontrada ou foi excluída em outra sessão.',
+            'Ficha Não Encontrada'
+          );
+          return { ok: false, conflict: false, notFound: true };
+        }
+        agente = updated;
+        setActiveRollAgent(agente);
         if (rerender) {
           draw();
         }
         return { ok: true, conflict: false };
       } catch (err) {
+        if (stale()) {
+          return { ok: false, conflict: false, stale: true };
+        }
         const isConflict = err?.code === 'SUPABASE_CONFLICT';
         showErrorToast(
           isConflict
@@ -1069,6 +1083,9 @@ function bindSheetEvents(
     renderOnlyActiveTab,
   }
 ) {
+  const shouldRevertLocalized = (res) => !res.ok && !res.conflict && !res.stale && !res.notFound;
+  const shouldSyncResourceBar = (res) => res.ok || (!res.conflict && !res.stale && !res.notFound);
+
   // Contador clicável de 3 rodadas para Morrendo (PV=0) e Enlouquecendo (SAN=0)
   root.querySelector('.bars-stack')?.addEventListener('click', (e) => {
     const btn = e.target.closest?.('[data-critical-turns]');
@@ -1108,7 +1125,7 @@ function bindSheetEvents(
         const res = await saveAgentPatchDetailed({ nome: value }, false);
         if (res.ok) {
           updateNameDom();
-        } else if (!res.conflict) {
+        } else if (shouldRevertLocalized(res)) {
           el.value = getLatestState().agente.nome || '';
         }
       } else if (field === 'origem') {
@@ -1136,12 +1153,12 @@ function bindSheetEvents(
           updateResourceBarDom('san');
           updateResourceBarDom('pe');
           updateDefenseAndReactionsDom();
-        } else if (!res.conflict) {
+        } else if (shouldRevertLocalized(res)) {
           el.value = getLatestState().agente.origem || '';
         }
       } else {
         const res = await saveAgentPatchDetailed({ [field]: value }, false);
-        if (!res.ok && !res.conflict) {
+        if (shouldRevertLocalized(res)) {
           el.value = getLatestState().agente[field] || '';
         }
       }
@@ -1159,7 +1176,7 @@ function bindSheetEvents(
     );
     if (res.ok) {
       updateDefenseAndReactionsDom();
-    } else if (!res.conflict) {
+    } else if (shouldRevertLocalized(res)) {
       e.target.value = String(getLatestState().combate.equipTotal);
     }
   });
@@ -1172,7 +1189,7 @@ function bindSheetEvents(
       const res = await saveAgentPatchDetailed({ [field]: nextVal }, false);
       if (res.ok) {
         updateDefenseAndReactionsDom();
-      } else if (!res.conflict) {
+      } else if (shouldRevertLocalized(res)) {
         el.value = String(Number(getLatestState().agente[field]) || 0);
       }
     });
@@ -1202,8 +1219,9 @@ function bindSheetEvents(
         const current = Number(latestAgente[field] ?? latestMax[`${key}Max`]);
         return { [field]: Math.max(0, current + delta) };
       }, false);
-      if (res.ok || !res.conflict) {
+      if (shouldSyncResourceBar(res)) {
         updateResourceBarDom(key);
+        if (key === 'pv') updateDefenseAndReactionsDom();
       }
     });
   });
@@ -1214,7 +1232,7 @@ function bindSheetEvents(
       const key = input.dataset.resInput;
       const nextVal = Math.max(0, Number(input.value) || 0);
       const res = await saveAgentPatchDetailed({ [`${key}_atual`]: nextVal }, false);
-      if (res.ok || !res.conflict) {
+      if (shouldSyncResourceBar(res)) {
         updateResourceBarDom(key);
         if (key === 'pv') updateDefenseAndReactionsDom();
       }
@@ -1234,7 +1252,7 @@ function bindSheetEvents(
         const nextExtra = Math.max(-999, Math.min(9999, desiredMax - autoMax));
         return { [`${key}_max_extra`]: nextExtra };
       }, false);
-      if (res.ok || !res.conflict) {
+      if (shouldSyncResourceBar(res)) {
         updateResourceBarDom(key);
         if (key === 'pv') updateDefenseAndReactionsDom();
       }
@@ -1253,7 +1271,7 @@ function bindSheetEvents(
         const nextExtra = Math.max(-999, Math.min(9999, desiredMax - autoMax));
         return { [`${key}_max_extra`]: nextExtra };
       }, false);
-      if (res.ok || !res.conflict) {
+      if (shouldSyncResourceBar(res)) {
         updateResourceBarDom(key);
         if (key === 'pv') updateDefenseAndReactionsDom();
       }
@@ -1441,7 +1459,7 @@ function bindSheetEvents(
       }, false);
       if (res.ok) {
         updateSkillRowDom(pid);
-      } else if (!res.conflict) {
+      } else if (shouldRevertLocalized(res)) {
         const meta = PERICIAS_LIST.find((p) => p.id === pid);
         sel.value = getLatestState().agente.pericias?.[pid]?.atributo || meta?.atributo || 'int';
       }
@@ -1460,7 +1478,7 @@ function bindSheetEvents(
       }, false);
       if (res.ok) {
         updateSkillRowDom(pid);
-      } else if (!res.conflict) {
+      } else if (shouldRevertLocalized(res)) {
         sel.value = String(Number(getLatestState().agente.pericias?.[pid]?.treino) || 0);
       }
     });
@@ -1478,7 +1496,7 @@ function bindSheetEvents(
       }, false);
       if (res.ok) {
         updateSkillRowDom(pid);
-      } else if (!res.conflict) {
+      } else if (shouldRevertLocalized(res)) {
         inp.value = String(Number(getLatestState().agente.pericias?.[pid]?.outros) || 0);
       }
     });

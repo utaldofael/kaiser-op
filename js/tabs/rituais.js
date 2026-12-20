@@ -254,42 +254,58 @@ export function renderRituaisTab(container, ctx) {
       });
 
       card.querySelector('[data-apply-medo-cost]')?.addEventListener('click', async () => {
-        const latest = typeof getLatestState === 'function' ? getLatestState() : { agente, max: null };
-        const ag = latest.agente || agente;
         const mode = selectedModeByRitId.get(rit.id) || 'base';
         const costPe = getRitualModePeCost(rit, mode);
         const { sanAtualLoss, sanPermanenteLoss } = calcCustoInvocandoMedo(costPe, mode);
+        let applied = null;
 
-        const currentSanMax = toSafeNumber(latest.max?.sanMax, 0, { min: 0, integer: true });
-        const sanAutoMax = Number(latest.max?.sanAutoMax);
-        const nextSanMax = Math.max(0, currentSanMax - sanPermanenteLoss);
-        const nextSanMaxExtra = Number.isFinite(sanAutoMax)
-          ? Math.max(-999, Math.min(9999, nextSanMax - sanAutoMax))
-          : (Number(ag.san_max_extra) || 0) - sanPermanenteLoss;
+        const buildPatch = (latest) => {
+          const ag = latest.agente || agente;
+          const currentSanMax = toSafeNumber(latest.max?.sanMax, 0, { min: 0, integer: true });
+          const sanAutoMax = Number(latest.max?.sanAutoMax);
+          const nextSanMax = Math.max(0, currentSanMax - sanPermanenteLoss);
+          const nextSanMaxExtra = Number.isFinite(sanAutoMax)
+            ? Math.max(-999, Math.min(9999, nextSanMax - sanAutoMax))
+            : (Number(ag.san_max_extra) || 0) - sanPermanenteLoss;
 
-        const currentSanAtual = toSafeNumber(ag.san_atual, currentSanMax, { min: 0, integer: true });
-        const nextSanAtual = Math.max(0, Math.min(nextSanMax, currentSanAtual - sanAtualLoss));
+          const currentSanAtual = toSafeNumber(ag.san_atual, currentSanMax, { min: 0, integer: true });
+          const nextSanAtual = Math.max(0, Math.min(nextSanMax, currentSanAtual - sanAtualLoss));
 
-        const patch = {
-          san_max_extra: nextSanMaxExtra,
-          san_atual: nextSanAtual,
+          applied = { nextSanAtual, nextSanMax };
+          return {
+            san_max_extra: nextSanMaxExtra,
+            san_atual: nextSanAtual,
+          };
         };
 
         if (typeof saveAgentPatch === 'function') {
-          const ok = await saveAgentPatch(patch, false);
-          if (!ok) return;
+          const ok = await saveAgentPatch(buildPatch, false);
+          if (!ok || !applied) return;
           if (typeof updateResourceBarDom === 'function') {
             updateResourceBarDom('san');
           }
         } else {
-          await repository.updateAgente(ag.id, patch);
-          await refresh();
+          const latest = typeof getLatestState === 'function' ? getLatestState() : { agente, max: null };
+          const ag = latest.agente || agente;
+          const patch = buildPatch(latest);
+          if (!patch || !applied) return;
+          try {
+            const updated = await repository.updateAgente(ag.id, patch);
+            if (!updated) {
+              showErrorToast('Esta ficha não foi encontrada ou foi excluída.', 'Ficha Não Encontrada');
+              return;
+            }
+            await refresh();
+          } catch (err) {
+            showErrorToast(err.message || 'Não foi possível aplicar o custo de Invocando o Medo.', 'Erro ao Salvar');
+            return;
+          }
         }
 
         const modeLabel = mode === 'discente' ? ' (Discente)' : mode === 'verdadeiro' ? ' (Verdadeiro)' : '';
         showNoticeToast(
           `Invocando o Medo — ${rit.nome}${modeLabel}`,
-          `−${sanAtualLoss} SAN atual e −${sanPermanenteLoss} SAN perm. · Sanidade: ${nextSanAtual} / ${nextSanMax}`
+          `−${sanAtualLoss} SAN atual e −${sanPermanenteLoss} SAN perm. · Sanidade: ${applied.nextSanAtual} / ${applied.nextSanMax}`
         );
       });
 
@@ -319,22 +335,34 @@ export function renderRituaisTab(container, ctx) {
               dt: dtPara,
               costPe,
               onApplySan: async (sanLoss, isSevere) => {
-                const curState = typeof getLatestState === 'function' ? getLatestState() : { agente: ag, max: null };
-                const curAg = curState.agente || ag;
-                const sanMax = curState.max?.sanMax ?? Math.max(1, Number(curAg.san_atual) || 1);
-                const sanAtual = toSafeNumber(curAg.san_atual, sanMax, { min: 0, integer: true });
-                const novoSan = Math.max(0, sanAtual - sanLoss);
-                const patch = { san_atual: novoSan };
-                if (isSevere) {
-                  patch.san_max_extra = (Number(curAg.san_max_extra) || 0) - 1;
-                }
+                const buildPatch = (curState) => {
+                  const curAg = curState.agente || ag;
+                  const sanMax = curState.max?.sanMax ?? Math.max(1, Number(curAg.san_atual) || 1);
+                  const sanAtual = toSafeNumber(curAg.san_atual, sanMax, { min: 0, integer: true });
+                  const novoSan = Math.max(0, sanAtual - sanLoss);
+                  const patch = { san_atual: novoSan };
+                  if (isSevere) {
+                    patch.san_max_extra = (Number(curAg.san_max_extra) || 0) - 1;
+                  }
+                  return patch;
+                };
+
                 if (typeof saveAgentPatch === 'function') {
-                  await saveAgentPatch(patch, isSevere);
+                  const ok = await saveAgentPatch(buildPatch, isSevere);
+                  if (!ok) {
+                    throw new Error('Não foi possível aplicar a perda de sanidade.');
+                  }
                   if (!isSevere && typeof updateResourceBarDom === 'function') {
                     updateResourceBarDom('san');
                   }
                 } else {
-                  await repository.updateAgente(curAg.id, patch);
+                  const curState = typeof getLatestState === 'function' ? getLatestState() : { agente: ag, max: null };
+                  const curAg = curState.agente || ag;
+                  const updated = await repository.updateAgente(curAg.id, buildPatch(curState));
+                  if (!updated) {
+                    showErrorToast('Esta ficha não foi encontrada ou foi excluída.', 'Ficha Não Encontrada');
+                    throw new Error('Ficha não encontrada.');
+                  }
                   await refresh();
                 }
               },
@@ -344,39 +372,71 @@ export function renderRituaisTab(container, ctx) {
       });
 
       card.querySelector('[data-spend-rit-pe]')?.addEventListener('click', async () => {
-        const latest = typeof getLatestState === 'function' ? getLatestState() : { agente, max: null, combate: null };
-        const ag = latest.agente || agente;
         const mode = selectedModeByRitId.get(rit.id) || 'base';
         const costPe = getRitualModePeCost(rit, mode);
-        const peMax = latest.max?.peMax ?? Math.max(1, Number(ag.pe_atual) || 1);
-        const peAtual = toSafeNumber(ag.pe_atual, peMax, { min: 0, integer: true });
-        const peTurnoBase = calcPePorTurno(ag.nex);
-        const peTurnoMax =
-          peTurnoBase +
-          (latest.combate?.passivos?.peTurnoExtra || 0) +
-          (latest.combate?.passivos?.peTurnoRituaisExtra || 0);
+        let insufficient = null;
+        let applied = null;
 
-        if (peAtual < costPe) {
-          showErrorToast(
-            `PE insuficiente (${peAtual} atual para gastar ${costPe} PE).`,
-            'Esforço Insuficiente'
-          );
-          return;
-        }
+        const buildPatch = (latest) => {
+          const ag = latest.agente || agente;
+          const peMax = latest.max?.peMax ?? Math.max(1, Number(ag.pe_atual) || 1);
+          const peAtual = toSafeNumber(ag.pe_atual, peMax, { min: 0, integer: true });
+          const peTurnoBase = calcPePorTurno(ag.nex);
+          const peTurnoMax =
+            peTurnoBase +
+            (latest.combate?.passivos?.peTurnoExtra || 0) +
+            (latest.combate?.passivos?.peTurnoRituaisExtra || 0);
 
-        const novoPe = Math.max(0, peAtual - costPe);
+          if (peAtual < costPe) {
+            insufficient = { peAtual, cost: costPe };
+            return null;
+          }
+
+          const novoPe = Math.max(0, peAtual - costPe);
+          applied = { novoPe, peMax, peTurnoMax };
+          return { pe_atual: novoPe };
+        };
+
         if (typeof saveAgentPatch === 'function') {
-          await saveAgentPatch({ pe_atual: novoPe }, false);
+          const ok = await saveAgentPatch(buildPatch, false);
+          if (insufficient) {
+            showErrorToast(
+              `PE insuficiente (${insufficient.peAtual} atual para gastar ${insufficient.cost} PE).`,
+              'Esforço Insuficiente'
+            );
+            return;
+          }
+          if (!ok || !applied) return;
           if (typeof updateResourceBarDom === 'function') updateResourceBarDom('pe');
         } else {
-          await repository.updateAgente(ag.id, { pe_atual: novoPe });
-          await refresh();
+          const latest = typeof getLatestState === 'function' ? getLatestState() : { agente, max: null, combate: null };
+          const ag = latest.agente || agente;
+          const patch = buildPatch(latest);
+          if (insufficient) {
+            showErrorToast(
+              `PE insuficiente (${insufficient.peAtual} atual para gastar ${insufficient.cost} PE).`,
+              'Esforço Insuficiente'
+            );
+            return;
+          }
+          if (!patch || !applied) return;
+          try {
+            const updated = await repository.updateAgente(ag.id, patch);
+            if (!updated) {
+              showErrorToast('Esta ficha não foi encontrada ou foi excluída.', 'Ficha Não Encontrada');
+              return;
+            }
+            await refresh();
+          } catch (err) {
+            showErrorToast(err.message || 'Não foi possível gastar PE.', 'Erro ao Salvar');
+            return;
+          }
         }
 
-        const warnTurno = costPe > peTurnoMax ? ` (⚠ acima do limite de ${peTurnoMax} PE/turno)` : '';
+        const warnTurno = costPe > applied.peTurnoMax ? ` (⚠ acima do limite de ${applied.peTurnoMax} PE/turno)` : '';
         showNoticeToast(
           `-${costPe} PE gastos (${rit.nome})`,
-          `Esforço atual: ${novoPe} / ${peMax}${warnTurno}`
+          `Esforço atual: ${applied.novoPe} / ${applied.peMax}${warnTurno}`
         );
       });
 
