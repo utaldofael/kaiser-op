@@ -503,7 +503,7 @@
 
       openAccountModal({ authController: ctrl });
       await wait(20);
-      document.getElementById('auth-email').value = USER_A.email;
+      document.getElementById('auth-nickname').value = 'arthur_cervero';
       document.getElementById('auth-password').value = 'Password123';
       document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await wait(40);

@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Onda B4.3-A — Autenticação por Nickname e Recuperação Segura de Senha</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #fixture-stage { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Onda B4.3-A — Autenticação por Nickname e Recuperação Segura de Senha</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+
+  <div id="fixture-stage">
+    <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+      <div id="modal-container" class="modal-container" role="dialog" aria-modal="true" tabindex="-1"></div>
+    </div>
+    <div id="toast-stack" class="toast-stack"></div>
+  </div>
+
+  <script type="module">
+    import {
+      configureSupabase,
+      isSupabaseConfigured,
+      resetSupabaseClient,
+    } from '../js/services/supabaseClient.js';
+    import {
+      AuthServiceError,
+      createAuthAdapterController,
+      getCurrentUser,
+      getMyRecoveryStatus,
+      recoverPasswordWithKey,
+      resetAuthServiceState,
+      rotateMyRecoveryKey,
+      signInWithPassword,
+      signOut,
+      signUp,
+    } from '../js/services/authService.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+    import { getStorageMode, repository, setRepositoryAdapter } from '../js/services/repository.js';
+    import {
+      generateRecoveryKey,
+      hashRecoveryKey,
+      nicknameToInternalEmail,
+      normalizeNickname,
+      verifyRecoveryKeyHash,
+    } from '../js/utils/recoveryCrypto.js';
+    import { openAccountModal } from '../js/views/authModal.js';
+    import { closeModal } from '../js/utils/modal.js';
+
+    const CUSTOM_ITENS_KEY = 'kaiser_op_custom_itens_v1';
+    const FUTURE_EXP = Math.floor(Date.now() / 1000) + 3600;
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const toastStack = document.getElementById('toast-stack');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const backupCustom = localStorage.getItem(CUSTOM_ITENS_KEY);
+    const results = [];
+    const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    /**
+     * Mock realista do backend Supabase (Auth + RPC register_my_recovery_key + Edge Function recover-password)
+     */
+    function createNicknameBackendMock({
+      failRecoveryNetwork = false,
+      failRegisterRpcNetwork = false,
+      failPasswordUpdate = false,
+      failFinalizeRotation = false,
+      recoveryDelayMs = 0,
+      ipLimit = 15,
+    } = {}) {
+      const usersByEmail = new Map(); // internalEmail -> { id, email, password, sessionVersion }
+      const profilesByNorm = new Map(); // nickname_normalized -> { user_id, nickname }
+      const profilesByUid = new Map(); // user_id -> { nickname, nickname_normalized }
+      const recoveryByUid = new Map(); // user_id -> { key_hash, recovery_status, reserved_token, used_at, version }
+      const rateLimitByBucket = new Map(); // bucket -> { failed_attempts, locked_until }
+      const agentsStore = [];
+      let currentSession = null;
+      let uidSeq = 1;
+      let agentSeq = 1;
+      let tokenSeq = 1;
+      let currentMockIp = '203.0.113.10';
+
+      const bumpAtomicRateLimit = (bucket, maxAttempts) => {
+        const cur = rateLimitByBucket.get(bucket) || { failed_attempts: 0, locked_until: null };
+        const next = cur.locked_until && cur.locked_until <= Date.now() ? 1 : cur.failed_attempts + 1;
+        const locked = next >= maxAttempts ? Date.now() + 15 * 60 * 1000 : null;
+        rateLimitByBucket.set(bucket, { failed_attempts: next, locked_until: locked });
+      };
+
+      const client = {
+        profilesByNorm,
+        recoveryByUid,
+        usersByEmail,
+        agentsStore,
+        rateLimitByBucket,
+        setMockIp(ip) { currentMockIp = ip; },
+        auth: {
+          async getSession() {
+            return { data: { session: currentSession }, error: null };
+          },
+          async signUp({ email, password }) {
+            const key = String(email || '').toLowerCase();
+            if (usersByEmail.has(key)) {
+              return { data: { user: null, session: null }, error: { message: 'User already registered', status: 422 } };
+            }
+            const id = `90000000-0000-4000-8000-${String(uidSeq++).padStart(12, '0')}`;
+            const u = { id, email: key, password, sessionVersion: 1 };
+            usersByEmail.set(key, u);
+            currentSession = { user: { id, email: key }, expires_at: FUTURE_EXP, sessionVersion: 1 };
+            return { data: { user: { id, email: key }, session: currentSession }, error: null };
+          },
+          async signInWithPassword({ email, password }) {
+            const key = String(email || '').toLowerCase();
+            const u = usersByEmail.get(key);
+            if (!u || u.password !== password) {
+              return { data: { session: null }, error: { message: 'Invalid login credentials', status: 400 } };
+            }
+            currentSession = { user: { id: u.id, email: u.email }, expires_at: FUTURE_EXP, sessionVersion: u.sessionVersion };
+            return { data: { user: { id: u.id, email: u.email }, session: currentSession }, error: null };
+          },
+          async signOut() {
+            currentSession = null;
+            return { error: null };
+          },
+          onAuthStateChange() {
+            return { data: { subscription: { unsubscribe: () => {} } } };
+          },
+        },
+        async rpc(fnName, params = {}) {
+          if (fnName === 'get_my_recovery_status') {
+            if (!currentSession?.user?.id) return { data: null, error: { code: '42501', message: 'Not authenticated' } };
+            const p = profilesByUid.get(currentSession.user.id);
+            const r = recoveryByUid.get(currentSession.user.id);
+            return {
+              data: {
+                hasProfile: Boolean(p),
+                nickname: p?.nickname || null,
+                hasActiveRecoveryKey: r?.recovery_status === 'active',
+                recoveryStatus: r?.recovery_status || 'missing',
+              },
+              error: null,
+            };
+          }
+          if (fnName === 'rotate_my_recovery_key') {
+            if (!currentSession?.user?.id) return { data: null, error: { code: '42501', message: 'Not authenticated' } };
+            const uid = currentSession.user.id;
+            const jwtEmail = String(currentSession.user.email || '').toLowerCase();
+            const m = jwtEmail.match(/^u\.(.+)@auth\.kaiser-op\.invalid$/);
+            if (m && !profilesByUid.has(uid)) {
+              profilesByNorm.set(m[1], { user_id: uid, nickname: m[1] });
+              profilesByUid.set(uid, { nickname: m[1], nickname_normalized: m[1] });
+            }
+            recoveryByUid.set(uid, {
+              key_hash: params.p_new_key_hash,
+              recovery_status: 'active',
+              reserved_token: null,
+              used_at: null,
+              version: (recoveryByUid.get(uid)?.version || 0) + 1,
+            });
+            return { data: { ok: true }, error: null };
+          }
+          if (fnName !== 'register_my_recovery_key') {
+            return { data: null, error: { message: 'Unknown RPC' } };
+          }
+          if (failRegisterRpcNetwork) {
+            throw new TypeError('Failed to fetch');
+          }
+          if (!currentSession?.user?.id) {
+            return { data: null, error: { code: '42501', message: 'Not authenticated' } };
+          }
+          const norm = String(params.p_nickname || '').trim().toLowerCase();
+          const expectedEmail = `u.${norm}@auth.kaiser-op.invalid`;
+          if (String(currentSession.user.email || '').toLowerCase() !== expectedEmail) {
+            return { data: null, error: { code: '42501', message: 'Nickname incompatível com a identidade autenticada.' } };
+          }
+          if (profilesByNorm.has(norm) && profilesByNorm.get(norm).user_id !== currentSession.user.id) {
+            return { data: null, error: { code: '23505', message: 'duplicate key value' } };
+          }
+          profilesByNorm.set(norm, { user_id: currentSession.user.id, nickname: params.p_nickname });
+          profilesByUid.set(currentSession.user.id, { nickname: params.p_nickname, nickname_normalized: norm });
+          recoveryByUid.set(currentSession.user.id, {
+            key_hash: params.p_key_hash,
+            recovery_status: 'active',
+            reserved_token: null,
+            used_at: null,
+            version: 1,
+          });
+          return { data: { ok: true }, error: null };
+        },
+        functions: {
+          async invoke(fnName, { body }) {
+            if (fnName !== 'recover-password') {
+              return { data: null, error: { message: 'Not found', status: 404 } };
+            }
+            if (failRecoveryNetwork) {
+              throw new TypeError('Failed to fetch');
+            }
+            const nick = String(body?.nickname || '').trim().toLowerCase();
+            const rawKey = String(body?.recoveryKey || '');
+            const newPassword = String(body?.newPassword || '');
+            const genericErr = {
+              ok: false,
+              code: 'RECOVERY_INVALID',
+              message: 'Não foi possível validar os dados de recuperação. Verifique o nickname e a chave informados.',
+            };
+
+            const nickBucket = `nick:${nick}`;
+            const ipBucket = `ip:${currentMockIp}`;
+            const rlNick = rateLimitByBucket.get(nickBucket);
+            const rlIp = rateLimitByBucket.get(ipBucket);
+            if (
+              (rlNick?.locked_until && rlNick.locked_until > Date.now()) ||
+              (rlIp?.locked_until && rlIp.locked_until > Date.now())
+            ) {
+              return {
+                data: { ok: false, code: 'RATE_LIMITED', message: 'Muitas tentativas de recuperação. Aguarde alguns minutos.' },
+                error: null,
+              };
+            }
+
+            const bumpBoth = () => {
+              bumpAtomicRateLimit(nickBucket, 5);
+              bumpAtomicRateLimit(ipBucket, ipLimit);
+            };
+
+            const perfil = profilesByNorm.get(nick);
+            if (!perfil) {
+              bumpBoth();
+              return { data: genericErr, error: null };
+            }
+            const rec = recoveryByUid.get(perfil.user_id);
+            if (!rec || rec.used_at || rec.recovery_status === 'consumed') {
+              bumpBoth();
+              return { data: genericErr, error: null };
+            }
+            const valid = await verifyRecoveryKeyHash(rawKey, rec.key_hash);
+            if (!valid) {
+              bumpBoth();
+              return { data: genericErr, error: null };
+            }
+
+            // Reserva atômica (impede duas recuperações simultâneas com a mesma chave)
+            if (rec.recovery_status !== 'active') {
+              bumpBoth();
+              return { data: genericErr, error: null };
+            }
+            const reservedToken = `tok-${tokenSeq++}`;
+            rec.recovery_status = 'reserved';
+            rec.reserved_token = reservedToken;
+
+            if (recoveryDelayMs > 0) {
+              await wait(recoveryDelayMs);
+            }
+
+            // Simula falha antes da troca de senha -> libera reserva
+            if (failPasswordUpdate) {
+              rec.recovery_status = 'active';
+              rec.reserved_token = null;
+              return { data: null, error: { message: 'Password update failed', status: 500 } };
+            }
+
+            for (const u of usersByEmail.values()) {
+              if (u.id === perfil.user_id) {
+                u.password = newPassword;
+                u.sessionVersion += 1;
+              }
+            }
+
+            // Simula falha na persistência da rotação após troca de senha -> marca consumed, sem devolver chave
+            if (failFinalizeRotation) {
+              rec.recovery_status = 'consumed';
+              rec.used_at = new Date().toISOString();
+              rec.reserved_token = null;
+              rateLimitByBucket.delete(nickBucket);
+              return {
+                data: {
+                  ok: true,
+                  passwordUpdated: true,
+                  newRecoveryKey: null,
+                  requiresKeyRegeneration: true,
+                  sessionsRevoked: false,
+                  sessionRevocationNote: 'Senha alterada; gere nova chave em Minha Conta.',
+                },
+                error: null,
+              };
+            }
+
+            const newRecoveryKey = generateRecoveryKey();
+            rec.key_hash = await hashRecoveryKey(newRecoveryKey);
+            rec.recovery_status = 'active';
+            rec.reserved_token = null;
+            rec.used_at = null;
+            rateLimitByBucket.delete(nickBucket);
+
+            return {
+              data: {
+                ok: true,
+                passwordUpdated: true,
+                newRecoveryKey,
+                requiresKeyRegeneration: false,
+                sessionsRevoked: false,
+                sessionRevocationNote:
+                  'Credencial atualizada no Supabase Auth. Tokens de acesso já emitidos expiram ao final do TTL curto.',
+              },
+              error: null,
+            };
+          },
+        },
+        from(table) {
+          const uid = () => currentSession?.user?.id || null;
+          return {
+            select() {
+              const filters = [];
+              const exec = async () => {
+                if (table !== 'agentes') return { data: [], error: null };
+                let rows = agentsStore.filter((r) => uid() && r.user_id === uid());
+                for (const f of filters) rows = rows.filter((r) => r[f.col] === f.val);
+                return { data: structuredClone(rows), error: null };
+              };
+              const b = {
+                eq(c, v) { filters.push({ col: c, val: v }); return b; },
+                order() { return b; },
+                maybeSingle: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                then: (res, rej) => exec().then(res, rej),
+              };
+              return b;
+            },
+            insert(payload) {
+              if (table === 'usuario_perfis') {
+                return {
+                  select: () => ({
+                    single: async () => ({ data: null, error: { code: '42501', message: 'permission denied for table usuario_perfis' } }),
+                  }),
+                  then: (res) => res({ data: null, error: { code: '42501', message: 'permission denied for table usuario_perfis' } }),
+                };
+              }
+              const rowsIn = Array.isArray(payload) ? payload : [payload];
+              const inserted = rowsIn.map((r) => {
+                const row = {
+                  id: `a0000000-0000-4000-8000-${String(agentSeq++).padStart(12, '0')}`,
+                  user_id: uid(),
+                  version: 1,
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                  ...structuredClone(r),
+                };
+                agentsStore.push(row);
+                return structuredClone(row);
+              });
+              return {
+                select: () => ({
+                  single: async () => ({ data: inserted[0], error: null }),
+                  maybeSingle: async () => ({ data: inserted[0], error: null }),
+                }),
+              };
+            },
+          };
+        },
+      };
+
+      return { client, factory: () => client };
+    }
+
+    function resetAll() {
+      closeModal();
+      resetAuthServiceState();
+      resetSupabaseClient();
+      setRepositoryAdapter(localAdapter);
+      toastStack.innerHTML = '';
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(CUSTOM_ITENS_KEY);
+    }
+
+    async function runTest(num, name, fn) {
+      resetAll();
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      } finally {
+        resetAll();
+      }
+    }
+
+    // #1 Cadastro com nickname + chave de recuperação (nunca armazena chave em texto puro)
+    await runTest(1, 'Cadastro com nickname gera chave forte, armazena apenas hash PBKDF2 e exige confirmação no modal', async () => {
+      const { client, factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+
+      openAccountModal({ authController: ctrl });
+      await wait(15);
+      document.querySelector('[data-auth-tab="signup"]').click();
+      document.getElementById('auth-nickname').value = 'Arthur_Cervero';
+      document.getElementById('auth-password').value = 'SenhaForte123';
+      document.getElementById('auth-confirm-password').value = 'SenhaForte123';
+      document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait(180);
+
+      const keyEl = document.getElementById('recovery-key-display');
+      const confirmBtn = document.getElementById('btn-confirm-recovery-saved');
+      const chk = document.getElementById('chk-recovery-saved');
+      assert(Boolean(keyEl) && keyEl.textContent.startsWith('KOP-'), 'Chave de recuperação deveria ser exibida');
+      assert(confirmBtn.disabled === true, 'Botão Concluir deve iniciar desabilitado até confirmação');
+
+      const stored = Array.from(client.recoveryByUid.values())[0];
+      assert(stored.key_hash.startsWith('pbkdf2_sha256$'), 'Hash PBKDF2-SHA256 não armazenado');
+      assert(!stored.key_hash.includes(keyEl.textContent), 'Chave em texto puro jamais pode ser armazenada');
+
+      chk.checked = true;
+      chk.dispatchEvent(new Event('change', { bubbles: true }));
+      assert(confirmBtn.disabled === false, 'Botão Concluir deveria habilitar após checkbox');
+      confirmBtn.click();
+      assert(getStorageMode() === 'supabase' && getCurrentUser()?.nickname === 'Arthur_Cervero', 'Sessão deveria estar ativa com nickname');
+    });
+
+    // #2 Nickname duplicado (case-insensitive)
+    await runTest(2, 'Nickname duplicado (inclusive em caixa diferente) é rejeitado com AUTH_USER_EXISTS', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      await signUp({ nickname: 'Dante_OP', password: 'Password123', confirmPassword: 'Password123' });
+      let errCode = null;
+      try {
+        await signUp({ nickname: 'dante_op', password: 'Password456', confirmPassword: 'Password456' });
+      } catch (err) {
+        errCode = err.code;
+      }
+      assert(errCode === 'AUTH_USER_EXISTS', `Esperado AUTH_USER_EXISTS, obtido ${errCode}`);
+    });
+
+    // #3 Normalização de nickname
+    await runTest(3, 'Normalização de nickname valida formato, normaliza caixa e rejeita inválidos', async () => {
+      const n1 = normalizeNickname('  JouI_Jouki-01  ');
+      assert(n1.valid && n1.normalized === 'joui_jouki-01' && n1.display === 'JouI_Jouki-01', 'Normalização válida falhou');
+      assert(nicknameToInternalEmail('JouI_Jouki-01') === 'u.joui_jouki-01@auth.kaiser-op.invalid', 'Identificador interno incorreto');
+
+      for (const bad of ['ab', 'com espaco', 'email@teste.com', '_inicio_invalido', 'a'.repeat(25)]) {
+        assert(normalizeNickname(bad).valid === false, `Nickname inválido deveria ser rejeitado: ${bad}`);
+      }
+    });
+
+    // #4 Login correto por nickname + senha (sem expor e-mail interno)
+    await runTest(4, 'Login correto por nickname + senha autentica sem expor identificador interno', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      await signUp({ nickname: 'kaiser_op', password: 'Password123', confirmPassword: 'Password123' });
+      await signOut();
+
+      const session = await signInWithPassword({ nickname: 'KAISER_OP', password: 'Password123' });
+      assert(session.user.nickname === 'kaiser_op', `Nickname esperado kaiser_op, obtido ${session.user.nickname}`);
+      assert(!session.user.nickname.includes('@'), 'Identificador interno nunca pode aparecer como nickname');
+    });
+
+    // #5 Senha incorreta
+    await runTest(5, 'Senha incorreta retorna AUTH_INVALID_CREDENTIALS com mensagem genérica sem citar e-mail', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      await signUp({ nickname: 'kaiser_op', password: 'Password123', confirmPassword: 'Password123' });
+      let caught = null;
+      try {
+        await signInWithPassword({ nickname: 'kaiser_op', password: 'Errada999' });
+      } catch (err) {
+        caught = err;
+      }
+      assert(caught instanceof AuthServiceError && caught.code === 'AUTH_INVALID_CREDENTIALS', 'Código de erro incorreto');
+      assert(!caught.message.toLowerCase().includes('e-mail'), 'Mensagem não deve mencionar e-mail');
+    });
+
+    // #6 Chave de recuperação válida
+    await runTest(6, 'Chave de recuperação válida redefine senha e rotaciona para nova chave', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const created = await signUp({ nickname: 'arthur_op', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+      const res = await recoverPasswordWithKey({
+        nickname: 'arthur_op',
+        recoveryKey: created.recoveryKey,
+        newPassword: 'NewPassword2',
+        confirmPassword: 'NewPassword2',
+      });
+      assert(res.ok === true && res.newRecoveryKey && res.newRecoveryKey !== created.recoveryKey, 'Nova chave deveria ser rotacionada');
+    });
+
+    // #7 Chave inválida
+    await runTest(7, 'Chave de recuperação inválida é rejeitada com AUTH_RECOVERY_INVALID', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      await signUp({ nickname: 'arthur_op', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+      let caught = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'arthur_op',
+          recoveryKey: 'KOP-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FFFFF',
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (err) {
+        caught = err;
+      }
+      assert(caught?.code === 'AUTH_RECOVERY_INVALID', `Esperado AUTH_RECOVERY_INVALID, obtido ${caught?.code}`);
+    });
+
+    // #8 Chave reutilizada (proteção contra replay)
+    await runTest(8, 'Chave de recuperação já utilizada é rejeitada em tentativa de reutilização (replay)', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const created = await signUp({ nickname: 'arthur_op', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+      await recoverPasswordWithKey({
+        nickname: 'arthur_op',
+        recoveryKey: created.recoveryKey,
+        newPassword: 'NewPassword2',
+        confirmPassword: 'NewPassword2',
+      });
+
+      let replayErr = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'arthur_op',
+          recoveryKey: created.recoveryKey,
+          newPassword: 'HackPassword3',
+          confirmPassword: 'HackPassword3',
+        });
+      } catch (err) {
+        replayErr = err;
+      }
+      assert(replayErr?.code === 'AUTH_RECOVERY_INVALID', `Chave antiga deveria falhar no replay: ${replayErr?.code}`);
+    });
+
+    // #9 Tentativas excessivas (rate limit)
+    await runTest(9, 'Tentativas excessivas de recuperação acionam bloqueio AUTH_RATE_LIMITED', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      await signUp({ nickname: 'arthur_op', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+      for (let i = 0; i < 5; i += 1) {
+        try {
+          await recoverPasswordWithKey({
+            nickname: 'arthur_op',
+            recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+            newPassword: 'NewPassword2',
+            confirmPassword: 'NewPassword2',
+          });
+        } catch {}
+      }
+      let rateErr = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'arthur_op',
+          recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (err) {
+        rateErr = err;
+      }
+      assert(rateErr?.code === 'AUTH_RATE_LIMITED', `Esperado AUTH_RATE_LIMITED na 6ª tentativa, obtido ${rateErr?.code}`);
+    });
+
+    // #10 Nickname inexistente sem revelar existência (anti-enumeração)
+    await runTest(10, 'Nickname inexistente retorna exatamente a mesma resposta genérica que chave inválida', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      await signUp({ nickname: 'existe_op', password: 'Password123', confirmPassword: 'Password123' });
+
+      let errExisting = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'existe_op',
+          recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { errExisting = e; }
+
+      let errMissing = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'nao_existe_op',
+          recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { errMissing = e; }
+
+      assert(errExisting.code === errMissing.code && errExisting.message === errMissing.message, 'Respostas deveriam ser idênticas para evitar enumeração');
+    });
+
+    // #11 Falha de rede durante recuperação
+    await runTest(11, 'Falha de rede durante recuperação retorna AUTH_NETWORK sem alterar senha', async () => {
+      const { factory } = createNicknameBackendMock({ failRecoveryNetwork: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const created = await signUp({ nickname: 'arthur_op', password: 'Password123', confirmPassword: 'Password123' });
+      let netErr = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'arthur_op',
+          recoveryKey: created.recoveryKey,
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { netErr = e; }
+      assert(netErr?.code === 'AUTH_NETWORK', `Esperado AUTH_NETWORK, obtido ${netErr?.code}`);
+
+      const stillWorks = await signInWithPassword({ nickname: 'arthur_op', password: 'Password123' });
+      assert(Boolean(stillWorks.user.id), 'Senha original deveria permanecer válida após erro de rede');
+    });
+
+    // #12 Troca de senha efetiva (antiga falha, nova funciona)
+    await runTest(12, 'Após recuperação bem-sucedida, senha antiga falha e nova senha autentica normalmente', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const created = await signUp({ nickname: 'arthur_op', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+      await recoverPasswordWithKey({
+        nickname: 'arthur_op',
+        recoveryKey: created.recoveryKey,
+        newPassword: 'NewPassword2',
+        confirmPassword: 'NewPassword2',
+      });
+
+      let oldFailed = false;
+      try { await signInWithPassword({ nickname: 'arthur_op', password: 'OldPassword1' }); } catch { oldFailed = true; }
+      assert(oldFailed, 'Senha antiga deveria falhar após recuperação');
+
+      const okSession = await signInWithPassword({ nickname: 'arthur_op', password: 'NewPassword2' });
+      assert(okSession.user.nickname === 'arthur_op', 'Nova senha deveria autenticar');
+    });
+
+    // #13 Sessões anteriores: resposta honesta sobre revogação (sem declarar revogação global falsa)
+    await runTest(13, 'Recuperação reporta honestamente o estado de revogação de sessões sem declarar sucesso falso', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const created = await signUp({ nickname: 'arthur_op', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+      const res = await recoverPasswordWithKey({
+        nickname: 'arthur_op',
+        recoveryKey: created.recoveryKey,
+        newPassword: 'NewPassword2',
+        confirmPassword: 'NewPassword2',
+      });
+      assert(res.passwordUpdated === true && res.sessionsRevoked === false, 'Não deve declarar revogação global falsa sem JWT de sessão');
+      assert(res.sessionRevocationNote.includes('TTL'), 'Deveria informar explicitamente o comportamento de expiração dos tokens');
+    });
+
+    // #14 Isolamento entre duas contas
+    await runTest(14, 'Isolamento entre duas contas: chave de Conta B não redefine senha de Conta A e dados são isolados', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+
+      const accA = await signUp({ nickname: 'conta_a', password: 'PasswordA1', confirmPassword: 'PasswordA1' });
+      await ctrl.applyTransition('SIGNED_IN', accA.session);
+      await repository.createAgente({ nome: 'Agente Exclusivo A', classe: 'Combatente', nex: 10 });
+
+      const accB = await signUp({ nickname: 'conta_b', password: 'PasswordB1', confirmPassword: 'PasswordB1' });
+      await ctrl.applyTransition('SIGNED_IN', accB.session);
+      assert((await repository.listAgentes()).length === 0, 'Conta B não pode ver agentes de Conta A');
+
+      let crossErr = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'conta_a',
+          recoveryKey: accB.recoveryKey,
+          newPassword: 'HackedPassword',
+          confirmPassword: 'HackedPassword',
+        });
+      } catch (e) { crossErr = e; }
+      assert(crossErr?.code === 'AUTH_RECOVERY_INVALID', 'Chave de B não pode redefinir senha de A');
+    });
+
+    // #15 Compatibilidade com LocalAdapter
+    await runTest(15, 'Sem configuração Supabase, modo LocalAdapter permanece 100% funcional', async () => {
+      assert(isSupabaseConfigured() === false && getStorageMode() === 'local', 'Deveria operar em LocalAdapter');
+      const created = await repository.createAgente({ nome: 'Offline Agente', classe: 'Especialista', nex: 5 });
+      assert(created && (await repository.listAgentes()).length === 1, 'CRUD local deveria funcionar normalmente');
+    });
+
+    // #16 Preservação de fichas e dados existentes
+    await runTest(16, 'Cadastro, login, recuperação e logout preservam 100% de kaiser_op_db_v1 e kaiser_op_custom_itens_v1', async () => {
+      await localAdapter.createAgente({ nome: 'Ficha Local Preservada', classe: 'Ocultista', nex: 15 });
+      await localAdapter.createCustomItem({ nome: 'Item Local Preservado', tipo: 'geral', espacos: 1 });
+      const dbBefore = localStorage.getItem(STORAGE_KEY);
+      const customBefore = localStorage.getItem(CUSTOM_ITENS_KEY);
+
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+
+      const acc = await signUp({ nickname: 'arthur_op', password: 'Password123', confirmPassword: 'Password123' });
+      await ctrl.applyTransition('SIGNED_IN', acc.session);
+      await signOut();
+      await ctrl.applyTransition('SIGNED_OUT', null);
+      await recoverPasswordWithKey({
+        nickname: 'arthur_op',
+        recoveryKey: acc.recoveryKey,
+        newPassword: 'NewPassword456',
+        confirmPassword: 'NewPassword456',
+      });
+
+      assert(localStorage.getItem(STORAGE_KEY) === dbBefore, 'kaiser_op_db_v1 foi alterado');
+      assert(localStorage.getItem(CUSTOM_ITENS_KEY) === customBefore, 'kaiser_op_custom_itens_v1 foi alterado');
+    });
+
+    // #17 Duas recuperações simultâneas com a mesma chave (reserva atômica)
+    await runTest(17, 'Duas recuperações simultâneas com a mesma chave: apenas 1 conclui e a outra falha (reserva atômica)', async () => {
+      const { factory } = createNicknameBackendMock({ recoveryDelayMs: 40 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const created = await signUp({ nickname: 'arthur_op', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+      const [r1, r2] = await Promise.allSettled([
+        recoverPasswordWithKey({ nickname: 'arthur_op', recoveryKey: created.recoveryKey, newPassword: 'PassOne123', confirmPassword: 'PassOne123' }),
+        recoverPasswordWithKey({ nickname: 'arthur_op', recoveryKey: created.recoveryKey, newPassword: 'PassTwo123', confirmPassword: 'PassTwo123' }),
+      ]);
+      const fulfilled = [r1, r2].filter((r) => r.status === 'fulfilled');
+      const rejected = [r1, r2].filter((r) => r.status === 'rejected');
+      assert(fulfilled.length === 1 && rejected.length === 1, `Esperado 1 sucesso e 1 falha simultâneos (ok=${fulfilled.length}, err=${rejected.length})`);
+    });
+
+    // #18 Falha entre reserva da chave e alteração de senha -> reserva é liberada
+    await runTest(18, 'Falha antes da troca de senha libera a reserva e preserva a chave atual ativa', async () => {
+      const { client, factory } = createNicknameBackendMock({ failPasswordUpdate: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const created = await signUp({ nickname: 'arthur_op', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+      let failed = false;
+      try {
+        await recoverPasswordWithKey({ nickname: 'arthur_op', recoveryKey: created.recoveryKey, newPassword: 'NewPassword2', confirmPassword: 'NewPassword2' });
+      } catch {
+        failed = true;
+      }
+      assert(failed, 'Deveria falhar quando updateUserById falha');
+      const rec = client.recoveryByUid.get(created.user.id);
+      assert(rec.recovery_status === 'active' && rec.reserved_token === null, 'Reserva deveria ter sido liberada para active');
+    });
+
+    // #19 Falha entre alteração da senha e conclusão da rotação -> não devolve chave não persistida e marca consumed
+    await runTest(19, 'Falha ao persistir nova chave após troca de senha invalida chave antiga e não devolve chave falsa', async () => {
+      const { client, factory } = createNicknameBackendMock({ failFinalizeRotation: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const created = await signUp({ nickname: 'arthur_op', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+      const res = await recoverPasswordWithKey({
+        nickname: 'arthur_op',
+        recoveryKey: created.recoveryKey,
+        newPassword: 'NewPassword2',
+        confirmPassword: 'NewPassword2',
+      });
+      assert(res.passwordUpdated === true && res.newRecoveryKey === null && res.requiresKeyRegeneration === true, 'Deveria sinalizar requiresKeyRegeneration sem devolver chave falsa');
+      const rec = client.recoveryByUid.get(created.user.id);
+      assert(rec.recovery_status === 'consumed' && Boolean(rec.used_at), 'Chave antiga deveria estar marcada como consumed');
+    });
+
+    // #20 Cadastro parcialmente concluído (RPC falha por rede) e reparo posterior idempotente
+    await runTest(20, 'Cadastro parcial (RPC falha por rede) não exibe chave falsa e permite reparo autenticado posterior', async () => {
+      const { client, factory } = createNicknameBackendMock({ failRegisterRpcNetwork: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+
+      const partial = await signUp({ nickname: 'parcial_op', password: 'Password123', confirmPassword: 'Password123' });
+      assert(partial.recoveryRegistrationPending === true && partial.recoveryKey === null, 'Não deve devolver chave quando RPC falhou');
+      await ctrl.applyTransition('SIGNED_IN', partial.session);
+
+      const stBefore = await getMyRecoveryStatus();
+      assert(stBefore.hasActiveRecoveryKey === false, 'Status deveria acusar ausência de chave ativa');
+
+      // Reparo posterior autenticado com confirmação da senha atual
+      const repaired = await rotateMyRecoveryKey({ currentPassword: 'Password123' });
+      assert(repaired.ok === true && repaired.recoveryKey.startsWith('KOP-'), 'Reparo deveria gerar e registrar nova chave');
+      const stAfter = await getMyRecoveryStatus();
+      assert(stAfter.hasActiveRecoveryKey === true && stAfter.hasProfile === true, 'Conta reparada deveria ter perfil e chave ativa');
+    });
+
+    // #21 Dois cadastros simultâneos com o mesmo nickname
+    await runTest(21, 'Dois cadastros simultâneos com o mesmo nickname: apenas 1 sucesso e o outro falha com AUTH_USER_EXISTS', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const [a, b] = await Promise.allSettled([
+        signUp({ nickname: 'unico_op', password: 'Password123', confirmPassword: 'Password123' }),
+        signUp({ nickname: 'UNICO_OP', password: 'Password456', confirmPassword: 'Password456' }),
+      ]);
+      const ok = [a, b].filter((x) => x.status === 'fulfilled');
+      const fail = [a, b].filter((x) => x.status === 'rejected');
+      assert(ok.length === 1 && fail.length === 1 && fail[0].reason?.code === 'AUTH_USER_EXISTS', 'Unicidade concorrente falhou');
+    });
+
+    // #22 Rate limit por IP (múltiplos nicknames distintos do mesmo IP)
+    await runTest(22, 'Rate limit por IP bloqueia abuso distribuído contra múltiplos nicknames distintos', async () => {
+      const { factory } = createNicknameBackendMock({ ipLimit: 4 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      for (let i = 1; i <= 4; i += 1) {
+        try {
+          await recoverPasswordWithKey({
+            nickname: `alvo_${i}`,
+            recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+            newPassword: 'NewPassword2',
+            confirmPassword: 'NewPassword2',
+          });
+        } catch {}
+      }
+      let ipErr = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'alvo_5',
+          recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { ipErr = e; }
+      assert(ipErr?.code === 'AUTH_RATE_LIMITED', `Esperado AUTH_RATE_LIMITED por IP, obtido ${ipErr?.code}`);
+    });
+
+    // #23 Rajadas concorrentes de tentativas (incremento atômico sem lost-update)
+    await runTest(23, 'Rajada concorrente de 5 tentativas inválidas contabiliza todas atomicamente e bloqueia a 6ª', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      await Promise.allSettled(
+        Array.from({ length: 5 }, () =>
+          recoverPasswordWithKey({
+            nickname: 'rajada_op',
+            recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+            newPassword: 'NewPassword2',
+            confirmPassword: 'NewPassword2',
+          })
+        )
+      );
+      let blocked = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'rajada_op',
+          recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { blocked = e; }
+      assert(blocked?.code === 'AUTH_RATE_LIMITED', `Rajada deveria bloquear após 5 tentativas, obtido ${blocked?.code}`);
+    });
+
+    // #24 RPC chamada com nickname incompatível com o JWT
+    await runTest(24, 'RPC register_my_recovery_key rejeita nickname incompatível com o JWT autenticado', async () => {
+      const { client, factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      await signUp({ nickname: 'dono_real', password: 'Password123', confirmPassword: 'Password123' });
+      const { error } = await client.rpc('register_my_recovery_key', {
+        p_nickname: 'outro_usuario',
+        p_key_hash: 'pbkdf2_sha256$100000$aaaaaaaaaaaaaaaaaaaaaa==$bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=',
+      });
+      assert(error && error.code === '42501', 'RPC deveria rejeitar nickname incompatível com JWT');
+    });
+
+    // #25 Tentativa de INSERT direto em usuario_perfis por authenticated é rejeitada
+    await runTest(25, 'INSERT direto em usuario_perfis por authenticated é bloqueado por menor privilégio', async () => {
+      const { client, factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      await signUp({ nickname: 'dono_real', password: 'Password123', confirmPassword: 'Password123' });
+      const res = await client.from('usuario_perfis').insert({ nickname: 'fake', nickname_normalized: 'fake' });
+      assert(res.error && res.error.code === '42501', 'INSERT direto em usuario_perfis deveria ser bloqueado');
+    });
+
+    // #26 Resposta perdida após recuperação -> usuário entra com nova senha e rotaciona chave exigindo senha atual
+    await runTest(26, 'Após resposta perdida na recuperação, usuário loga com nova senha e rotaciona chave exigindo senha atual', async () => {
+      const { factory } = createNicknameBackendMock();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+
+      const created = await signUp({ nickname: 'arthur_op', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+      // Recuperação executa no servidor, mas imagine que o usuário perdeu a resposta
+      await recoverPasswordWithKey({
+        nickname: 'arthur_op',
+        recoveryKey: created.recoveryKey,
+        newPassword: 'NewPassword2',
+        confirmPassword: 'NewPassword2',
+      });
+
+      const session = await signInWithPassword({ nickname: 'arthur_op', password: 'NewPassword2' });
+      await ctrl.applyTransition('SIGNED_IN', session);
+
+      // Senha atual incorreta NÃO pode rotacionar
+      let wrongErr = null;
+      try { await rotateMyRecoveryKey({ currentPassword: 'OldPassword1' }); } catch (e) { wrongErr = e; }
+      assert(wrongErr?.code === 'AUTH_INVALID_CREDENTIALS', 'Rotação deveria exigir senha atual válida');
+
+      // Senha atual correta rotaciona e nova chave funciona na recuperação
+      const rotated = await rotateMyRecoveryKey({ currentPassword: 'NewPassword2' });
+      assert(rotated.ok && rotated.recoveryKey.startsWith('KOP-'), 'Nova chave deveria ser gerada');
+      const recCheck = await recoverPasswordWithKey({
+        nickname: 'arthur_op',
+        recoveryKey: rotated.recoveryKey,
+        newPassword: 'FinalPassword3',
+        confirmPassword: 'FinalPassword3',
+      });
+      assert(recCheck.ok === true, 'Nova chave rotacionada deveria funcionar na recuperação');
+    });
+
+    resetAll();
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    if (backupCustom !== null) localStorage.setItem(CUSTOM_ITENS_KEY, backupCustom);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

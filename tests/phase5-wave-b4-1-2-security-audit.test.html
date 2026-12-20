@@ -422,7 +422,7 @@
 
       openAccountModal({ authController: ctrl });
       await wait(15);
-      document.getElementById('auth-email').value = USER_A.email;
+      document.getElementById('auth-nickname').value = 'arthur_cervero';
       document.getElementById('auth-password').value = 'Password123';
       document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await wait(40);
@@ -446,7 +446,7 @@
 
       openAccountModal({ authController: ctrl });
       await wait(15);
-      document.getElementById('auth-email').value = USER_A.email;
+      document.getElementById('auth-nickname').value = 'arthur_cervero';
       document.getElementById('auth-password').value = 'Password123';
       document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await wait(80);
@@ -466,12 +466,13 @@
       openAccountModal({ authController: ctrlA });
       await wait(15);
       document.querySelector('[data-auth-tab="signup"]').click();
-      document.getElementById('auth-email').value = USER_A.email;
+      document.getElementById('auth-nickname').value = 'arthur_cervero';
       document.getElementById('auth-password').value = 'Password123';
+      document.getElementById('auth-confirm-password').value = 'Password123';
       document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await wait(40);
+      await wait(80);
       assert(getStorageMode() === 'local', 'Cadastro pendente de confirmação deve permanecer em local');
-      assert(toastStack.textContent.includes('Verifique seu e-mail'), 'Aviso de confirmação de e-mail ausente');
+      assert(toastStack.textContent.includes('aguarda ativação'), 'Aviso de conta pendente ausente');
 
       // Caso B: sessão imediata
       resetAll();
@@ -482,10 +483,11 @@
       openAccountModal({ authController: ctrlB });
       await wait(15);
       document.querySelector('[data-auth-tab="signup"]').click();
-      document.getElementById('auth-email').value = USER_A.email;
+      document.getElementById('auth-nickname').value = 'arthur_cervero';
       document.getElementById('auth-password').value = 'Password123';
+      document.getElementById('auth-confirm-password').value = 'Password123';
       document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await wait(40);
+      await wait(120);
       assert(getStorageMode() === 'supabase' && getCurrentUser()?.id === USER_A.id, 'Cadastro com sessão imediata deveria ativar supabase');
     });
 

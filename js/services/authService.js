@@ -11,6 +11,14 @@
  *   referências em memória e redireciona para `#/agentes` quando necessário.
  */
 
+import {
+  extractNicknameFromIdentity,
+  generateRecoveryKey,
+  hashRecoveryKey,
+  nicknameToInternalEmail,
+  normalizeNickname,
+  normalizeRecoveryKeyInput,
+} from '../utils/recoveryCrypto.js';
 import { localAdapter } from './localAdapter.js';
 import { getStorageMode, setRepositoryAdapter } from './repository.js';
 import { createSupabaseAdapter } from './supabaseAdapter.js';
@@ -48,7 +56,7 @@ export function normalizeAuthError(err) {
   if (lower.includes('invalid login credentials') || lower.includes('invalid_credentials')) {
     return new AuthServiceError(
       'AUTH_INVALID_CREDENTIALS',
-      'E-mail ou senha incorretos.',
+      'Nickname ou senha incorretos.',
       { status }
     );
   }
@@ -56,7 +64,7 @@ export function normalizeAuthError(err) {
   if (lower.includes('email not confirmed') || lower.includes('email_not_confirmed')) {
     return new AuthServiceError(
       'AUTH_EMAIL_NOT_CONFIRMED',
-      'Confirme seu e-mail antes de entrar.',
+      'Conta pendente de ativação. Verifique a configuração de autenticação.',
       { status }
     );
   }
@@ -64,11 +72,12 @@ export function normalizeAuthError(err) {
   if (
     lower.includes('user already registered') ||
     lower.includes('already been registered') ||
-    lower.includes('user_already_exists')
+    lower.includes('user_already_exists') ||
+    err?.code === '23505'
   ) {
     return new AuthServiceError(
       'AUTH_USER_EXISTS',
-      'Já existe uma conta cadastrada com este e-mail.',
+      'Este nickname já está em uso. Escolha outro.',
       { status }
     );
   }
@@ -117,9 +126,15 @@ function isSessionValid(session) {
 
 function toSafeUser(session) {
   if (!isSessionValid(session)) return null;
+  const rawEmail = String(session.user.email || '');
+  const nickname =
+    typeof session.user.nickname === 'string' && session.user.nickname.trim()
+      ? session.user.nickname.trim()
+      : extractNicknameFromIdentity(rawEmail);
   return {
     id: String(session.user.id),
-    email: String(session.user.email || ''),
+    nickname,
+    email: rawEmail,
   };
 }
 
@@ -173,14 +188,36 @@ export async function getSession() {
   }
 }
 
-export async function signUp({ email, password }) {
-  const safeEmail = String(email || '').trim();
-  const safePassword = String(password || '');
-  if (!safeEmail || !safeEmail.includes('@')) {
-    throw new AuthServiceError('AUTH_VALIDATION', 'Informe um endereço de e-mail válido.');
+export async function signUp({ nickname, email, password, confirmPassword } = {}) {
+  const usesNickname = nickname !== undefined && nickname !== null && String(nickname).trim() !== '';
+  let internalEmail = '';
+  let displayNickname = '';
+
+  if (usesNickname) {
+    const norm = normalizeNickname(nickname);
+    if (!norm.valid) {
+      throw new AuthServiceError(
+        'AUTH_VALIDATION',
+        'Nickname inválido. Use de 3 a 24 caracteres (letras, números, ".", "_" ou "-").'
+      );
+    }
+    displayNickname = norm.display;
+    internalEmail = nicknameToInternalEmail(norm.normalized);
+  } else {
+    const safeEmail = String(email || '').trim();
+    if (!safeEmail || !safeEmail.includes('@')) {
+      throw new AuthServiceError('AUTH_VALIDATION', 'Informe um nickname válido.');
+    }
+    internalEmail = safeEmail;
+    displayNickname = extractNicknameFromIdentity(safeEmail);
   }
+
+  const safePassword = String(password || '');
   if (safePassword.length < 6) {
     throw new AuthServiceError('AUTH_WEAK_PASSWORD', 'A senha deve ter pelo menos 6 caracteres.');
+  }
+  if (confirmPassword !== undefined && safePassword !== String(confirmPassword)) {
+    throw new AuthServiceError('AUTH_VALIDATION', 'A confirmação de senha não confere.');
   }
 
   const client = await getSupabaseClient();
@@ -191,28 +228,83 @@ export async function signUp({ email, password }) {
     );
   }
 
+  let recoveryKey = null;
+  let recoveryKeyHash = null;
+  if (usesNickname) {
+    recoveryKey = generateRecoveryKey();
+    recoveryKeyHash = await hashRecoveryKey(recoveryKey);
+  }
+
   try {
     const { data, error } = await client.auth.signUp({
-      email: safeEmail,
+      email: internalEmail,
       password: safePassword,
     });
     if (error) throw normalizeAuthError(error);
     const session = isSessionValid(data?.session) ? data.session : null;
+
+    let recoveryRegistrationPending = false;
+    if (usesNickname && session && typeof client.rpc === 'function') {
+      try {
+        const { error: rpcErr } = await client.rpc('register_my_recovery_key', {
+          p_nickname: displayNickname,
+          p_key_hash: recoveryKeyHash,
+        });
+        if (rpcErr) {
+          const normalizedRpcErr = normalizeAuthError(rpcErr);
+          if (normalizedRpcErr.code === 'AUTH_USER_EXISTS') {
+            throw normalizedRpcErr;
+          }
+          // Cadastro no Auth concluiu, mas registro da chave falhou (ex.: rede):
+          // nunca exibir chave não persistida; sinalizar reparo seguro na conta autenticada
+          recoveryRegistrationPending = true;
+          recoveryKey = null;
+        }
+      } catch (rpcCatchErr) {
+        const normalizedRpcErr = normalizeAuthError(rpcCatchErr);
+        if (normalizedRpcErr.code === 'AUTH_USER_EXISTS') {
+          throw normalizedRpcErr;
+        }
+        recoveryRegistrationPending = true;
+        recoveryKey = null;
+      }
+    }
+
+    const safeUser = session
+      ? { ...toSafeUser(session), nickname: displayNickname }
+      : data?.user?.id
+      ? { id: String(data.user.id), nickname: displayNickname, email: String(data.user.email || internalEmail) }
+      : null;
+
     return {
-      user: session ? toSafeUser(session) : data?.user?.id ? { id: String(data.user.id), email: String(data.user.email || safeEmail) } : null,
+      user: safeUser,
       requiresEmailConfirmation: !session,
-      session: session ? { user: toSafeUser(session), expires_at: session.expires_at ?? null } : null,
+      session: session ? { user: safeUser, expires_at: session.expires_at ?? null } : null,
+      recoveryKey: usesNickname && !recoveryRegistrationPending ? recoveryKey : null,
+      recoveryRegistrationPending,
     };
   } catch (err) {
     throw normalizeAuthError(err);
   }
 }
 
-export async function signInWithPassword({ email, password }) {
-  const safeEmail = String(email || '').trim();
+export async function signInWithPassword({ nickname, email, password } = {}) {
+  const usesNickname = nickname !== undefined && nickname !== null && String(nickname).trim() !== '';
+  let internalEmail = '';
+
+  if (usesNickname) {
+    const norm = normalizeNickname(nickname);
+    if (!norm.valid) {
+      throw new AuthServiceError('AUTH_INVALID_CREDENTIALS', 'Nickname ou senha incorretos.');
+    }
+    internalEmail = nicknameToInternalEmail(norm.normalized);
+  } else {
+    internalEmail = String(email || '').trim();
+  }
+
   const safePassword = String(password || '');
-  if (!safeEmail || !safePassword) {
-    throw new AuthServiceError('AUTH_VALIDATION', 'Preencha e-mail e senha.');
+  if (!internalEmail || !safePassword) {
+    throw new AuthServiceError('AUTH_VALIDATION', 'Preencha nickname e senha.');
   }
 
   const client = await getSupabaseClient();
@@ -225,7 +317,7 @@ export async function signInWithPassword({ email, password }) {
 
   try {
     const { data, error } = await client.auth.signInWithPassword({
-      email: safeEmail,
+      email: internalEmail,
       password: safePassword,
     });
     if (error) throw normalizeAuthError(error);
@@ -235,6 +327,169 @@ export async function signInWithPassword({ email, password }) {
     return {
       user: toSafeUser(data.session),
       expires_at: data.session.expires_at ?? null,
+    };
+  } catch (err) {
+    throw normalizeAuthError(err);
+  }
+}
+
+/**
+ * Redefine a senha exclusivamente no servidor via Edge Function `recover-password`,
+ * exigindo nickname + chave de recuperação válida (nunca envia chave em URL).
+ */
+export async function recoverPasswordWithKey({ nickname, recoveryKey, newPassword, confirmPassword } = {}) {
+  const norm = normalizeNickname(nickname);
+  const safeKey = String(recoveryKey || '').trim();
+  const safePassword = String(newPassword || '');
+
+  if (!norm.valid || normalizeRecoveryKeyInput(safeKey).length < 16) {
+    throw new AuthServiceError(
+      'AUTH_RECOVERY_INVALID',
+      'Não foi possível validar os dados de recuperação. Verifique o nickname e a chave informados.'
+    );
+  }
+  if (safePassword.length < 6) {
+    throw new AuthServiceError('AUTH_WEAK_PASSWORD', 'A nova senha deve ter pelo menos 6 caracteres.');
+  }
+  if (confirmPassword !== undefined && safePassword !== String(confirmPassword)) {
+    throw new AuthServiceError('AUTH_VALIDATION', 'A confirmação da nova senha não confere.');
+  }
+
+  const client = await getSupabaseClient();
+  if (!client || !client.functions || typeof client.functions.invoke !== 'function') {
+    throw new AuthServiceError(
+      'AUTH_NOT_CONFIGURED',
+      'Serviço de recuperação em nuvem não disponível neste ambiente.'
+    );
+  }
+
+  try {
+    const { data, error } = await client.functions.invoke('recover-password', {
+      body: {
+        nickname: norm.normalized,
+        recoveryKey: safeKey,
+        newPassword: safePassword,
+      },
+    });
+
+    if (error) {
+      const status = Number(error?.context?.status ?? error?.status ?? 0) || 0;
+      if (status === 429) {
+        throw new AuthServiceError(
+          'AUTH_RATE_LIMITED',
+          'Muitas tentativas de recuperação. Aguarde alguns minutos antes de tentar novamente.',
+          { status }
+        );
+      }
+      if (status === 400 || status === 401 || status === 403) {
+        throw new AuthServiceError(
+          'AUTH_RECOVERY_INVALID',
+          'Não foi possível validar os dados de recuperação. Verifique o nickname e a chave informados.',
+          { status }
+        );
+      }
+      throw normalizeAuthError(error);
+    }
+
+    if (!data?.ok) {
+      if (data?.code === 'RATE_LIMITED') {
+        throw new AuthServiceError(
+          'AUTH_RATE_LIMITED',
+          data?.message || 'Muitas tentativas de recuperação. Aguarde alguns minutos antes de tentar novamente.'
+        );
+      }
+      throw new AuthServiceError(
+        'AUTH_RECOVERY_INVALID',
+        data?.message ||
+          'Não foi possível validar os dados de recuperação. Verifique o nickname e a chave informados.'
+      );
+    }
+
+    return {
+      ok: true,
+      passwordUpdated: Boolean(data.passwordUpdated ?? true),
+      newRecoveryKey: typeof data.newRecoveryKey === 'string' ? data.newRecoveryKey : null,
+      requiresKeyRegeneration: Boolean(data.requiresKeyRegeneration),
+      sessionsRevoked: Boolean(data.sessionsRevoked),
+      sessionRevocationNote: typeof data.sessionRevocationNote === 'string' ? data.sessionRevocationNote : '',
+    };
+  } catch (err) {
+    throw normalizeAuthError(err);
+  }
+}
+
+/**
+ * Consulta no servidor se a conta autenticada possui perfil e chave de recuperação ativa.
+ */
+export async function getMyRecoveryStatus() {
+  const client = await getSupabaseClient();
+  if (!client || typeof client.rpc !== 'function') {
+    return { available: false, hasProfile: false, hasActiveRecoveryKey: false, recoveryStatus: 'unavailable' };
+  }
+  try {
+    const { data, error } = await client.rpc('get_my_recovery_status');
+    if (error) throw normalizeAuthError(error);
+    return {
+      available: true,
+      hasProfile: Boolean(data?.hasProfile),
+      nickname: data?.nickname || null,
+      hasActiveRecoveryKey: Boolean(data?.hasActiveRecoveryKey),
+      recoveryStatus: data?.recoveryStatus || 'missing',
+    };
+  } catch (err) {
+    throw normalizeAuthError(err);
+  }
+}
+
+/**
+ * Gera e persiste uma nova chave de recuperação para o usuário autenticado
+ * (cobre reparo de cadastro parcial, resposta perdida ou substituição voluntária).
+ * Exige reconfirmação da senha atual antes de rotacionar o hash no servidor.
+ */
+export async function rotateMyRecoveryKey({ currentPassword } = {}) {
+  const user = getCurrentUser();
+  if (!user?.id) {
+    throw new AuthServiceError('AUTH_SESSION_EXPIRED', 'Faça login para gerenciar sua chave de recuperação.');
+  }
+  const safePassword = String(currentPassword || '');
+  if (!safePassword) {
+    throw new AuthServiceError('AUTH_VALIDATION', 'Informe sua senha atual para confirmar a operação.');
+  }
+
+  const client = await getSupabaseClient();
+  if (!client || typeof client.rpc !== 'function') {
+    throw new AuthServiceError('AUTH_NOT_CONFIGURED', 'Serviço de nuvem indisponível no momento.');
+  }
+
+  const internalEmail =
+    user.email && user.email.includes('@')
+      ? user.email
+      : nicknameToInternalEmail(user.nickname);
+
+  try {
+    // Revalida identidade exigindo a senha atual (nunca apenas nickname)
+    const { error: verifyErr } = await client.auth.signInWithPassword({
+      email: internalEmail,
+      password: safePassword,
+    });
+    if (verifyErr) {
+      throw normalizeAuthError(verifyErr);
+    }
+
+    const newRecoveryKey = generateRecoveryKey();
+    const newKeyHash = await hashRecoveryKey(newRecoveryKey);
+
+    const { error: rpcErr } = await client.rpc('rotate_my_recovery_key', {
+      p_new_key_hash: newKeyHash,
+    });
+    if (rpcErr) {
+      throw normalizeAuthError(rpcErr);
+    }
+
+    // Só devolve a chave APÓS confirmação efetiva de persistência no banco
+    return {
+      ok: true,
+      recoveryKey: newRecoveryKey,
     };
   } catch (err) {
     throw normalizeAuthError(err);

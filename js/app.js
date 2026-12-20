@@ -135,11 +135,12 @@ function updateStorageIndicator() {
 
   const accLabel = document.getElementById('account-label');
   const drawerAccLabel = document.getElementById('drawer-account-label');
+  const displayNick = user?.nickname || (user?.email ? user.email.split('@')[0] : '');
   if (accLabel) {
-    accLabel.textContent = isCloud && user?.email ? user.email.split('@')[0] : 'Entrar';
+    accLabel.textContent = isCloud && displayNick ? displayNick : 'Entrar';
   }
   if (drawerAccLabel) {
-    drawerAccLabel.textContent = isCloud && user?.email ? `Conta: ${user.email}` : 'Entrar / Nuvem';
+    drawerAccLabel.textContent = isCloud && displayNick ? `Conta: ${displayNick}` : 'Entrar / Nuvem';
   }
 }
 

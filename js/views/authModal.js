@@ -1,9 +1,13 @@
 /**
- * Modal de Conta (Login, Cadastro, Sessão Autenticada e Migração Opt-in) — kaiser-op
+ * Modal de Conta (Login por Nickname, Cadastro com Chave de Recuperação Única,
+ * Recuperação de Senha, Sessão Autenticada e Migração Opt-in) — kaiser-op
  */
 
 import {
   getCurrentUser,
+  getMyRecoveryStatus,
+  recoverPasswordWithKey,
+  rotateMyRecoveryKey,
   signInWithPassword,
   signOut,
   signUp,
@@ -32,6 +36,164 @@ function describeTransitionFailure(res) {
     return 'A sessão foi alterada simultaneamente. Tente novamente.';
   }
   return 'Não foi possível concluir a troca de modo de armazenamento.';
+}
+
+/**
+ * Exibe a chave de recuperação UMA ÚNICA VEZ, exigindo confirmação explícita
+ * de que o usuário a guardou em local seguro antes de concluir.
+ */
+function openRecoveryKeyOnceModal({ title, nickname, recoveryKey, subtitle, onDone = null }) {
+  openModal({
+    title: title || 'Guarde sua Chave de Recuperação',
+    bodyHtml: `
+      <div style="display:flex; flex-direction:column; gap:12px">
+        <p style="margin:0; font-size:13px; color:var(--color-text-muted)">
+          ${escapeHtml(
+            subtitle ||
+              `Conta "${nickname}" criada com sucesso. Esta chave será exibida uma única vez e é a única forma de recuperar sua senha.`
+          )}
+        </p>
+
+        <div style="padding:12px; border:1px solid var(--color-accent); border-radius:var(--radius-md); background:var(--color-surface-2); display:flex; flex-direction:column; gap:8px">
+          <div style="font-size:11px; text-transform:uppercase; color:var(--color-text-muted)">Chave de Recuperação (exibição única)</div>
+          <code id="recovery-key-display" style="font-family:var(--font-mono); font-size:14px; font-weight:700; word-break:break-all; color:var(--color-accent)">${escapeHtml(recoveryKey)}</code>
+          <div>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-copy-recovery-key">Copiar chave</button>
+          </div>
+        </div>
+
+        <label style="display:flex; align-items:flex-start; gap:8px; font-size:12px; cursor:pointer">
+          <input type="checkbox" id="chk-recovery-saved" style="margin-top:2px" />
+          <span>Confirmo que salvei esta chave de recuperação em local seguro e sei que ela não será exibida novamente.</span>
+        </label>
+      </div>
+    `,
+    footerHtml: `
+      <button type="button" class="btn btn-primary" id="btn-confirm-recovery-saved" disabled>Concluir</button>
+    `,
+    onMount: (el) => {
+      const copyBtn = el.querySelector('#btn-copy-recovery-key');
+      const chk = el.querySelector('#chk-recovery-saved');
+      const confirmBtn = el.querySelector('#btn-confirm-recovery-saved');
+
+      copyBtn?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(recoveryKey);
+          copyBtn.textContent = 'Chave copiada ✓';
+        } catch {
+          showNoticeToast('Copie manualmente', 'Selecione e copie a chave exibida na tela.');
+        }
+      });
+
+      chk?.addEventListener('change', () => {
+        if (confirmBtn) confirmBtn.disabled = !chk.checked;
+      });
+
+      confirmBtn?.addEventListener('click', () => {
+        if (!chk?.checked) return;
+        closeModal();
+        if (typeof onDone === 'function') {
+          onDone();
+        }
+      });
+    },
+  });
+}
+
+function openPasswordRecoveryModal({ authController, onAfterMigration }) {
+  openModal({
+    title: 'Recuperar Senha',
+    bodyHtml: `
+      <p style="margin:0 0 12px; font-size:12px; color:var(--color-text-muted)">
+        Informe seu nickname e a chave de recuperação gerada no cadastro para definir uma nova senha.
+      </p>
+      <form id="recover-form" class="form-grid">
+        <div class="form-group full">
+          <label class="form-label" for="recover-nickname">Nickname</label>
+          <input id="recover-nickname" name="nickname" type="text" autocomplete="username" required minlength="3" maxlength="24" placeholder="Ex.: arthur_cervero" />
+        </div>
+        <div class="form-group full">
+          <label class="form-label" for="recover-key">Chave de Recuperação</label>
+          <input id="recover-key" name="recoveryKey" type="text" autocomplete="off" required placeholder="KOP-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" />
+        </div>
+        <div class="form-group full">
+          <label class="form-label" for="recover-new-password">Nova Senha</label>
+          <input id="recover-new-password" name="newPassword" type="password" autocomplete="new-password" required minlength="6" placeholder="Mínimo 6 caracteres" />
+        </div>
+        <div class="form-group full">
+          <label class="form-label" for="recover-confirm-password">Confirmar Nova Senha</label>
+          <input id="recover-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" required minlength="6" placeholder="Repita a nova senha" />
+        </div>
+        <div id="recover-feedback" class="full" style="font-size:12px; color:var(--color-danger); min-height:18px" role="alert"></div>
+      </form>
+    `,
+    footerHtml: `
+      <button type="button" class="btn btn-outline" id="btn-recover-back">Voltar ao Login</button>
+      <button type="submit" form="recover-form" class="btn btn-primary" id="btn-recover-submit">Redefinir Senha</button>
+    `,
+    onMount: (el) => {
+      const form = el.querySelector('#recover-form');
+      const backBtn = el.querySelector('#btn-recover-back');
+      const submitBtn = el.querySelector('#btn-recover-submit');
+      const feedbackEl = el.querySelector('#recover-feedback');
+
+      backBtn?.addEventListener('click', () => {
+        openAccountModal({ authController, onAfterMigration });
+      });
+
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        feedbackEl.textContent = '';
+        const fd = new FormData(form);
+        const nickname = String(fd.get('nickname') || '').trim();
+        const recoveryKey = String(fd.get('recoveryKey') || '').trim();
+        const newPassword = String(fd.get('newPassword') || '');
+        const confirmPassword = String(fd.get('confirmPassword') || '');
+
+        if (newPassword !== confirmPassword) {
+          feedbackEl.textContent = 'A confirmação da nova senha não confere.';
+          return;
+        }
+
+        await runWithButtonLock(submitBtn, async () => {
+          try {
+            const res = await recoverPasswordWithKey({
+              nickname,
+              recoveryKey,
+              newPassword,
+              confirmPassword,
+            });
+            if (res.newRecoveryKey) {
+              openRecoveryKeyOnceModal({
+                title: 'Senha Redefinida — Nova Chave de Recuperação',
+                nickname,
+                recoveryKey: res.newRecoveryKey,
+                subtitle:
+                  'Sua senha foi alterada e a chave anterior foi invalidada. Guarde esta nova chave de recuperação antes de entrar novamente.',
+                onDone: () => {
+                  showNoticeToast('Senha redefinida', 'Faça login usando seu nickname e sua nova senha.');
+                  openAccountModal({ authController, onAfterMigration });
+                },
+              });
+            } else if (res.requiresKeyRegeneration) {
+              closeModal();
+              showNoticeToast(
+                'Senha redefinida — gere nova chave',
+                'Sua senha foi alterada, mas a nova chave precisa ser gerada em Minha Conta após fazer login.'
+              );
+            } else {
+              closeModal();
+              showNoticeToast('Senha redefinida', 'Faça login usando seu nickname e sua nova senha.');
+            }
+          } catch (err) {
+            feedbackEl.textContent =
+              err?.message ||
+              'Não foi possível validar os dados de recuperação. Verifique o nickname e a chave informados.';
+          }
+        });
+      });
+    },
+  });
 }
 
 export function openAccountModal({ authController = null, onAfterMigration = null } = {}) {
@@ -71,17 +233,24 @@ export function openAccountModal({ authController = null, onAfterMigration = nul
       </div>
 
       <p id="auth-mode-hint" style="margin:0 0 12px; font-size:12px; color:var(--color-text-muted)">
-        Entre para acessar e salvar suas fichas na nuvem. Seus dados locais permanecem preservados.
+        Entre com seu nickname e senha para acessar suas fichas na nuvem. Seus dados locais permanecem preservados.
       </p>
 
       <form id="auth-form" class="form-grid">
         <div class="form-group full">
-          <label class="form-label" for="auth-email">E-mail</label>
-          <input id="auth-email" name="email" type="email" autocomplete="email" required placeholder="agente@ordem.org" />
+          <label class="form-label" for="auth-nickname">Nickname</label>
+          <input id="auth-nickname" name="nickname" type="text" autocomplete="username" required minlength="3" maxlength="24" placeholder="Ex.: arthur_cervero" />
         </div>
         <div class="form-group full">
           <label class="form-label" for="auth-password">Senha</label>
           <input id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="6" placeholder="Mínimo 6 caracteres" />
+        </div>
+        <div class="form-group full hidden" id="auth-confirm-group">
+          <label class="form-label" for="auth-confirm-password">Confirmar Senha</label>
+          <input id="auth-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" minlength="6" placeholder="Repita a senha" />
+        </div>
+        <div class="full" id="auth-forgot-wrap" style="text-align:right">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-auth-forgot">Esqueci minha senha</button>
         </div>
         <div id="auth-feedback" class="full" style="font-size:12px; color:var(--color-danger); min-height:18px" role="alert"></div>
       </form>
@@ -95,15 +264,23 @@ export function openAccountModal({ authController = null, onAfterMigration = nul
       const submitBtn = el.querySelector('#btn-auth-submit');
       const hintEl = el.querySelector('#auth-mode-hint');
       const passInput = el.querySelector('#auth-password');
+      const confirmGroup = el.querySelector('#auth-confirm-group');
+      const confirmInput = el.querySelector('#auth-confirm-password');
+      const forgotWrap = el.querySelector('#auth-forgot-wrap');
+      const forgotBtn = el.querySelector('#btn-auth-forgot');
       const feedbackEl = el.querySelector('#auth-feedback');
 
       const syncTabUi = () => {
         const isLogin = activeTab === 'login';
         submitBtn.textContent = isLogin ? 'Entrar' : 'Criar Conta';
         passInput.setAttribute('autocomplete', isLogin ? 'current-password' : 'new-password');
+        confirmGroup.classList.toggle('hidden', isLogin);
+        confirmInput.required = !isLogin;
+        if (isLogin) confirmInput.value = '';
+        forgotWrap.classList.toggle('hidden', !isLogin);
         hintEl.textContent = isLogin
-          ? 'Entre para acessar e salvar suas fichas na nuvem. Seus dados locais permanecem preservados.'
-          : 'Crie sua conta para salvar fichas na nuvem com isolamento individual (RLS).';
+          ? 'Entre com seu nickname e senha para acessar suas fichas na nuvem. Seus dados locais permanecem preservados.'
+          : 'Crie sua conta com nickname único e senha. Uma chave de recuperação exclusiva será gerada para proteger seu acesso.';
         feedbackEl.textContent = '';
         el.querySelectorAll('[data-auth-tab]').forEach((btn) => {
           const selected = btn.dataset.authTab === activeTab;
@@ -119,12 +296,22 @@ export function openAccountModal({ authController = null, onAfterMigration = nul
         });
       });
 
+      forgotBtn?.addEventListener('click', () => {
+        openPasswordRecoveryModal({ authController, onAfterMigration });
+      });
+
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         feedbackEl.textContent = '';
         const fd = new FormData(form);
-        const email = String(fd.get('email') || '').trim();
+        const nickname = String(fd.get('nickname') || '').trim();
         const password = String(fd.get('password') || '');
+        const confirmPassword = String(fd.get('confirmPassword') || '');
+
+        if (activeTab === 'signup' && password !== confirmPassword) {
+          feedbackEl.textContent = 'A confirmação de senha não confere.';
+          return;
+        }
 
         await runWithButtonLock(submitBtn, async () => {
           try {
@@ -139,7 +326,7 @@ export function openAccountModal({ authController = null, onAfterMigration = nul
             }
 
             if (activeTab === 'login') {
-              const session = await signInWithPassword({ email, password });
+              const session = await signInWithPassword({ nickname, password });
               if (authController) {
                 const res = await authController.applyTransition('SIGNED_IN', session);
                 if (!res?.applied) {
@@ -148,25 +335,42 @@ export function openAccountModal({ authController = null, onAfterMigration = nul
                 }
               }
               closeModal();
-              showNoticeToast('Sessão iniciada', `Conectado como ${session.user.email}.`);
+              showNoticeToast('Sessão iniciada', `Conectado como ${session.user.nickname || nickname}.`);
             } else {
-              const result = await signUp({ email, password });
+              const result = await signUp({ nickname, password, confirmPassword });
               if (result.requiresEmailConfirmation) {
                 closeModal();
                 showNoticeToast(
-                  'Conta criada',
-                  'Verifique seu e-mail para confirmar o cadastro e depois faça login.'
+                  'Conta pendente',
+                  'A conta foi criada, mas aguarda ativação no servidor de autenticação.'
+                );
+                return;
+              }
+              if (authController && result.session) {
+                const res = await authController.applyTransition('SIGNED_IN', result.session);
+                if (!res?.applied) {
+                  feedbackEl.textContent = describeTransitionFailure(res);
+                  return;
+                }
+              }
+              if (result.recoveryKey) {
+                openRecoveryKeyOnceModal({
+                  title: 'Conta Criada — Guarde sua Chave de Recuperação',
+                  nickname: result.user?.nickname || nickname,
+                  recoveryKey: result.recoveryKey,
+                  onDone: () => {
+                    showNoticeToast('Conta criada', `Conectado como ${result.user?.nickname || nickname}.`);
+                  },
+                });
+              } else if (result.recoveryRegistrationPending) {
+                closeModal();
+                showNoticeToast(
+                  'Conta criada — chave pendente',
+                  'Não foi possível registrar sua chave de recuperação agora. Abra Minha Conta para concluir o registro com segurança.'
                 );
               } else {
-                if (authController && result.session) {
-                  const res = await authController.applyTransition('SIGNED_IN', result.session);
-                  if (!res?.applied) {
-                    feedbackEl.textContent = describeTransitionFailure(res);
-                    return;
-                  }
-                }
                 closeModal();
-                showNoticeToast('Conta criada', `Conectado como ${result.user?.email || email}.`);
+                showNoticeToast('Conta criada', `Conectado como ${result.user?.nickname || nickname}.`);
               }
             }
           } catch (err) {
@@ -179,14 +383,37 @@ export function openAccountModal({ authController = null, onAfterMigration = nul
 }
 
 function openAuthenticatedAccountModal({ user, authController, onAfterMigration }) {
+  const displayNick = user.nickname || 'Agente';
+
   openModal({
     title: 'Minha Conta (Nuvem)',
     bodyHtml: `
       <div style="display:flex; flex-direction:column; gap:14px">
         <div style="padding:12px; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-surface-2)">
           <div style="font-size:11px; text-transform:uppercase; color:var(--color-text-muted)">Conta autenticada</div>
-          <div style="font-weight:700; margin-top:4px">${escapeHtml(user.email || user.id)}</div>
+          <div style="font-weight:700; margin-top:4px">${escapeHtml(displayNick)}</div>
           <div style="font-size:12px; color:var(--color-accent); margin-top:4px">Persistência ativa: Nuvem (Supabase)</div>
+        </div>
+
+        <div id="recovery-key-section" style="padding:12px; border:1px solid var(--color-border); border-radius:var(--radius-md)">
+          <div style="font-weight:700; margin-bottom:6px">Chave de Recuperação</div>
+          <div id="recovery-key-status-body" style="font-size:12px; color:var(--color-text-muted)">
+            Verificando estado da chave de recuperação...
+          </div>
+          <form id="rotate-key-form" class="form-grid hidden" style="margin-top:10px">
+            <div class="form-group full">
+              <label class="form-label" for="rotate-current-password">Confirme sua senha atual</label>
+              <input id="rotate-current-password" name="currentPassword" type="password" autocomplete="current-password" required minlength="6" placeholder="Digite sua senha atual" />
+            </div>
+            <div id="rotate-key-feedback" class="full" style="font-size:12px; color:var(--color-danger); min-height:16px" role="alert"></div>
+            <div class="full" style="display:flex; gap:8px; flex-wrap:wrap">
+              <button type="submit" class="btn btn-primary btn-sm" id="btn-confirm-rotate-key">Gerar e salvar nova chave</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-cancel-rotate-key">Cancelar</button>
+            </div>
+          </form>
+          <div id="recovery-key-actions" style="margin-top:8px">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-open-rotate-key">Gerar nova chave de recuperação</button>
+          </div>
         </div>
 
         <div id="migration-section" style="padding:12px; border:1px solid var(--color-border); border-radius:var(--radius-md)">
@@ -206,6 +433,74 @@ function openAuthenticatedAccountModal({ user, authController, onAfterMigration 
       const statusBody = el.querySelector('#migration-status-body');
       const actionsWrap = el.querySelector('#migration-actions');
       const logoutBtn = el.querySelector('#btn-auth-logout');
+      const recStatusBody = el.querySelector('#recovery-key-status-body');
+      const rotateForm = el.querySelector('#rotate-key-form');
+      const rotateFeedback = el.querySelector('#rotate-key-feedback');
+      const openRotateBtn = el.querySelector('#btn-open-rotate-key');
+      const cancelRotateBtn = el.querySelector('#btn-cancel-rotate-key');
+      const confirmRotateBtn = el.querySelector('#btn-confirm-rotate-key');
+
+      const loadRecoveryStatus = async () => {
+        if (!recStatusBody) return;
+        try {
+          const st = await getMyRecoveryStatus();
+          if (!st.available) {
+            recStatusBody.textContent = 'Verificação de chave disponível apenas com a nuvem ativa.';
+            return;
+          }
+          if (!st.hasActiveRecoveryKey) {
+            recStatusBody.innerHTML =
+              '<strong style="color:var(--color-danger)">Chave de recuperação pendente ou consumida.</strong> Gere e registre uma nova chave agora para proteger sua conta.';
+            if (openRotateBtn) openRotateBtn.textContent = 'Concluir registro da chave de recuperação';
+          } else {
+            recStatusBody.textContent =
+              'Chave de recuperação ativa. Se perdeu sua chave, confirme sua senha atual para gerar uma nova (a anterior será invalidada).';
+            if (openRotateBtn) openRotateBtn.textContent = 'Gerar nova chave de recuperação';
+          }
+        } catch {
+          recStatusBody.textContent = 'Não foi possível verificar o status da chave de recuperação no momento.';
+        }
+      };
+
+      void loadRecoveryStatus();
+
+      openRotateBtn?.addEventListener('click', () => {
+        rotateForm?.classList.remove('hidden');
+        openRotateBtn.classList.add('hidden');
+        if (rotateFeedback) rotateFeedback.textContent = '';
+      });
+
+      cancelRotateBtn?.addEventListener('click', () => {
+        rotateForm?.classList.add('hidden');
+        rotateForm?.reset();
+        openRotateBtn?.classList.remove('hidden');
+      });
+
+      rotateForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (rotateFeedback) rotateFeedback.textContent = '';
+        const fd = new FormData(rotateForm);
+        const currentPassword = String(fd.get('currentPassword') || '');
+        await runWithButtonLock(confirmRotateBtn, async () => {
+          try {
+            const res = await rotateMyRecoveryKey({ currentPassword });
+            openRecoveryKeyOnceModal({
+              title: 'Nova Chave de Recuperação Gerada',
+              nickname: displayNick,
+              recoveryKey: res.recoveryKey,
+              subtitle:
+                'Sua nova chave de recuperação foi salva com sucesso e a chave anterior foi invalidada. Guarde-a em local seguro.',
+              onDone: () => {
+                showNoticeToast('Chave atualizada', 'Nova chave de recuperação registrada com segurança.');
+              },
+            });
+          } catch (err) {
+            if (rotateFeedback) {
+              rotateFeedback.textContent = err?.message || 'Não foi possível gerar uma nova chave.';
+            }
+          }
+        });
+      });
 
       const isSameActiveUser = () =>
         getStorageMode() === 'supabase' && getCurrentUser()?.id === user.id;
@@ -362,7 +657,6 @@ function openAuthenticatedAccountModal({ user, authController, onAfterMigration 
       logoutBtn.addEventListener('click', async () => {
         await runWithButtonLock(logoutBtn, async () => {
           try {
-            // 1. Flush obrigatório antes de solicitar signOut()
             if (authController?.prepareForAuthChange) {
               const ready = await authController.prepareForAuthChange();
               if (!ready) {
@@ -373,9 +667,7 @@ function openAuthenticatedAccountModal({ user, authController, onAfterMigration 
                 return;
               }
             }
-            // 2. Encerrar sessão no SDK Supabase primeiro (se falhar por rede, mantém consistência)
             await signOut();
-            // 3. Somente após confirmação do signOut(), transicionar para LocalAdapter
             if (authController) {
               const res = await authController.applyTransition('SIGNED_OUT', null);
               if (!res?.applied) {
