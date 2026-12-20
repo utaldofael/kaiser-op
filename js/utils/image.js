@@ -17,7 +17,7 @@ import {
 export const MAX_UPLOAD_FILE_BYTES = 5 * 1024 * 1024; // 5 MB antes do recorte 300x300
 const ACCEPTED_ATTR = ALLOWED_IMAGE_MIME_TYPES.join(',');
 
-export function showNoticeToast(title, detail, isError = false) {
+export function showNoticeToast(title, detail, isError = false, durationMs = 2500) {
   if (isError) {
     showErrorToast(detail, title);
     return;
@@ -31,12 +31,29 @@ export function showNoticeToast(title, detail, isError = false) {
   toast.setAttribute('role', 'status');
   toast.setAttribute('aria-live', 'polite');
 
+  const dismiss = () => {
+    if (toast.dataset.closing) return;
+    toast.dataset.closing = '1';
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 180ms ease';
+    setTimeout(() => toast.remove(), 200);
+  };
+
   const head = document.createElement('div');
   head.className = 'roll-toast-head';
   const titleEl = document.createElement('span');
   titleEl.className = 'roll-toast-title';
   titleEl.textContent = String(title || '');
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'toast-close-btn';
+  closeBtn.setAttribute('aria-label', 'Fechar notificação');
+  closeBtn.textContent = '×';
+  closeBtn.addEventListener('click', dismiss);
+
   head.appendChild(titleEl);
+  head.appendChild(closeBtn);
 
   const body = document.createElement('div');
   body.style.fontSize = '12px';
@@ -47,15 +64,11 @@ export function showNoticeToast(title, detail, isError = false) {
   toast.appendChild(body);
   stack.appendChild(toast);
 
-  while (stack.children.length > 4) {
+  while (stack.children.length > 3) {
     stack.removeChild(stack.firstChild);
   }
 
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transition = 'opacity 200ms ease';
-    setTimeout(() => toast.remove(), 220);
-  }, 4200);
+  setTimeout(dismiss, Math.max(1200, Number(durationMs) || 2500));
 }
 
 /**

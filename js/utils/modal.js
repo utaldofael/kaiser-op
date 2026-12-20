@@ -204,6 +204,14 @@ export function showErrorToast(message, title = 'Erro') {
   toast.setAttribute('role', 'alert');
   toast.setAttribute('aria-live', 'assertive');
 
+  const dismiss = () => {
+    if (toast.dataset.closing) return;
+    toast.dataset.closing = '1';
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 180ms ease';
+    setTimeout(() => toast.remove(), 200);
+  };
+
   const head = document.createElement('div');
   head.className = 'roll-toast-head';
 
@@ -212,12 +220,26 @@ export function showErrorToast(message, title = 'Erro') {
   titleEl.style.color = 'var(--color-danger)';
   titleEl.textContent = title;
 
+  const headRight = document.createElement('div');
+  headRight.style.display = 'inline-flex';
+  headRight.style.alignItems = 'center';
+  headRight.style.gap = '6px';
+
   const badgeEl = document.createElement('span');
   badgeEl.className = 'badge badge-danger';
   badgeEl.textContent = 'ERRO';
 
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'toast-close-btn';
+  closeBtn.setAttribute('aria-label', 'Fechar notificação');
+  closeBtn.textContent = '×';
+  closeBtn.addEventListener('click', dismiss);
+
+  headRight.appendChild(badgeEl);
+  headRight.appendChild(closeBtn);
   head.appendChild(titleEl);
-  head.appendChild(badgeEl);
+  head.appendChild(headRight);
 
   const body = document.createElement('div');
   body.style.fontSize = '12px';
@@ -228,13 +250,9 @@ export function showErrorToast(message, title = 'Erro') {
   toast.appendChild(body);
   stack.appendChild(toast);
 
-  while (stack.children.length > 4) {
+  while (stack.children.length > 3) {
     stack.removeChild(stack.firstChild);
   }
 
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transition = 'opacity 200ms ease';
-    setTimeout(() => toast.remove(), 220);
-  }, 7000);
+  setTimeout(dismiss, 5000);
 }

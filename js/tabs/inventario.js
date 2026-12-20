@@ -278,9 +278,9 @@ export function renderInventarioTab(container, ctx) {
           </div>
           ${
             carga.excedeuLimite
-              ? '<span class="badge badge-danger" data-load-status="limit-exceeded" role="status">⛔ LIMITE EXCEDIDO</span>'
+              ? '<span class="badge badge-danger" data-load-status="limit-exceeded" role="status">⛔ IMPOSSÍVEL CARREGAR</span>'
               : carga.sobrecarregado
-              ? '<span class="badge badge-danger" data-load-status="overloaded" role="status">⚠ SOBRECARGA</span>'
+              ? '<span class="badge badge-danger" data-load-status="overloaded" role="status">⚠ SOBRECARGA (-5 / -3m)</span>'
               : ''
           }
         </div>

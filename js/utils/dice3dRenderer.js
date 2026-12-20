@@ -613,6 +613,15 @@ function drawSingleDie(ctx, body, revealed, specialFx = null) {
     ctx.beginPath();
     ctx.arc(x, y - liftPx, glowR, 0, Math.PI * 2);
     ctx.fill();
+  } else if (isChosen) {
+    // Destaque verde-limão (#C6F432) no dado escolhido mesmo em rolagens com tema elemental
+    const glow = ctx.createRadialGradient(x, y - liftPx, radius * 0.2, x, y - liftPx, radius * 1.48);
+    glow.addColorStop(0, 'rgba(198, 244, 50, 0.28)');
+    glow.addColorStop(1, 'rgba(198, 244, 50, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y - liftPx, radius * 1.48, 0, Math.PI * 2);
+    ctx.fill();
   } else if (elemPal) {
     // Brilho elemental constante ao redor do dado (Morte, Sangue, Conhecimento, Energia, Medo)
     const glow = ctx.createRadialGradient(x, y - liftPx, radius * 0.18, x, y - liftPx, radius * 1.52);
@@ -621,15 +630,6 @@ function drawSingleDie(ctx, body, revealed, specialFx = null) {
     ctx.fillStyle = glow;
     ctx.beginPath();
     ctx.arc(x, y - liftPx, radius * 1.52, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (isChosen) {
-    // Brilho sutil no solo sob o dado escolhido (vantagem/desvantagem no tema padrão)
-    const glow = ctx.createRadialGradient(x, y - liftPx, radius * 0.2, x, y - liftPx, radius * 1.45);
-    glow.addColorStop(0, 'rgba(198, 244, 50, 0.24)');
-    glow.addColorStop(1, 'rgba(198, 244, 50, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(x, y - liftPx, radius * 1.45, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -701,16 +701,16 @@ function drawSingleDie(ctx, body, revealed, specialFx = null) {
     ctx.fillStyle = `rgb(${bevelR}, ${bevelG}, ${bevelB})`;
     ctx.fill();
 
-    // Borda chanfrada sutil (elemental ou crítico/desastre/padrão)
-    ctx.lineWidth = isGold || isCrimsonSpecial ? 1.85 : elemPal ? 1.75 : isChosen ? 1.65 : 1.1;
+    // Borda chanfrada sutil (crítico/desastre > dado escolhido #C6F432 > elemental > padrão)
+    ctx.lineWidth = isGold || isCrimsonSpecial ? 1.85 : isChosen ? 1.8 : elemPal ? 1.75 : 1.1;
     ctx.strokeStyle = isGold
       ? `rgba(245, 197, 66, ${0.68 + diff * 0.32})`
       : isCrimsonSpecial
       ? `rgba(239, 52, 62, ${0.65 + diff * 0.35})`
+      : isChosen
+      ? `rgba(198, 244, 50, ${0.62 + diff * 0.38})`
       : elemPal
       ? elemPal.edge
-      : isChosen
-      ? `rgba(198, 244, 50, ${0.55 + diff * 0.45})`
       : isCrimson
       ? `rgba(210, 62, 62, ${0.32 + diff * 0.35})`
       : `rgba(180, 52, 52, ${0.22 + rim * 0.35 + spec * 0.3})`;
@@ -787,12 +787,12 @@ function drawSingleDie(ctx, body, revealed, specialFx = null) {
         ctx.fillStyle = `rgba(255, 232, 138, ${numAlpha.toFixed(2)})`;
       } else if (isTargetFace && isCrimsonSpecial) {
         ctx.fillStyle = `rgba(255, 148, 152, ${numAlpha.toFixed(2)})`;
+      } else if (isTargetFace && isChosen) {
+        ctx.fillStyle = `rgba(198, 244, 50, ${numAlpha.toFixed(2)})`;
       } else if (elemPal) {
         const [nr, ng, nb] = elemPal.numColor;
         const factor = isTargetFace ? 1 : 0.88;
         ctx.fillStyle = `rgba(${nr}, ${ng}, ${nb}, ${(numAlpha * factor).toFixed(2)})`;
-      } else if (isTargetFace && isChosen) {
-        ctx.fillStyle = `rgba(198, 244, 50, ${numAlpha.toFixed(2)})`;
       } else if (isTargetFace) {
         ctx.fillStyle = `rgba(255, 255, 255, ${numAlpha.toFixed(2)})`;
       } else {

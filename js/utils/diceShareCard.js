@@ -196,10 +196,15 @@ export async function buildRollShareCanvas(overlayRoot, entries, agentInfo = {},
   const hasGrandSummary = dmgEntries.length >= 2;
   const summaryH = hasGrandSummary ? 76 : 0;
 
+  const paranormalEntry = entries.find((e) => e?.paranormalOutcome);
+  const paranormalOutcome = paranormalEntry?.paranormalOutcome || null;
+  const paraH = paranormalOutcome ? (paranormalOutcome.isSevere ? 94 : 78) : 0;
+
   const totalCardsH =
     entryLayouts.reduce((acc, l) => acc + l.cardH, 0) +
     Math.max(0, entryLayouts.length - 1) * CARD_GAP +
-    (hasGrandSummary ? CARD_GAP + summaryH : 0);
+    (hasGrandSummary ? CARD_GAP + summaryH : 0) +
+    (paranormalOutcome ? CARD_GAP + paraH : 0);
 
   const H = PAD + HEADER_H + 18 + totalCardsH + 18 + FOOTER_H + PAD;
 
@@ -510,6 +515,70 @@ export async function buildRollShareCanvas(overlayRoot, entries, agentInfo = {},
     ctx.fillText(String(grandTotal), W - PAD - 18, y + summaryH / 2 + 2);
 
     y += summaryH + CARD_GAP;
+  }
+
+  // 4b. Card dedicado do Teste do Paranormal (Ocultismo vs DT)
+  if (paranormalOutcome) {
+    const passed = Boolean(paranormalOutcome.passed);
+    const borderCol = passed ? palette.accent : '#A855F7';
+    const bgCol = passed
+      ? isLight
+        ? 'rgba(198, 244, 50, 0.22)'
+        : 'rgba(198, 244, 50, 0.10)'
+      : isLight
+      ? 'rgba(168, 85, 247, 0.14)'
+      : 'rgba(124, 58, 237, 0.16)';
+    const badgeBg = passed ? palette.accent : '#A855F7';
+    const badgeFg = passed ? palette.onAccent : '#FFFFFF';
+    const badgeLabel = passed ? 'RESISTIU' : 'FALHOU';
+
+    drawRoundRect(ctx, PAD, y, INNER_W, paraH, 12);
+    ctx.fillStyle = bgCol;
+    ctx.fill();
+    ctx.strokeStyle = borderCol;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Badge
+    ctx.font = '800 10px "Inter", system-ui, sans-serif';
+    const bw = Math.ceil(ctx.measureText(badgeLabel).width) + 18;
+    drawRoundRect(ctx, PAD + 16, y + 14, bw, 22, 6);
+    ctx.fillStyle = badgeBg;
+    ctx.fill();
+    ctx.fillStyle = badgeFg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeLabel, PAD + 16 + bw / 2, y + 25.5);
+
+    // Ocultismo X vs DT Y
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = passed ? palette.accentText : isLight ? '#6D28D9' : '#D8B4FE';
+    ctx.font = '700 12px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillText(`Ocultismo ${paranormalOutcome.total} vs DT ${paranormalOutcome.dt}`, W - PAD - 16, y + 25);
+
+    // Mensagem
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = palette.text;
+    ctx.font = '600 12px "Inter", system-ui, sans-serif';
+    const msg = passed
+      ? 'Você suportou o Custo do Paranormal sem perder Sanidade.'
+      : `Perde ${paranormalOutcome.costPe} SAN.`;
+    ctx.fillText(msg, PAD + 16, y + 46, INNER_W - 32);
+
+    if (paranormalOutcome.isSevere) {
+      ctx.fillStyle = isLight ? '#B91C1C' : '#FCA5A5';
+      ctx.font = '700 11px "Inter", system-ui, sans-serif';
+      ctx.fillText(
+        `Falha por 5+: perde ${paranormalOutcome.costPe} SAN permanente (-1 SAN máx.)!`,
+        PAD + 16,
+        y + 66,
+        INNER_W - 32
+      );
+    }
+
+    y += paraH + CARD_GAP;
   }
 
   // 5. Rodapé discreto

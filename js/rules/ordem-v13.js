@@ -209,6 +209,27 @@ export const RITUAL_CUSTO_PE = {
   4: 10,
 };
 
+export const MEDO_SAN_PERMANENTE = {
+  base: 1,
+  discente: 2,
+  verdadeiro: 3,
+};
+
+/**
+ * Regra oficial "Invocando o Medo" (Ordem Paranormal v1.3):
+ * Conjurar um ritual de Medo sempre causa perda obrigatória de:
+ * - SAN atual igual ao custo em PE da versão conjurada
+ * - SAN permanente: 1 (Normal), 2 (Discente) ou 3 (Verdadeiro)
+ */
+export function calcCustoInvocandoMedo(costPe, mode = 'base') {
+  const sanAtualLoss = Math.max(0, Math.trunc(Number(costPe) || 0));
+  const sanPermanenteLoss = MEDO_SAN_PERMANENTE[mode] ?? 1;
+  return {
+    sanAtualLoss,
+    sanPermanenteLoss,
+  };
+}
+
 /**
  * Nível de exposição N: 0% ou 5% -> 1, 10% -> 2, ..., 95% -> 19, 99% -> 20
  */
@@ -239,6 +260,7 @@ export function calcPassivosHabilidades(agente, habilidades = []) {
     pvExtra: 0,
     peExtra: 0,
     sanExtra: 0,
+    metadeSanInicial: false,
     peTurnoExtra: 0,
     peTurnoRituaisExtra: 0,
     defesaExtra: 0,
@@ -254,10 +276,16 @@ export function calcPassivosHabilidades(agente, habilidades = []) {
     bonus.pericias[pid] = (bonus.pericias[pid] || 0) + val;
   };
 
+  const origemNorm = normalizeRuleText(agente?.origem || '');
+  let hasCalejado = origemNorm === 'desgarrado';
+  let hasCicatrizes = origemNorm === 'vitima';
+  let hasTracosOutroLado = origemNorm === 'cultista arrependido';
+
   const seen = new Set();
   for (const hab of habilidades || []) {
     const rawName = String(hab?.nome || '').trim();
     const norm = rawName.toLowerCase();
+    const normAscii = normalizeRuleText(rawName);
     if (!norm) continue;
     const af = Boolean(hab?.afinidade);
     const key = `${norm}|${af}`;
@@ -327,10 +355,12 @@ export function calcPassivosHabilidades(agente, habilidades = []) {
     }
 
     // --- PODERES DE ORIGEM / CLASSE PASSIVOS ---
-    else if (norm === 'calejado') {
-      bonus.pvExtra += n;
-    } else if (norm === 'cicatrizes psicológicas' || norm === 'cicatrizes psicologicas') {
-      bonus.sanExtra += n;
+    else if (normAscii === 'calejado') {
+      hasCalejado = true;
+    } else if (normAscii === 'cicatrizes psicologicas') {
+      hasCicatrizes = true;
+    } else if (normAscii === 'tracos do outro lado') {
+      hasTracosOutroLado = true;
     } else if (norm === 'patrulha') {
       bonus.defesaExtra += 2;
     } else if (norm === 'reflexos defensivos') {
@@ -343,6 +373,20 @@ export function calcPassivosHabilidades(agente, habilidades = []) {
       bonus.peExtra += 1 + impares;
       bonus.peTurnoExtra += 1;
     }
+  }
+
+  // Poderes de Origem aplicados uma única vez (detectados pela Origem do agente ou pela habilidade)
+  if (hasCalejado && n > 0) {
+    bonus.pvExtra += n;
+    bonus.ativos.push(`Calejado (+${n} PV)`);
+  }
+  if (hasCicatrizes && n > 0) {
+    bonus.sanExtra += n;
+    bonus.ativos.push(`Cicatrizes Psicológicas (+${n} SAN)`);
+  }
+  if (hasTracosOutroLado) {
+    bonus.metadeSanInicial = true;
+    bonus.ativos.push('Traços do Outro Lado (SAN inicial reduzida pela metade)');
   }
 
   return bonus;
@@ -362,12 +406,20 @@ export function calcRecursosMax(agente, habilidades = [], itens = []) {
 
   const pvBase = cls.pvInicial + vig + (n - 1) * (cls.pvPorNex + vig);
   const peBase = cls.peInicial + pre + (n - 1) * (cls.pePorNex + pre);
-  const sanBase = cls.sanInicial + (n - 1) * cls.sanPorNex;
+  const sanInicial = passivos.metadeSanInicial ? Math.floor(cls.sanInicial / 2) : cls.sanInicial;
+  const sanBase = sanInicial + (n - 1) * cls.sanPorNex;
+
+  const pvAutoMax = pvBase + passivos.pvExtra + passivosItens.pvBonus;
+  const peAutoMax = peBase + passivos.peExtra + passivosItens.peBonus;
+  const sanAutoMax = sanBase + passivos.sanExtra;
 
   return {
-    pvMax: Math.max(1, pvBase + (Number(agente.pv_max_extra) || 0) + passivos.pvExtra + passivosItens.pvBonus),
-    peMax: Math.max(1, peBase + (Number(agente.pe_max_extra) || 0) + passivos.peExtra + passivosItens.peBonus),
-    sanMax: Math.max(1, sanBase + (Number(agente.san_max_extra) || 0) + passivos.sanExtra),
+    pvMax: Math.max(1, pvAutoMax + (Number(agente.pv_max_extra) || 0)),
+    peMax: Math.max(1, peAutoMax + (Number(agente.pe_max_extra) || 0)),
+    sanMax: Math.max(0, sanAutoMax + (Number(agente.san_max_extra) || 0)),
+    pvAutoMax,
+    peAutoMax,
+    sanAutoMax,
     passivos,
     passivosItens,
   };

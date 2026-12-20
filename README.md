@@ -29,13 +29,13 @@ Projetada para rodar sem build step diretamente no **GitHub Pages**, com persist
   - **Mobile:** Drawer lateral de navegação + botão flutuante (**FAB `3×3`**) para alternar rapidamente entre seções sem rolagem excessiva.
 
 ### 2. Motor de Regras v1.3 (Cálculos Automáticos)
-- **Recursos e Progressão:** cálculo automático de **PV**, **PE**, **SAN** e **PE/Turno** por Classe e NEX (`0%` a `99%`), além de **DT de Rituais** (`10 + Limite de PE + PRE`), **Defesa** (`10 + AGI + Equipamento + Outros`), **Bloqueio** (`Fortitude`) e **Esquiva** (`Defesa + Reflexos`).
-- **Carga & Patente:** cálculo automático de carga máxima (`5 × FOR`, mínimo `2`), alerta de sobrecarga, e progressão automática de **Patente**, **Prestígio**, **Crédito** e **Limites de Itens por Categoria (I–IV)** com opção de **override manual** na aba Inventário.
+- **Recursos e Progressão:** cálculo automático de **PV**, **PE**, **SAN** e **PE/Turno** por Classe e NEX (`0%` a `99%`), badges automáticos de estados críticos (**`MACHUCADO`**, **`MORRENDO`**, **`PERTURBADO`** e **`ENLOUQUECENDO`** com contador clicável de 3 rodadas), **DT de Rituais** (`10 + Limite de PE + PRE`), **Defesa** (`10 + AGI + Equipamento + Outros`), **Bloqueio** (`Fortitude`) e **Esquiva** (`Defesa + Reflexos`).
+- **Carga & Patente:** cálculo automático de carga máxima (`5 × FOR`, mínimo `2`), penalidade automática de **Sobrecarga (`-5` em perícias `+` e `-3m` no Deslocamento)**, alerta de limite absoluto (**`Impossível carregar`** acima de `2× carga máx`), e progressão automática de **Patente**, **Prestígio**, **Crédito** e **Limites de Itens por Categoria (I–IV)** com opção de **override manual** na aba Inventário.
 
 ### 3. Catálogos Completos v1.3 (JSON Estático)
 - **26 Origens** (`data/origens.json`) com perícias treinadas e poder de origem.
 - **101 Habilidades & Poderes** (`data/habilidades.json`): poderes de Combatente (28), Especialista (26), Ocultista (25) — incluindo **60 Habilidades de Trilha** — e **22 Poderes Paranormais** com suporte a **Afinidade**.
-- **82 Rituais** (`data/rituais.json`): 1º ao 4º círculo, com modos **Base / Discente / Verdadeiro**, rolagens dedicadas e filtro/seletor inteligente para rituais de elemento **`Varia`**.
+- **82 Rituais** (`data/rituais.json`): 1º ao 4º círculo, com modos **Base / Discente / Verdadeiro**, **Teste do Paranormal (Ocultismo · DT `20 + PE`)** em 3D, botão opcional **`Gastar X PE`** e filtro/seletor inteligente para rituais de elemento **`Varia`**.
 - **106 Itens** (`data/itens.json`): armas simples, táticas e pesadas, munições, proteções, equipamentos gerais e itens amaldiçoados, além da biblioteca pessoal **Meus Itens** para itens customizados.
 - **58 Melhorias** (`data/melhorias.json`): **23 Modificações** e **35 Maldições** com validação estrita de compatibilidade por tipo/subtipo de item, recálculo automático de Categoria, bônus de ataque/dano/crítico/defesa/resistências e seção **`Melhorias Aplicadas`** nos cards expandidos (com descrição completa v1.3).
 
@@ -43,7 +43,7 @@ Projetada para rodar sem build step diretamente no **GitHub Pages**, com persist
 - **Sincronização Inventário ↔ Combate / Defesa / Resistências:** equipar armas, proteções, acessórios ou itens amaldiçoados reflete automaticamente nos ataques, na Defesa e nas Resistências do agente.
 - **Munições & Modificações:** trava de munição compatível para armas de fogo/disparo e seletor rápido de munições modificadas (*Dum Dum* `+1` multiplicador de crítico, *Explosiva* `+2d6` dano).
 - **Múltiplos Danos Extras:** suporte a danos adicionais por ataque (ex.: maldições elementais, *Sanguinária*, *Vibrante*, etc.) rolados na sequência.
-- **Passivos de Habilidades & Ataque Especial:** aplicação automática de passivos como *Golpe Pesado* (`+1d`), *Mão Pesada*, *Golpe de Sorte*, *Segurar o Gatilho*, *Tiro Certeiro*, *Combater com Duas Armas* e seletor de **Ataque Especial** (em Ataque ou Dano).
+- **Passivos de Habilidades & Ataque Especial:** aplicação automática de passivos como *Golpe Pesado* (`+1d`), *Mão Pesada*, *Golpe de Sorte*, *Segurar o Gatilho*, *Tiro Certeiro*, *Combater com Duas Armas* e seletor de **Ataque Especial** (em Ataque ou Dano) com botão opcional **`Gastar X PE`**.
 - **Regras Específicas de Armas:**
   - **Motosserra:** penalidade automática de `-1d20` no teste de ataque (seguindo a regra v1.3 para atributos ≤ 1) e **dados `d6` explosivos** (cada `6` rola `+1d6` encadeado, exibido nos dados 3D, chips e PNG).
   - **Fuzil de Precisão:** toggle **`Mirar (+5 margem)`** liberado automaticamente para agentes **Veteranos/Experts em Pontaria (`≥ +10`)**.
