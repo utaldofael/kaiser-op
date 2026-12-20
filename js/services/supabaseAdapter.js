@@ -321,6 +321,21 @@ function executeMaybeSingle(builder) {
   return builder.single();
 }
 
+function normalizeExpectedVersion(options) {
+  if (!options || options.expectedVersion === undefined || options.expectedVersion === null) {
+    return null;
+  }
+  const v = options.expectedVersion;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) {
+    throw new SupabaseAdapterError(
+      'SUPABASE_VALIDATION',
+      'Versão esperada inválida para atualização da ficha.',
+      { operation: 'updateAgente', expectedVersion: v }
+    );
+  }
+  return v;
+}
+
 export function createSupabaseAdapter(supabaseClient) {
   if (!supabaseClient) {
     throw new Error('[supabaseAdapter] Cliente Supabase não inicializado.');
@@ -377,21 +392,38 @@ export function createSupabaseAdapter(supabaseClient) {
       return data;
     },
 
-    async updateAgente(id, patch) {
+    async updateAgente(id, patch, options = {}) {
+      const expectedVersion = normalizeExpectedVersion(options);
       const safePatch = prepareTablePayload('agentes', patch);
       if (Object.keys(safePatch).length === 0) {
         return this.getAgente(id);
       }
-      const { data } = await runQuery('updateAgente', () =>
-        executeMaybeSingle(
-          supabaseClient
-            .from('agentes')
-            .update(safePatch)
-            .eq('id', id)
-            .select()
-        )
-      );
-      return data || null;
+      const { data } = await runQuery('updateAgente', () => {
+        let query = supabaseClient
+          .from('agentes')
+          .update(safePatch)
+          .eq('id', id);
+        if (expectedVersion !== null) {
+          query = query.eq('version', expectedVersion);
+        }
+        return executeMaybeSingle(query.select());
+      });
+      if (data) return data;
+      if (expectedVersion !== null) {
+        const current = await this.getAgente(id);
+        if (current) {
+          throw new SupabaseAdapterError(
+            'SUPABASE_CONFLICT',
+            'Esta ficha foi modificada em outra sessão ou dispositivo. Recarregue antes de salvar novamente.',
+            {
+              operation: 'updateAgente',
+              expectedVersion,
+              currentVersion: current.version ?? null,
+            }
+          );
+        }
+      }
+      return null;
     },
 
     async deleteAgente(id) {

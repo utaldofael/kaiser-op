@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Onda B (B1+B2) — Controle Otimista de Concorrência</title>
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #sandbox { position: fixed; left: -9999px; top: 0; width: 1100px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Onda B (B1+B2) — Controle Otimista de Concorrência</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+  <div id="sandbox"></div>
+  <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+    <div id="modal-container" class="modal-container" role="dialog" aria-modal="true" tabindex="-1"></div>
+  </div>
+  <div id="dice-overlay" class="dice-overlay hidden" aria-hidden="true"></div>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module">
+    const origFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (typeof input === 'string' && input.startsWith('./data/')) {
+        return origFetch('../data/' + input.slice('./data/'.length), init);
+      }
+      return origFetch(input, init);
+    };
+
+    import { repository, setRepositoryAdapter } from '../js/services/repository.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+    import { createSupabaseAdapter, SupabaseAdapterError } from '../js/services/supabaseAdapter.js';
+    import { renderSheet, destroyActiveTab } from '../js/views/sheet.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const sandbox = document.getElementById('sandbox');
+    const toastRoot = document.getElementById('toast-stack');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const results = [];
+    const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function createVersionedMockSupabase({ updateDelayMs = 0, failNextUpdate = false } = {}) {
+      const log = [];
+      const store = {
+        agentes: [],
+        agente_itens: [],
+        agente_ataques: [],
+        agente_habilidades: [],
+        agente_rituais: [],
+        usuario_itens_custom: [],
+      };
+      let seq = 1;
+      let shouldFailNext = failNextUpdate;
+
+      return {
+        log,
+        store,
+        setFailNextUpdate(v) { shouldFailNext = v; },
+        from(table) {
+          return {
+            select() {
+              const filters = [];
+              const entry = { op: 'select', table, filters };
+              log.push(entry);
+              const exec = async () => {
+                let rows = [...(store[table] || [])];
+                for (const f of filters) rows = rows.filter((r) => r[f.col] === f.val);
+                return { data: rows, error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                order() { return builder; },
+                maybeSingle: async () => {
+                  const res = await exec();
+                  return { data: res.data[0] || null, error: null };
+                },
+                single: async () => {
+                  const res = await exec();
+                  return { data: res.data[0] || null, error: null };
+                },
+                then: (res, rej) => exec().then(res, rej),
+              };
+              return builder;
+            },
+            insert(payload) {
+              const entry = { op: 'insert', table, payload: structuredClone(payload) };
+              log.push(entry);
+              return {
+                select: () => ({
+                  single: async () => {
+                    const row = {
+                      id: `10000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`,
+                      version: 1,
+                      created_at: new Date().toISOString(),
+                      updated_at: new Date().toISOString(),
+                      ...structuredClone(payload),
+                    };
+                    store[table].push(row);
+                    return { data: structuredClone(row), error: null };
+                  },
+                }),
+              };
+            },
+            update(patch) {
+              const filters = [];
+              const entry = { op: 'update', table, patch: structuredClone(patch), filters, matched: false };
+              log.push(entry);
+              const execUpdate = async () => {
+                if (updateDelayMs > 0) await wait(updateDelayMs);
+                if (shouldFailNext) {
+                  shouldFailNext = false;
+                  return { data: null, error: new TypeError('Failed to fetch') };
+                }
+                const idx = (store[table] || []).findIndex((row) =>
+                  filters.every((f) => row[f.col] === f.val)
+                );
+                if (idx === -1) {
+                  entry.matched = false;
+                  return { data: null, error: null };
+                }
+                entry.matched = true;
+                const prev = store[table][idx];
+                const next = {
+                  ...prev,
+                  ...structuredClone(patch),
+                  version: (prev.version || 1) + 1,
+                  updated_at: new Date().toISOString(),
+                };
+                store[table][idx] = next;
+                return { data: structuredClone(next), error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                select: () => ({
+                  maybeSingle: execUpdate,
+                  single: execUpdate,
+                }),
+              };
+              return builder;
+            },
+            delete() {
+              return {
+                eq: async (col, val) => {
+                  store[table] = (store[table] || []).filter((r) => r[col] !== val);
+                  return { error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    }
+
+    async function runTest(num, name, fn) {
+      destroyActiveTab();
+      setRepositoryAdapter(localAdapter);
+      localStorage.removeItem(STORAGE_KEY);
+      sandbox.innerHTML = '';
+      toastRoot.innerHTML = '';
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      } finally {
+        destroyActiveTab();
+        setRepositoryAdapter(localAdapter);
+      }
+    }
+
+    // 1. Repository repassa options.expectedVersion sem incluir no payload
+    await runTest(1, 'Repository: updateAgente funciona sem options e repassa expectedVersion fora do payload', async () => {
+      const mock = createVersionedMockSupabase();
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+
+      const created = await repository.createAgente({ nome: 'Repo Test', classe: 'Combatente', nex: 5 });
+      const u1 = await repository.updateAgente(created.id, { pv_atual: 18 });
+      assert(u1.version === 2 && u1.pv_atual === 18, 'updateAgente sem options falhou');
+
+      const u2 = await repository.updateAgente(created.id, { pv_atual: 15 }, { expectedVersion: 2 });
+      assert(u2.version === 3 && u2.pv_atual === 15, 'updateAgente com expectedVersion falhou');
+
+      const lastUpd = mock.log.filter((c) => c.op === 'update').pop();
+      assert(!('expectedVersion' in lastUpd.patch) && !('version' in lastUpd.patch), 'expectedVersion/version vazou no payload');
+      assert(lastUpd.filters.some((f) => f.col === 'version' && f.val === 2), 'Filtro atômico .eq("version", 2) ausente');
+    });
+
+    // 2. SupabaseAdapter: conflito atômico lança SUPABASE_CONFLICT com details e não altera o registro
+    await runTest(2, 'SupabaseAdapter: versão divergente lança SUPABASE_CONFLICT, não altera registro e inexistente retorna null', async () => {
+      const mock = createVersionedMockSupabase();
+      const adapter = createSupabaseAdapter(mock);
+
+      const ag = await adapter.createAgente({ nome: 'Original', classe: 'Especialista', nex: 10 });
+      await adapter.updateAgente(ag.id, { nome: 'Versão 2' }, { expectedVersion: 1 });
+
+      let caught = null;
+      try {
+        await adapter.updateAgente(ag.id, { nome: 'Sobrescrita Antiga' }, { expectedVersion: 1 });
+      } catch (err) {
+        caught = err;
+      }
+
+      assert(caught instanceof SupabaseAdapterError && caught.code === 'SUPABASE_CONFLICT', `Esperado SUPABASE_CONFLICT, obtido ${caught?.code}`);
+      assert(caught.details.expectedVersion === 1 && caught.details.currentVersion === 2, `Details incorretos: ${JSON.stringify(caught.details)}`);
+      assert(mock.store.agentes[0].nome === 'Versão 2' && mock.store.agentes[0].version === 2, 'Registro foi alterado apesar do conflito');
+
+      const missing = await adapter.updateAgente('99999999-0000-4000-8000-000000000099', { nome: 'X' }, { expectedVersion: 1 });
+      assert(missing === null, 'Agente inexistente com expectedVersion deveria retornar null');
+    });
+
+    // 3. LocalAdapter: version inicial 1, incremento, conflito sem mutação e retrocompatibilidade de ficha legada
+    await runTest(3, 'LocalAdapter: versionamento, conflito sem mutação e retrocompatibilidade com ficha legada sem version', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Local V1', classe: 'Ocultista', nex: 5 });
+      assert(ag.version === 1, `Esperado version 1, obtido ${ag.version}`);
+
+      const u1 = await localAdapter.updateAgente(ag.id, { pe_atual: 1 }, { expectedVersion: 1 });
+      assert(u1.version === 2 && u1.pe_atual === 1, 'Incremento de versão local falhou');
+
+      let conflictErr = null;
+      try {
+        await localAdapter.updateAgente(ag.id, { pe_atual: 99 }, { expectedVersion: 1 });
+      } catch (err) {
+        conflictErr = err;
+      }
+      assert(conflictErr && conflictErr.code === 'SUPABASE_CONFLICT', 'LocalAdapter deveria lançar SUPABASE_CONFLICT');
+      assert(conflictErr.details.expectedVersion === 1 && conflictErr.details.currentVersion === 2, 'Details locais incorretos');
+      assert((await localAdapter.getAgente(ag.id)).pe_atual === 1, 'Conflito no localAdapter modificou dados');
+
+      // Ficha legada sem campo version no localStorage
+      const rawDb = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      delete rawDb.agentes[0].version;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(rawDb));
+
+      const legacyUpd = await localAdapter.updateAgente(ag.id, { nome: 'Legado Atualizado' }, { expectedVersion: 1 });
+      assert(legacyUpd.version === 2 && legacyUpd.nome === 'Legado Atualizado', 'Ficha legada sem version deveria assumir 1 -> 2');
+    });
+
+    // 4. Concorrência entre dois clientes independentes (Cliente A e Cliente B)
+    await runTest(4, 'Concorrência 2 Clientes: A salva v1->v2, B tenta com v1, recebe conflito e dados de A ficam intactos', async () => {
+      const sharedMock = createVersionedMockSupabase();
+      const clientA = createSupabaseAdapter(sharedMock);
+      const clientB = createSupabaseAdapter(sharedMock);
+
+      const created = await clientA.createAgente({ nome: 'Agente Compartilhado', classe: 'Combatente', nex: 15, pv_atual: 30 });
+      const snapA = await clientA.getAgente(created.id);
+      const snapB = await clientB.getAgente(created.id);
+      assert(snapA.version === 1 && snapB.version === 1, 'Ambos deveriam carregar version 1');
+
+      const savedA = await clientA.updateAgente(created.id, { pv_atual: 22 }, { expectedVersion: snapA.version });
+      assert(savedA.version === 2 && savedA.pv_atual === 22, 'Cliente A deveria salvar com sucesso');
+
+      let errB = null;
+      try {
+        await clientB.updateAgente(created.id, { pv_atual: 5 }, { expectedVersion: snapB.version });
+      } catch (err) {
+        errB = err;
+      }
+      assert(errB && errB.code === 'SUPABASE_CONFLICT', 'Cliente B deveria receber conflito');
+      const finalState = await clientA.getAgente(created.id);
+      assert(finalState.pv_atual === 22 && finalState.version === 2, 'Dados do Cliente A foram sobrescritos');
+    });
+
+    // 5. Fila de salvamento na mesma aba (sheet.js): duas edições rápidas sem falso conflito
+    await runTest(5, 'Sheet Fila Serializada: duas alterações rápidas na mesma aba usam v1->v2->v3 sem falso conflito', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 35 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+
+      const ag = await repository.createAgente({
+        nome: 'Fila Sheet',
+        classe: 'Combatente',
+        origem: 'Militar',
+        nex: 10,
+        pv_atual: 24,
+        pe_atual: 4,
+        san_atual: 15,
+        atributos: { agi: 2, for: 2, int: 1, pre: 1, vig: 2 },
+        pericias: {},
+        descricao: { anotacoes: '', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+      });
+
+      await renderSheet(sandbox, ag.id);
+      const pvInput = sandbox.querySelector('[data-res-input="pv"]');
+      const peInput = sandbox.querySelector('[data-res-input="pe"]');
+      assert(pvInput && peInput, 'Inputs de PV/PE não encontrados');
+
+      // Dispara duas alterações rápidas quase simultâneas
+      pvInput.value = '19';
+      pvInput.dispatchEvent(new Event('change', { bubbles: true }));
+      peInput.value = '2';
+      peInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await wait(160);
+
+      const updates = mock.log.filter((c) => c.op === 'update' && c.table === 'agentes');
+      assert(updates.length === 2, `Esperado 2 updates, executados ${updates.length}`);
+      assert(updates[0].filters.some((f) => f.col === 'version' && f.val === 1), '1º update deveria usar version 1');
+      assert(updates[1].filters.some((f) => f.col === 'version' && f.val === 2), '2º update deveria usar version 2');
+      assert(mock.store.agentes[0].pv_atual === 19 && mock.store.agentes[0].pe_atual === 2 && mock.store.agentes[0].version === 3, 'Ambos campos deveriam persistir com version 3');
+      assert(toastRoot.querySelectorAll('.roll-toast').length === 0, 'Não deveria exibir toast de erro');
+    });
+
+    // 6. Recuperação: falha de rede não trava fila + conflito preserva rascunho na Descrição sem retry infinito
+    await runTest(6, 'Recuperação: falha não trava a fila e conflito preserva rascunho da Descrição sem retry infinito', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 15 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+
+      const ag = await repository.createAgente({
+        nome: 'Recuperação Sheet',
+        classe: 'Especialista',
+        origem: 'Investigador',
+        nex: 10,
+        pv_atual: 18,
+        pe_atual: 5,
+        san_atual: 18,
+        atributos: { agi: 2, for: 1, int: 3, pre: 2, vig: 1 },
+        pericias: {},
+        descricao: { anotacoes: 'Inicial', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+      });
+
+      await renderSheet(sandbox, ag.id);
+
+      // 1) Falha temporária de rede na 1ª gravação NÃO pode travar a 2ª gravação
+      mock.setFailNextUpdate(true);
+      const pvInput = sandbox.querySelector('[data-res-input="pv"]');
+      pvInput.value = '14';
+      pvInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(60);
+
+      pvInput.value = '12';
+      pvInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(80);
+      assert(mock.store.agentes[0].pv_atual === 12 && mock.store.agentes[0].version === 2, 'Fila travou após erro de rede');
+
+      // 2) Simula edição concorrente externa (version 2 -> 3) enquanto usuário edita Descrição
+      sandbox.querySelector('[data-tab-id="descricao"]').click();
+      await wait(20);
+      mock.store.agentes[0].version = 3;
+
+      const anotArea = sandbox.querySelector('textarea[data-desc-key="anotacoes"]');
+      assert(anotArea, 'Textarea de anotações não encontrada');
+      anotArea.value = 'Rascunho precioso em conflito';
+      anotArea.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const beforeCount = mock.log.filter((c) => c.op === 'update').length;
+      await wait(450); // aguarda debounce (350ms) + tentativa única
+      const afterCount = mock.log.filter((c) => c.op === 'update').length;
+
+      assert(afterCount === beforeCount + 1, `Esperado exatamente 1 tentativa (sem retry infinito), obtido ${afterCount - beforeCount}`);
+      assert(sandbox.querySelector('textarea[data-desc-key="anotacoes"]')?.value === 'Rascunho precioso em conflito', 'Rascunho foi perdido após conflito');
+      assert(toastRoot.textContent.includes('Conflito de Versão'), 'Toast de Conflito de Versão não exibido');
+    });
+
+    // 7. Correção A: patches compostos na fila (+1 rápido e duas perícias diferentes) não se sobrescrevem
+    await runTest(7, 'Correção A: cliques rápidos em +1 PV e edições rápidas em perícias preservam todas as alterações', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 35 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+
+      const ag = await repository.createAgente({
+        nome: 'Patches Compostos',
+        classe: 'Combatente',
+        origem: 'Militar',
+        nex: 10,
+        pv_atual: 20,
+        pe_atual: 4,
+        san_atual: 15,
+        atributos: { agi: 2, for: 2, int: 1, pre: 1, vig: 2 },
+        pericias: {},
+        descricao: { anotacoes: '', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+      });
+
+      await renderSheet(sandbox, ag.id);
+
+      // Dois cliques rápidos em +1 PV
+      const plusOnePv = sandbox.querySelector('[data-res="pv"][data-delta="1"]');
+      assert(plusOnePv, 'Botão +1 de PV não encontrado');
+      plusOnePv.click();
+      plusOnePv.click();
+
+      // Edições rápidas em duas perícias distintas + duas propriedades da mesma perícia
+      const lutaTreino = sandbox.querySelector('[data-skill-treino="luta"]');
+      const lutaOutros = sandbox.querySelector('[data-skill-outros="luta"]');
+      const pontariaTreino = sandbox.querySelector('[data-skill-treino="pontaria"]');
+      assert(lutaTreino && lutaOutros && pontariaTreino, 'Controles de perícias não encontrados');
+
+      lutaTreino.value = '5';
+      lutaTreino.dispatchEvent(new Event('change', { bubbles: true }));
+      lutaOutros.value = '2';
+      lutaOutros.dispatchEvent(new Event('change', { bubbles: true }));
+      pontariaTreino.value = '10';
+      pontariaTreino.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await wait(320);
+
+      const saved = mock.store.agentes[0];
+      assert(saved.pv_atual === 22, `Esperado pv_atual 22 após dois +1 rápidos, obtido ${saved.pv_atual}`);
+      assert(saved.pericias?.luta?.treino === 5, `Luta treino perdido: ${JSON.stringify(saved.pericias)}`);
+      assert(saved.pericias?.luta?.outros === 2, `Luta outros perdido: ${JSON.stringify(saved.pericias)}`);
+      assert(saved.pericias?.pontaria?.treino === 10, `Pontaria treino perdido: ${JSON.stringify(saved.pericias)}`);
+      assert(saved.version === 6, `Esperado version 6 após 5 operações serializadas, obtido ${saved.version}`);
+      assert(toastRoot.querySelectorAll('.roll-toast').length === 0, 'Não deveria exibir toast de erro');
+    });
+
+    // 8. Correção B: campos localizados preservam valor digitado em conflito, mas revertem em erro de rede
+    await runTest(8, 'Correção B: conflito preserva valores nos inputs localizados; erro de rede continua revertendo', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 15 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+
+      const ag = await repository.createAgente({
+        nome: 'Nome Original',
+        classe: 'Especialista',
+        origem: 'Investigador',
+        nex: 10,
+        pv_atual: 18,
+        pe_atual: 5,
+        san_atual: 18,
+        atributos: { agi: 2, for: 1, int: 3, pre: 2, vig: 1 },
+        pericias: { luta: { treino: 0, outros: 0 } },
+        descricao: { anotacoes: '', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+      });
+
+      await renderSheet(sandbox, ag.id);
+
+      // 1) Erro de rede NÃO é conflito -> deve reverter input localizado
+      mock.setFailNextUpdate(true);
+      const nomeInput = sandbox.querySelector('[data-field="nome"]');
+      assert(nomeInput, 'Input de nome não encontrado');
+      nomeInput.value = 'Falha Rede';
+      nomeInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(60);
+      assert(nomeInput.value === 'Nome Original', `Erro de rede deveria reverter nome, obtido "${nomeInput.value}"`);
+
+      // 2) Simula conflito externo (version 1 -> 2) -> inputs localizados devem preservar o valor digitado
+      mock.store.agentes[0].version = 2;
+
+      nomeInput.value = 'Nome Em Conflito';
+      nomeInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+      const pvInput = sandbox.querySelector('[data-res-input="pv"]');
+      pvInput.value = '9';
+      pvInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+      const lutaTreino = sandbox.querySelector('[data-skill-treino="luta"]');
+      lutaTreino.value = '5';
+      lutaTreino.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await wait(140);
+
+      assert(nomeInput.value === 'Nome Em Conflito', `Nome foi revertido no conflito: "${nomeInput.value}"`);
+      assert(pvInput.value === '9', `PV input foi revertido no conflito: "${pvInput.value}"`);
+      assert(lutaTreino.value === '5', `Treino de Luta foi revertido no conflito: "${lutaTreino.value}"`);
+      assert(toastRoot.textContent.includes('Conflito de Versão'), 'Toast de Conflito de Versão não exibido');
+    });
+
+    // Restaurar ambiente
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    else localStorage.removeItem(STORAGE_KEY);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

@@ -20,7 +20,7 @@ export const repository = {
   listAgentes: () => activeAdapter.listAgentes(),
   getAgente: (id) => activeAdapter.getAgente(id),
   createAgente: (data) => activeAdapter.createAgente(data),
-  updateAgente: (id, patch) => activeAdapter.updateAgente(id, patch),
+  updateAgente: (id, patch, options = {}) => activeAdapter.updateAgente(id, patch, options),
   deleteAgente: (id) => activeAdapter.deleteAgente(id),
   duplicateAgente: (id) => activeAdapter.duplicateAgente(id),
   exportAgenteBundle: (id) => activeAdapter.exportAgenteBundle(id),

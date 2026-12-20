@@ -146,24 +146,55 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     ]);
   };
 
-  const saveAgentPatch = async (patch, rerender = true) => {
-    try {
-      const updated = await repository.updateAgente(agenteId, patch);
-      if (updated) {
-        agente = updated;
-        setActiveRollAgent(agente);
+  let agentSaveQueue = Promise.resolve();
+
+  const saveAgentPatchDetailed = (patchOrBuilder, rerender = true) => {
+    const executeSave = async () => {
+      try {
+        const patch =
+          typeof patchOrBuilder === 'function'
+            ? patchOrBuilder(getLatestState())
+            : patchOrBuilder;
+        if (!patch || typeof patch !== 'object') {
+          return { ok: true, conflict: false };
+        }
+        const expectedVersion =
+          Number.isInteger(agente?.version) && agente.version >= 1
+            ? agente.version
+            : undefined;
+        const options = expectedVersion !== undefined ? { expectedVersion } : {};
+        const updated = await repository.updateAgente(agenteId, patch, options);
+        if (updated) {
+          agente = updated;
+          setActiveRollAgent(agente);
+        }
+        if (rerender) {
+          draw();
+        }
+        return { ok: true, conflict: false };
+      } catch (err) {
+        const isConflict = err?.code === 'SUPABASE_CONFLICT';
+        showErrorToast(
+          isConflict
+            ? 'Esta ficha foi modificada em outra sessão. Suas alterações locais foram preservadas em tela — recarregue a ficha antes de salvar novamente.'
+            : err.message || 'Não foi possível salvar a alteração.',
+          isConflict ? 'Conflito de Versão' : 'Erro ao Salvar'
+        );
+        if (rerender && !isConflict) {
+          draw();
+        }
+        return { ok: false, conflict: isConflict };
       }
-      if (rerender) {
-        draw();
-      }
-      return true;
-    } catch (err) {
-      showErrorToast(err.message || 'Não foi possível salvar a alteração.', 'Erro ao Salvar');
-      if (rerender) {
-        draw();
-      }
-      return false;
-    }
+    };
+
+    const run = agentSaveQueue.then(executeSave, executeSave);
+    agentSaveQueue = run.catch(() => {});
+    return run;
+  };
+
+  const saveAgentPatch = async (patchOrBuilder, rerender = true) => {
+    const res = await saveAgentPatchDetailed(patchOrBuilder, rerender);
+    return res.ok;
   };
 
   const refresh = async () => {
@@ -717,6 +748,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     bindSheetEvents(root, {
       getLatestState,
       saveAgentPatch,
+      saveAgentPatchDetailed,
       refresh,
       redraw: draw,
       isStale: stale,
@@ -907,6 +939,7 @@ function bindSheetEvents(
   {
     getLatestState,
     saveAgentPatch,
+    saveAgentPatchDetailed,
     refresh,
     redraw,
     isStale,
@@ -933,24 +966,26 @@ function bindSheetEvents(
             return;
           }
         }
-        const cls = CLASSES[value];
-        const validTrilha = cls?.trilhas?.includes(agente.trilha) ? agente.trilha : '';
-        await saveAgentPatch({
-          classe: value,
-          trilha: validTrilha,
-          proficiencias: cls ? cls.proficiencias : agente.proficiencias,
+        await saveAgentPatchDetailed(({ agente: latestAgente }) => {
+          const cls = CLASSES[value];
+          const validTrilha = cls?.trilhas?.includes(latestAgente.trilha) ? latestAgente.trilha : '';
+          return {
+            classe: value,
+            trilha: validTrilha,
+            proficiencias: cls ? cls.proficiencias : latestAgente.proficiencias,
+          };
         });
       } else if (field === 'nome') {
-        const ok = await saveAgentPatch({ nome: value }, false);
-        if (ok) {
+        const res = await saveAgentPatchDetailed({ nome: value }, false);
+        if (res.ok) {
           updateNameDom();
-        } else {
-          el.value = agente.nome || '';
+        } else if (!res.conflict) {
+          el.value = getLatestState().agente.nome || '';
         }
       } else {
-        const ok = await saveAgentPatch({ [field]: value }, false);
-        if (!ok) {
-          el.value = agente[field] || '';
+        const res = await saveAgentPatchDetailed({ [field]: value }, false);
+        if (!res.ok && !res.conflict) {
+          el.value = getLatestState().agente[field] || '';
         }
       }
     });
@@ -958,27 +993,30 @@ function bindSheetEvents(
 
   // Campo Equip. sincronizado com itens equipados (salva apenas o delta manual sem re-renderizar a ficha)
   root.querySelector('[data-equip-total]')?.addEventListener('change', async (e) => {
-    const { combate } = getLatestState();
     const desiredTotal = Number(e.target.value) || 0;
-    const manualDelta = desiredTotal - (combate.bonusProtecoesEquipadas || 0);
-    const ok = await saveAgentPatch({ defesa_equip: manualDelta }, false);
-    if (ok) {
+    const res = await saveAgentPatchDetailed(
+      ({ combate: latestCombate }) => ({
+        defesa_equip: desiredTotal - (latestCombate.bonusProtecoesEquipadas || 0),
+      }),
+      false
+    );
+    if (res.ok) {
       updateDefenseAndReactionsDom();
-    } else {
-      e.target.value = String(combate.equipTotal);
+    } else if (!res.conflict) {
+      e.target.value = String(getLatestState().combate.equipTotal);
     }
   });
 
   // Campos numéricos de defesa (Outros) — atualização localizada preserva foco, abas, filtros e cards
   root.querySelectorAll('[data-num-field]').forEach((el) => {
     el.addEventListener('change', async () => {
-      const { agente } = getLatestState();
       const field = el.dataset.numField;
-      const ok = await saveAgentPatch({ [field]: Number(el.value) || 0 }, false);
-      if (ok) {
+      const nextVal = Number(el.value) || 0;
+      const res = await saveAgentPatchDetailed({ [field]: nextVal }, false);
+      if (res.ok) {
         updateDefenseAndReactionsDom();
-      } else {
-        el.value = String(Number(agente[field]) || 0);
+      } else if (!res.conflict) {
+        el.value = String(Number(getLatestState().agente[field]) || 0);
       }
     });
   });
@@ -997,26 +1035,31 @@ function bindSheetEvents(
     await saveAgentPatch({ nex: Number.isNaN(parsed) ? 5 : parsed });
   });
 
-  // Botões de passo das barras PV / SAN / PE (atualização localizada)
+  // Botões de passo das barras PV / SAN / PE (atualização localizada, calculada dentro da fila)
   root.querySelectorAll('[data-res]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const { agente, max } = getLatestState();
       const key = btn.dataset.res;
       const delta = Number(btn.dataset.delta);
       const field = `${key}_atual`;
-      const current = Number(agente[field] ?? max[`${key}Max`]);
-      const next = Math.max(0, current + delta);
-      await saveAgentPatch({ [field]: next }, false);
-      updateResourceBarDom(key);
+      const res = await saveAgentPatchDetailed(({ agente: latestAgente, max: latestMax }) => {
+        const current = Number(latestAgente[field] ?? latestMax[`${key}Max`]);
+        return { [field]: Math.max(0, current + delta) };
+      }, false);
+      if (res.ok || !res.conflict) {
+        updateResourceBarDom(key);
+      }
     });
   });
 
-  // Input direto das barras PV / SAN / PE (atualização localizada)
+  // Input direto das barras PV / SAN / PE (atualização localizada; preserva valor digitado em conflito)
   root.querySelectorAll('[data-res-input]').forEach((input) => {
     input.addEventListener('change', async () => {
       const key = input.dataset.resInput;
-      await saveAgentPatch({ [`${key}_atual`]: Math.max(0, Number(input.value) || 0) }, false);
-      updateResourceBarDom(key);
+      const nextVal = Math.max(0, Number(input.value) || 0);
+      const res = await saveAgentPatchDetailed({ [`${key}_atual`]: nextVal }, false);
+      if (res.ok || !res.conflict) {
+        updateResourceBarDom(key);
+      }
     });
   });
 
@@ -1028,14 +1071,21 @@ function bindSheetEvents(
     const toggleBtn = root.querySelector('#btn-toggle-attr-edit');
     if (toggleBtn) toggleBtn.disabled = true;
 
-    const { agente } = getLatestState();
-    const nextAttrs = { ...(agente.atributos || { agi: 1, for: 1, int: 1, pre: 1, vig: 1 }) };
+    const editedAttrs = {};
     root.querySelectorAll('[data-edit-attr]').forEach((inp) => {
-      nextAttrs[inp.dataset.editAttr] = Math.max(0, Math.min(10, Number(inp.value) || 0));
+      editedAttrs[inp.dataset.editAttr] = Math.max(0, Math.min(10, Number(inp.value) || 0));
     });
 
     try {
-      const ok = await saveAgentPatch({ atributos: nextAttrs }, false);
+      const ok = await saveAgentPatch(
+        ({ agente: latestAgente }) => ({
+          atributos: {
+            ...(latestAgente.atributos || { agi: 1, for: 1, int: 1, pre: 1, vig: 1 }),
+            ...editedAttrs,
+          },
+        }),
+        false
+      );
       if (ok) {
         isEditingAttrs = false;
         redraw();
@@ -1182,53 +1232,57 @@ function bindSheetEvents(
     });
   });
 
-  // Alteração de atributo-base de uma perícia (atualização localizada)
+  // Alteração de atributo-base de uma perícia (atualização localizada, calculada dentro da fila)
   root.querySelectorAll('[data-skill-attr]').forEach((sel) => {
     sel.addEventListener('change', async () => {
-      const { agente } = getLatestState();
       const pid = sel.dataset.skillAttr;
-      const pericias = structuredClone(agente.pericias || {});
-      pericias[pid] = { ...(pericias[pid] || { treino: 0, outros: 0 }), atributo: sel.value };
-      const ok = await saveAgentPatch({ pericias }, false);
-      if (ok) {
+      const nextAttr = sel.value;
+      const res = await saveAgentPatchDetailed(({ agente: latestAgente }) => {
+        const pericias = structuredClone(latestAgente.pericias || {});
+        pericias[pid] = { ...(pericias[pid] || { treino: 0, outros: 0 }), atributo: nextAttr };
+        return { pericias };
+      }, false);
+      if (res.ok) {
         updateSkillRowDom(pid);
-      } else {
+      } else if (!res.conflict) {
         const meta = PERICIAS_LIST.find((p) => p.id === pid);
-        sel.value = agente.pericias?.[pid]?.atributo || meta?.atributo || 'int';
+        sel.value = getLatestState().agente.pericias?.[pid]?.atributo || meta?.atributo || 'int';
       }
     });
   });
 
-  // Alteração de treino de perícia (atualização localizada preserva foco, abas, filtros e cards)
+  // Alteração de treino de perícia (atualização localizada, calculada dentro da fila)
   root.querySelectorAll('[data-skill-treino]').forEach((sel) => {
     sel.addEventListener('change', async () => {
-      const { agente } = getLatestState();
       const pid = sel.dataset.skillTreino;
-      const prevTreino = Number(agente.pericias?.[pid]?.treino) || 0;
-      const pericias = structuredClone(agente.pericias || {});
-      pericias[pid] = { ...(pericias[pid] || { outros: 0 }), treino: Number(sel.value) || 0 };
-      const ok = await saveAgentPatch({ pericias }, false);
-      if (ok) {
+      const nextTreino = Number(sel.value) || 0;
+      const res = await saveAgentPatchDetailed(({ agente: latestAgente }) => {
+        const pericias = structuredClone(latestAgente.pericias || {});
+        pericias[pid] = { ...(pericias[pid] || { outros: 0 }), treino: nextTreino };
+        return { pericias };
+      }, false);
+      if (res.ok) {
         updateSkillRowDom(pid);
-      } else {
-        sel.value = String(prevTreino);
+      } else if (!res.conflict) {
+        sel.value = String(Number(getLatestState().agente.pericias?.[pid]?.treino) || 0);
       }
     });
   });
 
-  // Alteração de "Outros" de perícia (atualização localizada preserva foco, abas, filtros e cards)
+  // Alteração de "Outros" de perícia (atualização localizada, calculada dentro da fila)
   root.querySelectorAll('[data-skill-outros]').forEach((inp) => {
     inp.addEventListener('change', async () => {
-      const { agente } = getLatestState();
       const pid = inp.dataset.skillOutros;
-      const prevOutros = Number(agente.pericias?.[pid]?.outros) || 0;
-      const pericias = structuredClone(agente.pericias || {});
-      pericias[pid] = { ...(pericias[pid] || { treino: 0 }), outros: Number(inp.value) || 0 };
-      const ok = await saveAgentPatch({ pericias }, false);
-      if (ok) {
+      const nextOutros = Number(inp.value) || 0;
+      const res = await saveAgentPatchDetailed(({ agente: latestAgente }) => {
+        const pericias = structuredClone(latestAgente.pericias || {});
+        pericias[pid] = { ...(pericias[pid] || { treino: 0 }), outros: nextOutros };
+        return { pericias };
+      }, false);
+      if (res.ok) {
         updateSkillRowDom(pid);
-      } else {
-        inp.value = String(prevOutros);
+      } else if (!res.conflict) {
+        inp.value = String(Number(getLatestState().agente.pericias?.[pid]?.outros) || 0);
       }
     });
   });
@@ -1367,9 +1421,10 @@ function openInterludioModal(agente, max, saveAgentPatch) {
             runWithKeyLock('sheet:interludio', async () => {
               const fator = Number(btn.dataset.restFator);
               const ganho = Math.max(1, Math.floor(peTurno * fator));
-              const nextPv = Math.min(max.pvMax, Number(agente.pv_atual ?? max.pvMax) + ganho);
-              const nextPe = Math.min(max.peMax, Number(agente.pe_atual ?? max.peMax) + ganho);
-              const ok = await saveAgentPatch({ pv_atual: nextPv, pe_atual: nextPe });
+              const ok = await saveAgentPatch(({ agente: latestAgente, max: latestMax }) => ({
+                pv_atual: Math.min(latestMax.pvMax, Number(latestAgente.pv_atual ?? latestMax.pvMax) + ganho),
+                pe_atual: Math.min(latestMax.peMax, Number(latestAgente.pe_atual ?? latestMax.peMax) + ganho),
+              }));
               if (ok) closeModal();
             })
           );
