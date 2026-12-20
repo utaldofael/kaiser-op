@@ -10,7 +10,7 @@ import {
   calcPericiaTotal,
 } from '../rules/ordem-v13.js';
 import { rollFormula, rollOrdemTest } from '../services/dice.js';
-import { repository } from '../services/repository.js';
+import { captureRepositoryContext, repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { showNoticeToast } from '../utils/image.js';
 import { closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
@@ -449,10 +449,13 @@ export function renderRituaisTab(container, ctx) {
         await runWithButtonLock(delRitBtn, () =>
           runWithKeyLock(`rit:delete:${rit.id}`, async () => {
             if (confirm(`Remover ritual "${rit.nome}"?`)) {
+              const repoCtx = captureRepositoryContext();
               try {
                 await repository.deleteRitual(rit.id);
+                if (!repoCtx.isValid()) return;
                 await refresh();
               } catch (err) {
+                if (!repoCtx.isValid()) return;
                 showErrorToast(err.message || 'Não foi possível remover o ritual.', 'Erro ao Salvar');
               }
             }

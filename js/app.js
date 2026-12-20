@@ -6,12 +6,22 @@
  *   #/agente/:id     -> Ficha Principal do Agente
  */
 
-import { getStorageMode } from './services/repository.js';
+import { createAuthAdapterController, getCurrentUser } from './services/authService.js';
+import { getStorageMode, onRepositoryAuthError } from './services/repository.js';
 import { loadMelhoriasCatalog } from './rules/melhorias.js';
 import { isSoundEnabled, preloadDiceSounds, toggleSoundEnabled } from './utils/diceAudio.js';
+import { setActiveRollAgent } from './utils/diceStage.js';
 import { closeModal, escapeHtml, showErrorToast } from './utils/modal.js';
+import { openAccountModal } from './views/authModal.js';
 import { renderDashboard } from './views/dashboard.js';
-import { destroyActiveTab, flushActiveTab, renderSheet } from './views/sheet.js';
+import {
+  capturePendingUnsavedDraft,
+  destroyActiveTab,
+  flushActiveTab,
+  flushBeforeContextSwitch,
+  invalidateSheetContext,
+  renderSheet,
+} from './views/sheet.js';
 import { renderWizard } from './views/wizard.js';
 
 const THEME_STORAGE_KEY = 'kaiser_op_theme';
@@ -113,13 +123,55 @@ function initMobileDrawer() {
   });
 }
 
-/* ---------------- STORAGE INDICATOR ---------------- */
+/* ---------------- STORAGE & ACCOUNT INDICATOR ---------------- */
 function updateStorageIndicator() {
-  const text = getStorageMode() === 'supabase' ? 'Supabase' : 'Local';
+  const isCloud = getStorageMode() === 'supabase';
+  const user = getCurrentUser();
+  const text = isCloud ? 'Nuvem' : 'Local';
   const label = document.getElementById('storage-label');
   const drawerLabel = document.getElementById('drawer-storage-label');
   if (label) label.textContent = text;
   if (drawerLabel) drawerLabel.textContent = text;
+
+  const accLabel = document.getElementById('account-label');
+  const drawerAccLabel = document.getElementById('drawer-account-label');
+  if (accLabel) {
+    accLabel.textContent = isCloud && user?.email ? user.email.split('@')[0] : 'Entrar';
+  }
+  if (drawerAccLabel) {
+    drawerAccLabel.textContent = isCloud && user?.email ? `Conta: ${user.email}` : 'Entrar / Nuvem';
+  }
+}
+
+let authController = null;
+
+function closeMobileDrawer() {
+  const openBtn = document.getElementById('btn-drawer-open');
+  const drawer = document.getElementById('mobile-drawer');
+  const backdrop = document.getElementById('drawer-backdrop');
+  if (!drawer || !backdrop) return;
+  drawer.classList.remove('open');
+  backdrop.classList.add('hidden');
+  drawer.setAttribute('aria-hidden', 'true');
+  backdrop.setAttribute('aria-hidden', 'true');
+  openBtn?.setAttribute('aria-expanded', 'false');
+}
+
+function initAccountButtons() {
+  const openModalHandler = () => {
+    closeMobileDrawer();
+    openAccountModal({
+      authController,
+      onAfterMigration: async () => {
+        if ((window.location.hash || '#/agentes') === '#/agentes') {
+          currentHash = '';
+          await router();
+        }
+      },
+    });
+  };
+  document.getElementById('btn-account')?.addEventListener('click', openModalHandler);
+  document.getElementById('drawer-btn-account')?.addEventListener('click', openModalHandler);
 }
 
 /* ---------------- ROTEADOR ---------------- */
@@ -187,13 +239,62 @@ async function router() {
 }
 
 window.addEventListener('hashchange', router);
-window.addEventListener('DOMContentLoaded', () => {
+window.addEventListener('DOMContentLoaded', async () => {
   initThemeToggle();
   initSoundToggle();
   preloadDiceSounds();
   void loadMelhoriasCatalog();
   initMobileDrawer();
+
+  authController = createAuthAdapterController({
+    flushActiveTab: flushBeforeContextSwitch,
+    destroyActiveTab,
+    invalidateSheetContext,
+    captureUnsavedDraft: capturePendingUnsavedDraft,
+    closeModal,
+    clearMemoryState: () => setActiveRollAgent(null),
+    getCurrentHash: () => window.location.hash || '#/agentes',
+    navigateToAgents: () => {
+      if (window.location.hash !== '#/agentes') {
+        window.location.hash = '#/agentes';
+      }
+    },
+    onModeChanged: (detail) => {
+      updateStorageIndicator();
+      if (detail.event === 'SESSION_EXPIRED' || detail.event === 'REMOTE_SIGNED_OUT') {
+        const isRemoteOut = detail.event === 'REMOTE_SIGNED_OUT';
+        let msg;
+        if (detail.recoveryStorageFailed) {
+          msg = isRemoteOut
+            ? 'Sua sessão foi encerrada em outra aba. Não foi possível garantir a recuperação local das alterações pendentes devido a uma falha no armazenamento do navegador.'
+            : 'Sua sessão expirou. Não foi possível garantir a recuperação local das alterações pendentes devido a uma falha no armazenamento do navegador.';
+        } else if (detail.hasUnsavedDraft) {
+          msg = isRemoteOut
+            ? 'Sua sessão foi encerrada em outra aba. Voltando ao modo Local — alterações pendentes foram salvas para recuperação após novo login.'
+            : 'Sua sessão expirou. Voltando ao modo Local — alterações pendentes foram salvas para recuperação após novo login.';
+        } else {
+          msg = isRemoteOut
+            ? 'Sua sessão foi encerrada em outra aba. Voltando ao modo Local.'
+            : 'Sua sessão expirou. Voltando ao modo Local — faça login novamente para acessar a nuvem.';
+        }
+        showErrorToast(msg, isRemoteOut ? 'Sessão Encerrada' : 'Sessão Expirada');
+      }
+      if (!detail.redirected) {
+        currentHash = '';
+        void router();
+      }
+    },
+  });
+
+  onRepositoryAuthError(() => {
+    void authController?.handleSessionExpired();
+  });
+
+  initAccountButtons();
+  await authController.restoreSession();
+  await authController.subscribe();
   updateStorageIndicator();
+
   if (!window.location.hash) {
     window.location.hash = '#/agentes';
   } else {

@@ -17,7 +17,7 @@ import {
   renderTipoDanoOptions,
 } from '../rules/ordem-v13.js';
 import { rollFormula, rollOrdemTest } from '../services/dice.js';
-import { repository } from '../services/repository.js';
+import { captureRepositoryContext, repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { openImageCropModal, showNoticeToast } from '../utils/image.js';
 import { bindFormGroupLabels, closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
@@ -426,10 +426,13 @@ export function renderCombateTab(container, ctx) {
 
       card.querySelector('[data-ammo-select]')?.addEventListener('change', async (e) => {
         const nextAmmoId = String(e.target.value || '').trim();
+        const repoCtx = captureRepositoryContext();
         try {
           await repository.updateAtaque(atk.id, { selected_ammo_id: nextAmmoId });
+          if (!repoCtx.isValid()) return;
           await refresh();
         } catch (err) {
+          if (!repoCtx.isValid()) return;
           showErrorToast(err.message || 'Não foi possível alterar a munição.', 'Erro ao Salvar');
         }
       });
@@ -532,10 +535,13 @@ export function renderCombateTab(container, ctx) {
         await runWithButtonLock(delAtkBtn, () =>
           runWithKeyLock(`atk:delete:${atk.id}`, async () => {
             if (confirm(`Remover ataque "${atk.nome}"?`)) {
+              const repoCtx = captureRepositoryContext();
               try {
                 await repository.deleteAtaque(atk.id);
+                if (!repoCtx.isValid()) return;
                 await refresh();
               } catch (err) {
+                if (!repoCtx.isValid()) return;
                 showErrorToast(err.message || 'Não foi possível remover o ataque.', 'Erro ao Salvar');
               }
             }

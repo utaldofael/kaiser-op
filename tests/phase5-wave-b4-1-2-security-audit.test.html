@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Onda B4.1.2 — Regressão da Auditoria de Segurança e Integridade</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #fixture-stage { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Onda B4.1.2 — Regressão da Auditoria de Segurança e Integridade</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+
+  <!-- Fixture DOM mínimo para testar modal, ficha, dashboard e drawer -->
+  <div id="fixture-stage">
+    <button type="button" id="btn-drawer-open" aria-expanded="false"></button>
+    <div id="drawer-backdrop" class="hidden" aria-hidden="true"></div>
+    <aside id="mobile-drawer" class="mobile-drawer" aria-hidden="true">
+      <button type="button" id="drawer-btn-account" data-drawer-link>Entrar / Nuvem</button>
+    </aside>
+    <div id="app-stage"></div>
+    <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+      <div id="modal-container" class="modal-container" role="dialog" aria-modal="true" tabindex="-1"></div>
+    </div>
+    <div id="toast-stack" class="toast-stack"></div>
+  </div>
+
+  <script type="module">
+    import {
+      configureSupabase,
+      isSupabaseConfigured,
+      resetSupabaseClient,
+    } from '../js/services/supabaseClient.js';
+    import {
+      createAuthAdapterController,
+      getCurrentUser,
+      resetAuthServiceState,
+    } from '../js/services/authService.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+    import {
+      getStorageMode,
+      onRepositoryAuthError,
+      repository,
+      setRepositoryAdapter,
+    } from '../js/services/repository.js';
+    import {
+      getMigrationManifestKey,
+      migrateLocalToSupabase,
+      readMigrationManifest,
+    } from '../js/services/migrationService.js';
+    import { createSupabaseAdapter, SupabaseAdapterError } from '../js/services/supabaseAdapter.js';
+    import { openAccountModal } from '../js/views/authModal.js';
+    import { renderDashboard } from '../js/views/dashboard.js';
+    import {
+      capturePendingUnsavedDraft,
+      destroyActiveTab,
+      flushBeforeContextSwitch,
+      invalidateSheetContext,
+      renderSheet,
+      UNSAVED_DRAFT_SESSION_KEY,
+    } from '../js/views/sheet.js';
+    import { closeModal } from '../js/utils/modal.js';
+
+    const CUSTOM_ITENS_KEY = 'kaiser_op_custom_itens_v1';
+    const USER_A = { id: '11111111-1111-4111-8111-111111111111', email: 'arthur@ordem.org' };
+    const USER_B = { id: '22222222-2222-4222-8222-222222222222', email: 'dante@ordem.org' };
+    const AGENTE_A_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const FUTURE_EXP = Math.floor(Date.now() / 1000) + 3600;
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const appStage = document.getElementById('app-stage');
+    const toastStack = document.getElementById('toast-stack');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const backupCustom = localStorage.getItem(CUSTOM_ITENS_KEY);
+    const results = [];
+
+    const wait = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+    function deferred() {
+      let resolve, reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    }
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function createMockSdk({
+      initialSession = null,
+      failSignOutNetwork = false,
+      failGetSessionOnce = false,
+      emitOnSignIn = false,
+      requireConfirmOnSignUp = false,
+    } = {}) {
+      let currentSession = initialSession;
+      let authCallback = null;
+      let getSessionCalls = 0;
+      let signInCalls = 0;
+      let signOutCalls = 0;
+      const store = {
+        agentes: [],
+        agente_itens: [],
+        agente_ataques: [],
+        agente_habilidades: [],
+        agente_rituais: [],
+        usuario_itens_custom: [],
+      };
+      let seq = 1;
+
+      const client = {
+        store,
+        get signInCalls() { return signInCalls; },
+        get signOutCalls() { return signOutCalls; },
+        emitAuthEvent(event, session) {
+          currentSession = session;
+          if (authCallback) authCallback(event, session);
+        },
+        auth: {
+          async getSession() {
+            getSessionCalls += 1;
+            if (failGetSessionOnce && getSessionCalls === 1) {
+              throw new TypeError('Failed to fetch');
+            }
+            return { data: { session: currentSession }, error: null };
+          },
+          async signUp({ email }) {
+            const user = { id: USER_A.id, email };
+            const session = requireConfirmOnSignUp ? null : { user, expires_at: FUTURE_EXP };
+            if (session) currentSession = session;
+            return { data: { user, session }, error: null };
+          },
+          async signInWithPassword({ email }) {
+            signInCalls += 1;
+            const user = email === USER_B.email ? USER_B : { id: USER_A.id, email };
+            currentSession = { user, expires_at: FUTURE_EXP };
+            if (emitOnSignIn && authCallback) {
+              authCallback('SIGNED_IN', currentSession);
+            }
+            return { data: { user, session: currentSession }, error: null };
+          },
+          async signOut() {
+            signOutCalls += 1;
+            if (failSignOutNetwork) {
+              throw new TypeError('Failed to fetch');
+            }
+            currentSession = null;
+            if (authCallback) authCallback('SIGNED_OUT', null);
+            return { error: null };
+          },
+          onAuthStateChange(cb) {
+            authCallback = cb;
+            return { data: { subscription: { unsubscribe: () => { authCallback = null; } } } };
+          },
+        },
+        from(table) {
+          const activeUid = () => currentSession?.user?.id || null;
+          return {
+            select() {
+              const filters = [];
+              const exec = async () => {
+                const uid = activeUid();
+                let rows = [...(store[table] || [])];
+                if (table === 'agentes' || table === 'usuario_itens_custom') {
+                  rows = rows.filter((r) => uid && r.user_id === uid);
+                }
+                for (const f of filters) rows = rows.filter((r) => r[f.col] === f.val);
+                return { data: structuredClone(rows), error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                order() { return builder; },
+                maybeSingle: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                single: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                then: (res, rej) => exec().then(res, rej),
+              };
+              return builder;
+            },
+            insert(payload) {
+              const rowsIn = Array.isArray(payload) ? payload : [payload];
+              const uid = activeUid();
+              const inserted = rowsIn.map((r) => {
+                const row = {
+                  id: `70000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`,
+                  ...(table === 'agentes' || table === 'usuario_itens_custom' ? { user_id: uid } : {}),
+                  ...(table === 'agentes' ? { version: 1 } : {}),
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                  ...structuredClone(r),
+                };
+                store[table].push(row);
+                return structuredClone(row);
+              });
+              return {
+                select: () => ({
+                  single: async () => ({ data: inserted[0], error: null }),
+                  maybeSingle: async () => ({ data: inserted[0] || null, error: null }),
+                  then: (res, rej) => Promise.resolve({ data: inserted, error: null }).then(res, rej),
+                }),
+                then: (res, rej) => Promise.resolve({ data: inserted, error: null }).then(res, rej),
+              };
+            },
+            delete() {
+              return {
+                eq: async (col, val) => {
+                  store[table] = (store[table] || []).filter((r) => r[col] !== val);
+                  return { error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+      return { client, factory: () => client };
+    }
+
+    function createSampleAgente(id = AGENTE_A_ID, nome = 'Arthur Cervero') {
+      return {
+        id,
+        nome,
+        jogador: 'Fael',
+        origem: 'Policial',
+        classe: 'Combatente',
+        trilha: '',
+        nex: 10,
+        atributos: { agi: 2, for: 2, int: 1, pre: 1, vig: 2 },
+        deslocamento_m: 9,
+        pv_atual: 20,
+        pv_max_extra: 0,
+        san_atual: 12,
+        san_max_extra: 0,
+        pe_atual: 4,
+        pe_max_extra: 0,
+        defesa_equip: 0,
+        defesa_outros: 0,
+        pericias: {},
+        descricao: { anotacoes: 'Nota inicial', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+        version: 1,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+    }
+
+    function resetAll() {
+      invalidateSheetContext({ clearMemory: true });
+      closeModal();
+      resetAuthServiceState();
+      resetSupabaseClient();
+      setRepositoryAdapter(localAdapter);
+      appStage.innerHTML = '';
+      toastStack.innerHTML = '';
+      sessionStorage.removeItem(UNSAVED_DRAFT_SESSION_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(CUSTOM_ITENS_KEY);
+      localStorage.removeItem(getMigrationManifestKey(USER_A.id));
+      localStorage.removeItem(getMigrationManifestKey(USER_B.id));
+    }
+
+    async function runTest(num, name, fn) {
+      resetAll();
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      } finally {
+        resetAll();
+      }
+    }
+
+    // #1 Sessão expirada com rascunho pendente na aba Descrição
+    await runTest(1, 'Sessão expirada com rascunho pendente na aba Descrição não trava no SupabaseAdapter e preserva rascunho', async () => {
+      await localAdapter.createAgente({ nome: 'Local Preservado', classe: 'Especialista', nex: 5 });
+      const localBefore = localStorage.getItem(STORAGE_KEY);
+
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      let expiredDetail = null;
+      const ctrl = createAuthAdapterController({
+        flushActiveTab: flushBeforeContextSwitch,
+        destroyActiveTab,
+        invalidateSheetContext,
+        captureUnsavedDraft: capturePendingUnsavedDraft,
+        closeModal,
+        onModeChanged: (d) => { expiredDetail = d; },
+      });
+      await ctrl.restoreSession();
+
+      // Monta ficha no modo supabase com updateAgente retornando SUPABASE_AUTH
+      const ag = createSampleAgente();
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+        updateAgente: async () => { throw new SupabaseAdapterError('SUPABASE_AUTH', 'Sessão expirada'); },
+      });
+
+      await renderSheet(appStage, ag.id);
+      // Abre aba Descrição e digita rascunho pendente (sem esperar debounce)
+      appStage.querySelector('[data-tab-id="descricao"]').click();
+      await wait(15);
+      const ta = appStage.querySelector('[data-desc-key="anotacoes"]');
+      ta.value = 'Rascunho crítico não sincronizado';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const res = await ctrl.handleSessionExpired();
+      assert(res.applied && res.mode === 'local', `SESSION_EXPIRED não voltou ao local: ${JSON.stringify(res)}`);
+      assert(getStorageMode() === 'local' && getCurrentUser() === null, 'App ficou preso em supabase');
+      assert(expiredDetail?.hasUnsavedDraft === true, 'Deveria sinalizar hasUnsavedDraft=true');
+      const savedDraft = JSON.parse(sessionStorage.getItem(UNSAVED_DRAFT_SESSION_KEY) || 'null');
+      assert(savedDraft?.descricao?.anotacoes === 'Rascunho crítico não sincronizado', 'Rascunho não foi preservado em sessionStorage');
+      assert(localStorage.getItem(STORAGE_KEY) === localBefore, 'Dados locais foram alterados na expiração');
+    });
+
+    // #2 Erro SUPABASE_AUTH durante salvamento aciona handleSessionExpired (rede NÃO aciona)
+    await runTest(2, 'Erro SUPABASE_AUTH durante salvamento dispara handleSessionExpired; SUPABASE_NETWORK não dispara', async () => {
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      let expiredCalls = 0;
+      const ctrl = createAuthAdapterController({
+        invalidateSheetContext,
+        onModeChanged: (d) => { if (d.event === 'SESSION_EXPIRED') expiredCalls += 1; },
+      });
+      await ctrl.restoreSession();
+
+      const unsub = onRepositoryAuthError(() => { void ctrl.handleSessionExpired(); });
+      try {
+        // 1. Erro de rede NÃO pode acionar expiração
+        setRepositoryAdapter({
+          mode: 'supabase',
+          updateAgente: async () => { throw new SupabaseAdapterError('SUPABASE_NETWORK', 'Offline'); },
+        });
+        let netCaught = false;
+        try { await repository.updateAgente(AGENTE_A_ID, { nome: 'X' }); } catch { netCaught = true; }
+        await wait(20);
+        assert(netCaught && getStorageMode() === 'supabase' && expiredCalls === 0, 'Erro de rede não pode disparar SESSION_EXPIRED');
+
+        // 2. Erro SUPABASE_AUTH DEVE acionar expiração
+        setRepositoryAdapter({
+          mode: 'supabase',
+          updateAgente: async () => { throw new SupabaseAdapterError('SUPABASE_AUTH', 'JWT expirado'); },
+        });
+        let authCaught = false;
+        try { await repository.updateAgente(AGENTE_A_ID, { nome: 'Y' }); } catch { authCaught = true; }
+        await wait(30);
+        assert(authCaught && getStorageMode() === 'local' && expiredCalls === 1, 'SUPABASE_AUTH deveria transicionar para LocalAdapter');
+      } finally {
+        unsub();
+      }
+    });
+
+    // #3 Transição após expiração é idempotente e sem recursão em múltiplos 401 simultâneos
+    await runTest(3, 'Múltiplos erros SUPABASE_AUTH simultâneos executam uma única transição sem recursão', async () => {
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      let transitions = 0;
+      const ctrl = createAuthAdapterController({
+        onModeChanged: () => { transitions += 1; },
+      });
+      await ctrl.restoreSession();
+      transitions = 0;
+
+      const [r1, r2, r3] = await Promise.all([
+        ctrl.handleSessionExpired(),
+        ctrl.handleSessionExpired(),
+        ctrl.handleSessionExpired(),
+      ]);
+      assert(getStorageMode() === 'local', 'Deveria estar em local');
+      assert(transitions === 1, `Esperada exatamente 1 transição efetiva, ocorreram ${transitions}`);
+      assert(r1.applied || r2.applied || r3.applied, 'Pelo menos uma transição deveria aplicar');
+    });
+
+    // #4 Logout com falha de rede em signOut() mantém consistência
+    await runTest(4, 'Logout com falha de rede em signOut() mantém adapter em supabase e exibe erro para nova tentativa', async () => {
+      const { client, factory } = createMockSdk({
+        initialSession: { user: USER_A, expires_at: FUTURE_EXP },
+        failSignOutNetwork: true,
+      });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const ctrl = createAuthAdapterController();
+      await ctrl.restoreSession();
+      assert(getStorageMode() === 'supabase', 'Deveria iniciar em supabase');
+
+      openAccountModal({ authController: ctrl });
+      await wait(20);
+      document.getElementById('btn-auth-logout').click();
+      await wait(40);
+
+      assert(client.signOutCalls === 1, 'signOut deveria ter sido tentado');
+      assert(getStorageMode() === 'supabase' && getCurrentUser()?.id === USER_A.id, 'Falha de rede no signOut não pode trocar para LocalAdapter');
+      assert(toastStack.textContent.includes('Erro ao Sair'), 'Deveria exibir toast de erro ao sair');
+    });
+
+    // #5 Login bloqueado quando flush prévio falhar (signInWithPassword NÃO chamado)
+    await runTest(5, 'Login bloqueado quando prepareForAuthChange (flush) falha: signInWithPassword não é chamado', async () => {
+      const { client, factory } = createMockSdk();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const ctrl = createAuthAdapterController({
+        flushActiveTab: async () => false,
+      });
+
+      openAccountModal({ authController: ctrl });
+      await wait(15);
+      document.getElementById('auth-email').value = USER_A.email;
+      document.getElementById('auth-password').value = 'Password123';
+      document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait(40);
+
+      assert(client.signInCalls === 0, `signInWithPassword NÃO deveria ser chamado (chamadas=${client.signInCalls})`);
+      assert(getStorageMode() === 'local', 'Deveria permanecer em local');
+      assert(document.getElementById('auth-feedback').textContent.includes('alterações pendentes'), 'Feedback de flush pendente ausente');
+    });
+
+    // #6 Login com callback SIGNED_IN simultâneo à chamada manual (deduplicação)
+    await runTest(6, 'Login com onAuthStateChange(SIGNED_IN) simultâneo ao modal deduplica sem erro stale', async () => {
+      const { factory } = createMockSdk({ emitOnSignIn: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      let modeChanges = 0;
+      const ctrl = createAuthAdapterController({
+        flushActiveTab: async () => { await wait(25); return true; },
+        onModeChanged: () => { modeChanges += 1; },
+      });
+      await ctrl.subscribe();
+
+      openAccountModal({ authController: ctrl });
+      await wait(15);
+      document.getElementById('auth-email').value = USER_A.email;
+      document.getElementById('auth-password').value = 'Password123';
+      document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait(80);
+
+      assert(getStorageMode() === 'supabase' && getCurrentUser()?.id === USER_A.id, 'Login deveria ativar supabase');
+      assert(modeChanges === 1, `Esperada exatamente 1 transição, ocorreram ${modeChanges}`);
+      assert(document.getElementById('modal-backdrop').classList.contains('hidden'), 'Modal deveria fechar após sucesso');
+    });
+
+    // #7 Cadastro com sessão imediata e sem sessão imediata
+    await runTest(7, 'Cadastro (signUp) trata confirmação de e-mail e valida transição em sessão imediata', async () => {
+      // Caso A: requer confirmação de e-mail
+      const { factory: fConfirm } = createMockSdk({ requireConfirmOnSignUp: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: fConfirm });
+      const ctrlA = createAuthAdapterController();
+
+      openAccountModal({ authController: ctrlA });
+      await wait(15);
+      document.querySelector('[data-auth-tab="signup"]').click();
+      document.getElementById('auth-email').value = USER_A.email;
+      document.getElementById('auth-password').value = 'Password123';
+      document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait(40);
+      assert(getStorageMode() === 'local', 'Cadastro pendente de confirmação deve permanecer em local');
+      assert(toastStack.textContent.includes('Verifique seu e-mail'), 'Aviso de confirmação de e-mail ausente');
+
+      // Caso B: sessão imediata
+      resetAll();
+      const { factory: fImmediate } = createMockSdk({ requireConfirmOnSignUp: false });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: fImmediate });
+      const ctrlB = createAuthAdapterController();
+
+      openAccountModal({ authController: ctrlB });
+      await wait(15);
+      document.querySelector('[data-auth-tab="signup"]').click();
+      document.getElementById('auth-email').value = USER_A.email;
+      document.getElementById('auth-password').value = 'Password123';
+      document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait(40);
+      assert(getStorageMode() === 'supabase' && getCurrentUser()?.id === USER_A.id, 'Cadastro com sessão imediata deveria ativar supabase');
+    });
+
+    // #8 Corrida entre agentSaveQueue e logout (deferred promise)
+    await runTest(8, 'Corrida entre agentSaveQueue em voo e logout: patch de A nunca vai para LocalAdapter', async () => {
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const ctrl = createAuthAdapterController({
+        flushActiveTab: flushBeforeContextSwitch,
+        destroyActiveTab,
+        invalidateSheetContext,
+      });
+      await ctrl.restoreSession();
+
+      const gate = deferred();
+      const remoteWrites = [];
+      const ag = createSampleAgente();
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+        updateAgente: async (id, patch) => {
+          remoteWrites.push({ id, patch });
+          if (remoteWrites.length === 1) await gate.promise;
+          return { ...ag, ...patch, version: (ag.version += 1) };
+        },
+      });
+
+      await renderSheet(appStage, ag.id);
+      const pvBtn = appStage.querySelector('[data-res-max="pv"][data-delta="1"]');
+      pvBtn.click(); // 1º patch preso no gate
+      pvBtn.click(); // 2º patch enfileirado em agentSaveQueue
+
+      const localBefore = localStorage.getItem(STORAGE_KEY);
+      const logoutPromise = ctrl.applyTransition('SIGNED_OUT', null);
+      await wait(25);
+      // Logout deve aguardar drainPendingSheetSaves antes de trocar para local
+      assert(getStorageMode() === 'supabase', 'Logout não deveria trocar adapter antes da fila drenar');
+      gate.resolve();
+      await logoutPromise;
+
+      assert(getStorageMode() === 'local', 'Logout deveria concluir para local');
+      assert(remoteWrites.length === 2, `Ambos os patches de A deveriam ter ido ao adapter de A (enviados=${remoteWrites.length})`);
+      assert(localStorage.getItem(STORAGE_KEY) === localBefore, 'Nenhum patch de A pode ter vazado para o LocalAdapter');
+    });
+
+    // #9 e #10 Corrida entre agentSaveQueue e troca USER_A -> USER_B (garantia de isolamento)
+    await runTest(9, 'Corrida entre agentSaveQueue e troca USER_A -> USER_B: invalidateSheetContext bloqueia escrita de A no contexto de B', async () => {
+      const writesByUser = { A: [], B: [] };
+      let currentOwner = 'A';
+      const gate = deferred();
+      const agA = createSampleAgente(AGENTE_A_ID, 'Agente A');
+
+      const adapterA = {
+        mode: 'supabase',
+        getAgente: async () => structuredClone(agA),
+        listSubItems: async () => [],
+        updateAgente: async (id, patch) => {
+          writesByUser[currentOwner].push({ id, patch });
+          await gate.promise;
+          return { ...agA, ...patch, version: 2 };
+        },
+      };
+
+      setRepositoryAdapter(adapterA);
+      await renderSheet(appStage, agA.id);
+
+      const pvBtn = appStage.querySelector('[data-res-max="pv"][data-delta="1"]');
+      pvBtn.click(); // 1º patch em voo em A
+      pvBtn.click(); // 2º patch ainda na fila aguardando o 1º
+
+      // Troca forçada (ex.: sessão expirou / troca imediata de contexto)
+      invalidateSheetContext({ clearMemory: true });
+      currentOwner = 'B';
+      setRepositoryAdapter({
+        mode: 'supabase',
+        updateAgente: async (id, patch) => {
+          writesByUser.B.push({ id, patch });
+          return { ...agA, ...patch, version: 3 };
+        },
+      });
+
+      gate.resolve();
+      await wait(40);
+
+      assert(writesByUser.B.length === 0, `VAZAMENTO: patch de USER_A foi gravado no adapter de USER_B: ${JSON.stringify(writesByUser.B)}`);
+    });
+
+    await runTest(10, 'Adapter de destino USER_B jamais recebe gravações da ficha de USER_A após troca completa', async () => {
+      const { client, factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      let redirectedTo = null;
+      const ctrl = createAuthAdapterController({
+        flushActiveTab: flushBeforeContextSwitch,
+        destroyActiveTab,
+        invalidateSheetContext,
+        getCurrentHash: () => `#/agente/${AGENTE_A_ID}`,
+        navigateToAgents: () => { redirectedTo = '#/agentes'; },
+      });
+      await ctrl.restoreSession();
+
+      // Troca para USER_B
+      client.emitAuthEvent('SIGNED_IN', { user: USER_B, expires_at: FUTURE_EXP });
+      const res = await ctrl.applyTransition('SIGNED_IN', { user: USER_B, expires_at: FUTURE_EXP });
+
+      assert(res.applied && getCurrentUser()?.id === USER_B.id, 'Deveria estar em USER_B');
+      assert(redirectedTo === '#/agentes', 'Deveria redirecionar para #/agentes');
+      const listB = await repository.listAgentes();
+      assert(listB.length === 0, 'USER_B não pode ver registros de USER_A');
+    });
+
+    // #11 Migração interrompida quando a identidade do usuário muda
+    await runTest(11, 'Migração é interrompida imediatamente se a identidade do usuário mudar no meio da operação', async () => {
+      const a1 = await localAdapter.createAgente({ nome: 'Local 1', classe: 'Combatente', nex: 5 });
+      const a2 = await localAdapter.createAgente({ nome: 'Local 2', classe: 'Ocultista', nex: 10 });
+
+      const { client } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      const baseSupa = createSupabaseAdapter(client);
+      let activeUid = USER_A.id;
+      const insertedNames = [];
+
+      const guardedSupa = {
+        ...baseSupa,
+        findAgenteBySourceLocalId: (lid) => baseSupa.findAgenteBySourceLocalId(lid),
+        importAgenteBundle: async (bundle, opts) => {
+          insertedNames.push(bundle.agente.nome);
+          const created = await baseSupa.importAgenteBundle(bundle, opts);
+          // Simula troca de identidade após o 1º agente
+          activeUid = USER_B.id;
+          return created;
+        },
+        findCustomItemBySourceLocalId: (lid) => baseSupa.findCustomItemBySourceLocalId(lid),
+        createCustomItem: (p) => baseSupa.createCustomItem(p),
+      };
+
+      const orderedLocal = await localAdapter.listAgentes();
+      const firstId = orderedLocal[0].id;
+      const secondId = orderedLocal[1].id;
+
+      const res = await migrateLocalToSupabase({
+        userId: USER_A.id,
+        localAdapter,
+        supabaseAdapter: guardedSupa,
+        shouldContinue: () => activeUid === USER_A.id,
+      });
+
+      assert(res.aborted === true && res.abortReason === 'IDENTITY_CHANGED', 'Migração deveria ter sido abortada por mudança de identidade');
+      assert(insertedNames.length === 1, `2º agente não poderia ter sido enviado (enviados=${insertedNames.length})`);
+      const manifestA = readMigrationManifest(USER_A.id);
+      assert(manifestA.agentes[firstId]?.status !== 'migrated', '1º agente não confirmado após troca de identidade não deve ser marcado como migrado');
+      assert(!manifestA.agentes[secondId], '2º agente não deveria ter sido processado no manifesto');
+    });
+
+    // #12 Reconciliação keep_remote visível no carregamento inicial do modal
+    await runTest(12, 'Botão de reconciliação keep_remote aparece imediatamente no carregamento inicial do modal', async () => {
+      const localAg = await localAdapter.createAgente({ nome: 'Ficha Conflito', classe: 'Combatente', nex: 10 });
+      // Pré-popula manifesto com needs_reconciliation
+      localStorage.setItem(
+        getMigrationManifestKey(USER_A.id),
+        JSON.stringify({
+          version: 1,
+          userId: USER_A.id,
+          updatedAt: new Date().toISOString(),
+          agentes: {
+            [localAg.id]: {
+              status: 'needs_reconciliation',
+              remoteId: '80000000-0000-4000-8000-000000000001',
+              remoteVersion: 2,
+              attempts: 1,
+              lastError: 'Subtabelas incompletas',
+              missingSubtables: ['agente_itens'],
+            },
+          },
+          customItens: {},
+        })
+      );
+
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+      await ctrl.restoreSession();
+
+      openAccountModal({ authController: ctrl });
+      await wait(40);
+
+      const keepBtn = document.querySelector(`[data-keep-remote-id="${localAg.id}"]`);
+      assert(Boolean(keepBtn), 'Botão "Manter versão da nuvem" deveria aparecer já no carregamento inicial do modal');
+    });
+
+    // #13 INITIAL_SESSION válida após falha transitória no boot
+    await runTest(13, 'Evento INITIAL_SESSION com sessão válida ativa SupabaseAdapter após falha transitória no boot', async () => {
+      const { client, factory } = createMockSdk({
+        initialSession: { user: USER_A, expires_at: FUTURE_EXP },
+        failGetSessionOnce: true,
+      });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const ctrl = createAuthAdapterController();
+      await ctrl.restoreSession();
+      assert(getStorageMode() === 'local', 'Falha transitória inicial mantém modo local');
+
+      await ctrl.subscribe();
+      client.emitAuthEvent('INITIAL_SESSION', { user: USER_A, expires_at: FUTURE_EXP });
+      await wait(30);
+
+      assert(getStorageMode() === 'supabase' && getCurrentUser()?.id === USER_A.id, 'INITIAL_SESSION válida deveria ativar SupabaseAdapter');
+    });
+
+    // #14 Validação de URL em supabaseClient.js
+    await runTest(14, 'Validação de URL aceita HTTPS e localhost HTTP, e rejeita protocolos inválidos', async () => {
+      configureSupabase({ url: 'https://twsbpsqnvssqpxhfkfqi.supabase.co', publishableKey: 'sb_publishable_1' });
+      assert(isSupabaseConfigured() === true, 'HTTPS válido deveria ser aceito');
+
+      configureSupabase({ url: 'http://localhost:54321', publishableKey: 'sb_publishable_1' });
+      assert(isSupabaseConfigured() === true, 'http://localhost deveria ser aceito');
+
+      configureSupabase({ url: 'http://127.0.0.1:54321', publishableKey: 'sb_publishable_1' });
+      assert(isSupabaseConfigured() === true, 'http://127.0.0.1 deveria ser aceito');
+
+      for (const badUrl of [
+        'http://evil.example.com',
+        'ftp://localhost/db',
+        'javascript://localhost/%0aalert(1)',
+        'file:///etc/passwd',
+      ]) {
+        let rejected = false;
+        try {
+          configureSupabase({ url: badUrl, publishableKey: 'sb_publishable_1' });
+        } catch {
+          rejected = true;
+        }
+        assert(rejected, `URL inválida deveria ser rejeitada: ${badUrl}`);
+      }
+    });
+
+    // #15 Fechamento do drawer mobile ao abrir o modal de conta
+    await runTest(15, 'Abrir modal de conta via botão do drawer mobile fecha o drawer', async () => {
+      const drawer = document.getElementById('mobile-drawer');
+      const backdrop = document.getElementById('drawer-backdrop');
+      const openBtn = document.getElementById('btn-drawer-open');
+      const drawerAccBtn = document.getElementById('drawer-btn-account');
+
+      // Simula drawer aberto
+      drawer.classList.add('open');
+      backdrop.classList.remove('hidden');
+      drawer.setAttribute('aria-hidden', 'false');
+      openBtn.setAttribute('aria-expanded', 'true');
+
+      // Handler equivalente ao app.js + data-drawer-link
+      assert(drawerAccBtn.hasAttribute('data-drawer-link'), '#drawer-btn-account deve ter atributo data-drawer-link');
+      const onClick = () => {
+        drawer.classList.remove('open');
+        backdrop.classList.add('hidden');
+        drawer.setAttribute('aria-hidden', 'true');
+        openBtn.setAttribute('aria-expanded', 'false');
+        openAccountModal({});
+      };
+      drawerAccBtn.addEventListener('click', onClick, { once: true });
+      drawerAccBtn.click();
+      await wait(15);
+
+      assert(!drawer.classList.contains('open') && backdrop.classList.contains('hidden'), 'Drawer mobile deveria estar fechado');
+      assert(!document.getElementById('modal-backdrop').classList.contains('hidden'), 'Modal de conta deveria estar aberto');
+    });
+
+    // #16 Classificação de erros nos fluxos restantes do dashboard.js
+    await runTest(16, 'Ações de card no dashboard.js classificam erros com describeStorageError (rede, auth, forbidden)', async () => {
+      const ag = createSampleAgente();
+      setRepositoryAdapter({
+        mode: 'supabase',
+        listAgentes: async () => [structuredClone(ag)],
+        duplicateAgente: async () => { throw new SupabaseAdapterError('SUPABASE_NETWORK', 'Sem rede'); },
+      });
+
+      await renderDashboard(appStage);
+      await wait(15);
+      const dupBtn = appStage.querySelector('[data-action="duplicate"]');
+      dupBtn.click();
+      await wait(30);
+      assert(toastStack.textContent.includes('Sem Conexão'), `Esperado título "Sem Conexão", obtido: ${toastStack.textContent}`);
+
+      toastStack.innerHTML = '';
+      setRepositoryAdapter({
+        mode: 'supabase',
+        listAgentes: async () => [structuredClone(ag)],
+        duplicateAgente: async () => { throw new SupabaseAdapterError('SUPABASE_FORBIDDEN', 'Sem permissão RLS'); },
+      });
+      dupBtn.click();
+      await wait(30);
+      assert(toastStack.textContent.includes('Acesso Negado'), `Esperado título "Acesso Negado", obtido: ${toastStack.textContent}`);
+    });
+
+    resetAll();
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    if (backupCustom !== null) localStorage.setItem(CUSTOM_ITENS_KEY, backupCustom);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

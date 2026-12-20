@@ -298,6 +298,7 @@ export function migrateLocalToSupabase({
   localAdapter = defaultLocalAdapter,
   supabaseAdapter,
   onProgress = null,
+  shouldContinue = null,
 }) {
   const safeUserId = assertValidUserId(userId);
   if (
@@ -322,9 +323,18 @@ export function migrateLocalToSupabase({
 
     const summary = {
       userId: safeUserId,
+      aborted: false,
+      abortReason: null,
       agentes: { total: localAgentes.length, migrated: 0, skipped: 0, failed: 0, needsReconciliation: 0 },
       customItens: { total: localCustomItens.length, migrated: 0, skipped: 0, failed: 0 },
       details: { agentes: [], customItens: [] },
+    };
+
+    const isAborted = () => typeof shouldContinue === 'function' && !shouldContinue();
+
+    const markAborted = () => {
+      summary.aborted = true;
+      summary.abortReason = 'IDENTITY_CHANGED';
     };
 
     const emitProgress = (payload) => {
@@ -393,6 +403,10 @@ export function migrateLocalToSupabase({
 
     // --- 1. Migração dos Agentes + Subtabelas ---
     for (const ag of localAgentes) {
+      if (isAborted()) {
+        markAborted();
+        return summary;
+      }
       const localId = ag.id;
       const prevEntry = manifest.agentes[localId];
       const nextAttempts = (prevEntry?.attempts || 0) + 1;
@@ -425,8 +439,16 @@ export function migrateLocalToSupabase({
       emitProgress({ kind: 'agente', localId, nome: normalized.agente.nome, status: 'in_progress' });
 
       try {
+        if (isAborted()) {
+          markAborted();
+          return summary;
+        }
         // Nunca confia apenas no manifesto: consulta o banco remoto pelo source_local_id
         const existingRemote = await supabaseAdapter.findAgenteBySourceLocalId(localId);
+        if (isAborted()) {
+          markAborted();
+          return summary;
+        }
         if (existingRemote) {
           const reconciled = await reconcileExistingRemoteAgente(
             localId,
@@ -442,6 +464,10 @@ export function migrateLocalToSupabase({
         const created = await supabaseAdapter.importAgenteBundle(bundle, {
           sourceLocalId: localId,
         });
+        if (isAborted()) {
+          markAborted();
+          return summary;
+        }
         const createdVersion =
           Number.isInteger(created?.version) && created.version >= 1 ? created.version : 1;
         updateManifestEntry(manifest, safeUserId, 'agentes', localId, {
@@ -507,6 +533,10 @@ export function migrateLocalToSupabase({
 
     // --- 2. Migração da Biblioteca Pessoal ("Meus Itens") ---
     for (const item of localCustomItens) {
+      if (isAborted()) {
+        markAborted();
+        return summary;
+      }
       const localId = item?.id;
       if (typeof localId !== 'string' || !localId.trim()) {
         summary.customItens.failed += 1;
@@ -551,7 +581,15 @@ export function migrateLocalToSupabase({
       emitProgress({ kind: 'custom_item', localId, nome: payload.nome, status: 'in_progress' });
 
       try {
+        if (isAborted()) {
+          markAborted();
+          return summary;
+        }
         const existingRemote = await supabaseAdapter.findCustomItemBySourceLocalId(localId);
+        if (isAborted()) {
+          markAborted();
+          return summary;
+        }
         if (existingRemote) {
           updateManifestEntry(manifest, safeUserId, 'customItens', localId, {
             status: 'migrated',
@@ -573,6 +611,10 @@ export function migrateLocalToSupabase({
         }
 
         const created = await supabaseAdapter.createCustomItem(payload);
+        if (isAborted()) {
+          markAborted();
+          return summary;
+        }
         updateManifestEntry(manifest, safeUserId, 'customItens', localId, {
           status: 'migrated',
           remoteId: created.id,

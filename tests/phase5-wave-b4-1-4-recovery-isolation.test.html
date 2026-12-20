@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Onda B4.1.4 — Recuperação de Alterações Pendentes e Isolamento de Contexto</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #fixture-stage { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Onda B4.1.4 — Recuperação de Alterações Pendentes e Isolamento de Contexto</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+
+  <div id="fixture-stage">
+    <div id="app-stage"></div>
+    <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+      <div id="modal-container" class="modal-container" role="dialog" aria-modal="true" tabindex="-1"></div>
+    </div>
+    <div id="toast-stack" class="toast-stack"></div>
+  </div>
+
+  <script type="module">
+    import {
+      configureSupabase,
+      resetSupabaseClient,
+    } from '../js/services/supabaseClient.js';
+    import {
+      createAuthAdapterController,
+      getCurrentUser,
+      resetAuthServiceState,
+    } from '../js/services/authService.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+    import {
+      applyPendingRecoverySnapshot,
+      discardPendingRecoverySnapshot,
+      getPendingRecoveryKey,
+      getPendingRecoverySnapshot,
+      listPendingRecoverySnapshots,
+      RecoveryStorageError,
+      savePendingRecoverySnapshot,
+    } from '../js/services/pendingRecoveryService.js';
+    import {
+      captureRepositoryContext,
+      getRepositoryContextEpoch,
+      getStorageMode,
+      repository,
+      setRepositoryAdapter,
+    } from '../js/services/repository.js';
+    import { SupabaseAdapterError } from '../js/services/supabaseAdapter.js';
+    import { syncWeaponWithCombate } from '../js/tabs/inventario.js';
+    import { openAccountModal } from '../js/views/authModal.js';
+    import {
+      capturePendingUnsavedDraft,
+      destroyActiveTab,
+      flushBeforeContextSwitch,
+      invalidateSheetContext,
+      renderSheet,
+      UNSAVED_DRAFT_SESSION_KEY,
+    } from '../js/views/sheet.js';
+    import { closeModal } from '../js/utils/modal.js';
+
+    const CUSTOM_ITENS_KEY = 'kaiser_op_custom_itens_v1';
+    const USER_A = { id: '11111111-1111-4111-8111-111111111111', email: 'arthur@ordem.org' };
+    const USER_B = { id: '22222222-2222-4222-8222-222222222222', email: 'dante@ordem.org' };
+    const AGENTE_A_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const ITEM_ARMA_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const FUTURE_EXP = Math.floor(Date.now() / 1000) + 3600;
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const appStage = document.getElementById('app-stage');
+    const toastStack = document.getElementById('toast-stack');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const backupCustom = localStorage.getItem(CUSTOM_ITENS_KEY);
+    const origConfirm = window.confirm;
+    const results = [];
+
+    const wait = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+    function deferred() {
+      let resolve, reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    }
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function createSampleAgente(id = AGENTE_A_ID, version = 3) {
+      return {
+        id,
+        nome: 'Arthur Cervero',
+        jogador: 'Fael',
+        origem: 'Policial',
+        classe: 'Combatente',
+        trilha: '',
+        nex: 10,
+        atributos: { agi: 2, for: 2, int: 1, pre: 1, vig: 2 },
+        deslocamento_m: 9,
+        pv_atual: 20,
+        pv_max_extra: 0,
+        san_atual: 12,
+        san_max_extra: 0,
+        pe_atual: 4,
+        pe_max_extra: 0,
+        defesa_equip: 0,
+        defesa_outros: 0,
+        pericias: { luta: { treino: 5, outros: 0 } },
+        descricao: { anotacoes: 'Inicial', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+        version,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+    }
+
+    function createMockSdk({ initialSession = null } = {}) {
+      let currentSession = initialSession;
+      let authCallback = null;
+      let signInCalls = 0;
+      let signOutCalls = 0;
+
+      const client = {
+        get signInCalls() { return signInCalls; },
+        get signOutCalls() { return signOutCalls; },
+        emitAuthEvent(event, session) {
+          currentSession = session;
+          if (authCallback) authCallback(event, session);
+        },
+        auth: {
+          async getSession() { return { data: { session: currentSession }, error: null }; },
+          async signInWithPassword({ email }) {
+            signInCalls += 1;
+            const user = email === USER_B.email ? USER_B : { id: USER_A.id, email };
+            currentSession = { user, expires_at: FUTURE_EXP };
+            return { data: { user, session: currentSession }, error: null };
+          },
+          async signOut() {
+            signOutCalls += 1;
+            currentSession = null;
+            return { error: null };
+          },
+          onAuthStateChange(cb) {
+            authCallback = cb;
+            return { data: { subscription: { unsubscribe: () => { authCallback = null; } } } };
+          },
+        },
+        from() {
+          return {
+            select: () => ({ eq: () => ({ order: () => Promise.resolve({ data: [], error: null }) }) }),
+          };
+        },
+      };
+      return { client, factory: () => client };
+    }
+
+    function resetAll() {
+      window.confirm = origConfirm;
+      invalidateSheetContext({ clearMemory: true });
+      closeModal();
+      resetAuthServiceState();
+      resetSupabaseClient();
+      setRepositoryAdapter(localAdapter);
+      appStage.innerHTML = '';
+      toastStack.innerHTML = '';
+      sessionStorage.removeItem(UNSAVED_DRAFT_SESSION_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(CUSTOM_ITENS_KEY);
+      localStorage.removeItem(getPendingRecoveryKey(USER_A.id));
+      localStorage.removeItem(getPendingRecoveryKey(USER_B.id));
+    }
+
+    async function runTest(num, name, fn) {
+      resetAll();
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      } finally {
+        resetAll();
+      }
+    }
+
+    // #1 Expiração durante edição simultânea de PV, perícia e Descrição
+    await runTest(1, 'Expiração durante edição simultânea de PV, perícia e Descrição preserva todos os campos sem tocar em kaiser_op_db_v1', async () => {
+      await localAdapter.createAgente({ nome: 'Local Intacto', classe: 'Ocultista', nex: 5 });
+      const localBefore = localStorage.getItem(STORAGE_KEY);
+
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const ctrl = createAuthAdapterController({
+        flushActiveTab: flushBeforeContextSwitch,
+        destroyActiveTab,
+        invalidateSheetContext,
+        captureUnsavedDraft: capturePendingUnsavedDraft,
+      });
+      await ctrl.restoreSession();
+
+      const gate = deferred();
+      const ag = createSampleAgente(AGENTE_A_ID, 3);
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+        updateAgente: async () => {
+          await gate.promise;
+          throw new SupabaseAdapterError('SUPABASE_AUTH', 'Sessão expirada');
+        },
+      });
+
+      await renderSheet(appStage, ag.id);
+      // 1. Edição de PV (+1 max extra) -> em voo preso no gate
+      appStage.querySelector('[data-res-max="pv"][data-delta="1"]').click();
+      // 2. Edição de perícia (treino pontaria -> 10) -> enfileirada
+      const skillSel = appStage.querySelector('[data-skill-treino="pontaria"]');
+      skillSel.value = '10';
+      skillSel.dispatchEvent(new Event('change', { bubbles: true }));
+      // 3. Rascunho na aba Descrição
+      appStage.querySelector('[data-tab-id="descricao"]').click();
+      await wait(15);
+      const ta = appStage.querySelector('[data-desc-key="anotacoes"]');
+      ta.value = 'Pista importante da missão';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+      await ctrl.handleSessionExpired();
+      gate.resolve();
+      await wait(30);
+
+      const snap = getPendingRecoverySnapshot(USER_A.id, ag.id);
+      assert(Boolean(snap), 'Snapshot pendente não foi salvo');
+      assert(snap.baseVersion === 3, `Esperada baseVersion=3, obtida ${snap.baseVersion}`);
+      assert(snap.patch.pv_max_extra === 1, `PV não preservado: ${JSON.stringify(snap.patch)}`);
+      assert(snap.patch.pericias?.pontaria?.treino === 10, `Perícia não preservada: ${JSON.stringify(snap.patch)}`);
+      assert(snap.patch.descricao?.anotacoes === 'Pista importante da missão', 'Descrição não preservada');
+      assert(localStorage.getItem(STORAGE_KEY) === localBefore, 'kaiser_op_db_v1 foi alterado indevidamente');
+    });
+
+    // #2 Captura de patch em voo (já retirado da fila quando SUPABASE_AUTH falha)
+    await runTest(2, 'Captura de patch em voo que falha com SUPABASE_AUTH salva snapshot imediatamente', async () => {
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+      await ctrl.restoreSession();
+
+      const ag = createSampleAgente(AGENTE_A_ID, 4);
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+        updateAgente: async () => { throw new SupabaseAdapterError('SUPABASE_AUTH', 'Token expirado'); },
+      });
+
+      await renderSheet(appStage, ag.id);
+      const pvInp = appStage.querySelector('[data-res-input="pv"]');
+      pvInp.value = '11';
+      pvInp.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(30);
+
+      const snap = getPendingRecoverySnapshot(USER_A.id, ag.id);
+      assert(snap && snap.patch.pv_atual === 11 && snap.baseVersion === 4, `Patch em voo não capturado: ${JSON.stringify(snap)}`);
+    });
+
+    // #3 Captura de múltiplos patches aguardando na fila (sem duplicar deltas)
+    await runTest(3, 'Múltiplos patches relativos aguardando na fila são resolvidos em valor absoluto final sem duplicar deltas', async () => {
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController({
+        invalidateSheetContext,
+        captureUnsavedDraft: capturePendingUnsavedDraft,
+      });
+      await ctrl.restoreSession();
+
+      const gate = deferred();
+      const ag = createSampleAgente(AGENTE_A_ID, 2);
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+        updateAgente: async () => { await gate.promise; return { ...ag, version: 3 }; },
+      });
+
+      await renderSheet(appStage, ag.id);
+      const plusBtn = appStage.querySelector('[data-res-max="pv"][data-delta="1"]');
+      plusBtn.click(); // inflight (+1 -> extra=1)
+      plusBtn.click(); // queued (+1 -> extra=2)
+      plusBtn.click(); // queued (+1 -> extra=3)
+
+      await ctrl.handleSessionExpired();
+      gate.resolve();
+      await wait(25);
+
+      const snap = getPendingRecoverySnapshot(USER_A.id, ag.id);
+      assert(snap && snap.patch.pv_max_extra === 3, `Esperado valor absoluto pv_max_extra=3, obtido ${JSON.stringify(snap?.patch)}`);
+    });
+
+    // #4 Recuperação após novo login do mesmo usuário (UI banner + Reaplicar)
+    await runTest(4, 'Após novo login do mesmo usuário, ficha exibe banner e reaplica alterações na nuvem com sucesso', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        agenteNome: 'Arthur Cervero',
+        baseVersion: 3,
+        patch: { pv_atual: 15 },
+      });
+
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+      await ctrl.restoreSession();
+
+      let appliedCalls = [];
+      let ag = createSampleAgente(AGENTE_A_ID, 3);
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+        updateAgente: async (id, patch, options) => {
+          appliedCalls.push({ id, patch, options });
+          ag = { ...ag, ...patch, version: 4 };
+          return structuredClone(ag);
+        },
+      });
+
+      await renderSheet(appStage, ag.id);
+      const banner = appStage.querySelector('#pending-recovery-banner');
+      assert(Boolean(banner), 'Banner de recuperação deveria estar visível');
+      banner.querySelector('[data-recovery-apply]').click();
+      await wait(40);
+
+      assert(appliedCalls.length === 1 && appliedCalls[0].patch.pv_atual === 15, 'Patch não foi reaplicado');
+      assert(appliedCalls[0].options.expectedVersion === 3, 'expectedVersion deveria ser 3');
+      assert(getPendingRecoverySnapshot(USER_A.id, ag.id) === null, 'Snapshot deveria ser removido após confirmação');
+    });
+
+    // #5 Isolamento entre snapshots de USER_A e USER_B
+    await runTest(5, 'Isolamento rigoroso: USER_B não vê, não aplica e não descarta snapshot de USER_A', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        agenteNome: 'Arthur Cervero',
+        baseVersion: 3,
+        patch: { pv_atual: 9 },
+      });
+
+      assert(listPendingRecoverySnapshots(USER_B.id).length === 0, 'USER_B não pode listar snapshot de USER_A');
+      assert(getPendingRecoverySnapshot(USER_B.id, AGENTE_A_ID) === null, 'USER_B não pode ler snapshot de USER_A');
+
+      let cloudWrites = 0;
+      const res = await applyPendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        currentUserId: USER_B.id,
+        storageMode: 'supabase',
+        repo: { updateAgente: async () => { cloudWrites += 1; return {}; } },
+      });
+      assert(res.ok === false && res.code === 'USER_MISMATCH', `Esperado USER_MISMATCH, obtido ${res.code}`);
+      assert(cloudWrites === 0, 'Nenhuma escrita deveria ocorrer para USER_B');
+      assert(getPendingRecoverySnapshot(USER_A.id, AGENTE_A_ID) !== null, 'Snapshot de USER_A deve permanecer intacto');
+    });
+
+    // #6 Reaplicação com versão-base compatível
+    await runTest(6, 'Reaplicação com versão-base compatível envia expectedVersion exato ao adapter de destino', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        baseVersion: 7,
+        patch: { san_atual: 8 },
+      });
+
+      let receivedOpts = null;
+      const res = await applyPendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        currentUserId: USER_A.id,
+        storageMode: 'supabase',
+        repo: {
+          updateAgente: async (id, patch, options) => {
+            receivedOpts = options;
+            return { id, ...patch, version: 8 };
+          },
+        },
+      });
+      assert(res.ok === true && receivedOpts?.expectedVersion === 7, 'Reaplicação deveria enviar expectedVersion=7');
+    });
+
+    // #7 Conflito de versão preservando o snapshot
+    await runTest(7, 'Conflito otimista (SUPABASE_CONFLICT) preserva integralmente o snapshot pendente', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        baseVersion: 3,
+        patch: { pv_atual: 14 },
+      });
+
+      const res = await applyPendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        currentUserId: USER_A.id,
+        storageMode: 'supabase',
+        repo: {
+          updateAgente: async () => { throw new SupabaseAdapterError('SUPABASE_CONFLICT', 'Versão desatualizada'); },
+        },
+      });
+      assert(res.ok === false && res.code === 'SUPABASE_CONFLICT', 'Deveria retornar SUPABASE_CONFLICT');
+      const kept = getPendingRecoverySnapshot(USER_A.id, AGENTE_A_ID);
+      assert(kept && kept.patch.pv_atual === 14 && kept.baseVersion === 3, 'Snapshot foi perdido no conflito');
+    });
+
+    // #8 Erro de rede preservando o snapshot
+    await runTest(8, 'Erro de rede (SUPABASE_NETWORK) durante reaplicação preserva integralmente o snapshot', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        baseVersion: 3,
+        patch: { pe_atual: 2 },
+      });
+
+      const res = await applyPendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        currentUserId: USER_A.id,
+        storageMode: 'supabase',
+        repo: {
+          updateAgente: async () => { throw new SupabaseAdapterError('SUPABASE_NETWORK', 'Sem conexão'); },
+        },
+      });
+      assert(res.ok === false && res.code === 'SUPABASE_NETWORK', 'Deveria retornar SUPABASE_NETWORK');
+      assert(getPendingRecoverySnapshot(USER_A.id, AGENTE_A_ID)?.patch?.pe_atual === 2, 'Snapshot perdido em erro de rede');
+    });
+
+    // #9 Falha em agentSaveQueue bloqueando logout voluntário
+    await runTest(9, 'Falha em patch da agentSaveQueue faz flushBeforeContextSwitch retornar false e bloqueia logout voluntário', async () => {
+      const { client, factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const ctrl = createAuthAdapterController({
+        flushActiveTab: flushBeforeContextSwitch,
+        destroyActiveTab,
+        invalidateSheetContext,
+      });
+      await ctrl.restoreSession();
+
+      const ag = createSampleAgente(AGENTE_A_ID, 3);
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+        updateAgente: async () => { throw new SupabaseAdapterError('SUPABASE_NETWORK', 'Offline'); },
+      });
+
+      await renderSheet(appStage, ag.id);
+      appStage.querySelector('[data-res-max="pv"][data-delta="1"]').click();
+      await wait(30);
+
+      openAccountModal({ authController: ctrl });
+      await wait(20);
+      document.getElementById('btn-auth-logout').click();
+      await wait(40);
+
+      assert(client.signOutCalls === 0, 'signOut NÃO deveria ser chamado com patch falho pendente');
+      assert(getStorageMode() === 'supabase', 'Logout voluntário deveria ser bloqueado');
+    });
+
+    // #10 Login bloqueado diante de alterações não persistidas
+    await runTest(10, 'Login é bloqueado se houver alteração pendente não persistida na agentSaveQueue local', async () => {
+      const { client, factory } = createMockSdk();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const ctrl = createAuthAdapterController({
+        flushActiveTab: flushBeforeContextSwitch,
+        destroyActiveTab,
+        invalidateSheetContext,
+      });
+
+      const ag = createSampleAgente(AGENTE_A_ID, 1);
+      setRepositoryAdapter({
+        mode: 'local',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+        updateAgente: async () => { throw new Error('Falha de escrita local'); },
+      });
+
+      await renderSheet(appStage, ag.id);
+      appStage.querySelector('[data-res-max="pv"][data-delta="1"]').click();
+      await wait(30);
+
+      openAccountModal({ authController: ctrl });
+      await wait(20);
+      document.getElementById('auth-email').value = USER_A.email;
+      document.getElementById('auth-password').value = 'Password123';
+      document.getElementById('auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait(40);
+
+      assert(client.signInCalls === 0, 'signInWithPassword NÃO deveria ser chamado com patch local falho');
+      assert(getStorageMode() === 'local', 'Adapter não deveria mudar');
+    });
+
+    // #11 e #12 Operação multi-etapa interrompida após troca de adapter + zero gravações órfãs no LocalAdapter
+    await runTest(11, 'Operação multi-etapa syncWeaponWithCombate é interrompida quando repositoryContextEpoch muda entre awaits', async () => {
+      const gate = deferred();
+      const createdInSecondAdapter = [];
+
+      setRepositoryAdapter({
+        mode: 'supabase',
+        listSubItems: async () => {
+          await gate.promise;
+          return [];
+        },
+        createSubItem: async () => ({ id: 'atk-cloud' }),
+      });
+
+      const repoCtx = captureRepositoryContext();
+      const epochBefore = getRepositoryContextEpoch();
+      const arma = { id: ITEM_ARMA_ID, nome: 'Katana', tipo: 'arma', equipado: true, detalhes: { dano: '1d10' } };
+
+      const syncPromise = syncWeaponWithCombate(AGENTE_A_ID, arma, true, repoCtx);
+
+      // Troca de adapter no meio da operação (antes de listAtaques resolver)
+      setRepositoryAdapter({
+        mode: 'supabase',
+        createSubItem: async (table, aid, data) => {
+          createdInSecondAdapter.push({ table, aid, data });
+          return { id: 'atk-wrong' };
+        },
+      });
+      assert(getRepositoryContextEpoch() > epochBefore, 'Epoch deveria ter incrementado');
+
+      gate.resolve();
+      const res = await syncPromise;
+      assert(res.action === 'aborted' && res.reason === 'context_changed', `Esperado aborted/context_changed, obtido ${JSON.stringify(res)}`);
+      assert(createdInSecondAdapter.length === 0, 'Nenhuma gravação pode ocorrer no segundo adapter');
+    });
+
+    await runTest(12, 'Zero gravações órfãs no LocalAdapter quando sessão expira no meio de syncWeaponWithCombate', async () => {
+      const localBefore = localStorage.getItem(STORAGE_KEY);
+      const gate = deferred();
+
+      setRepositoryAdapter({
+        mode: 'supabase',
+        listSubItems: async () => {
+          await gate.promise;
+          return [];
+        },
+      });
+
+      const repoCtx = captureRepositoryContext();
+      const arma = { id: ITEM_ARMA_ID, nome: 'Pistola', tipo: 'arma', equipado: true, detalhes: { dano: '1d12' } };
+      const syncPromise = syncWeaponWithCombate(AGENTE_A_ID, arma, true, repoCtx);
+
+      // Sessão expira e troca para localAdapter real
+      setRepositoryAdapter(localAdapter);
+      gate.resolve();
+      const res = await syncPromise;
+
+      assert(res.action === 'aborted', 'Sincronização deveria abortar');
+      assert(localStorage.getItem(STORAGE_KEY) === localBefore, 'VAZAMENTO: registro órfão gravado no LocalAdapter!');
+    });
+
+    // #13 Logout remoto em outra aba sem flush desnecessário e preservando alterações
+    await runTest(13, 'Logout remoto em outra aba (onAuthStateChange SIGNED_OUT) trata como saída forçada sem flush remoto e preserva pendentes', async () => {
+      const { client, factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      let flushCalls = 0;
+      let capturedEvent = null;
+      const ctrl = createAuthAdapterController({
+        flushActiveTab: async () => { flushCalls += 1; return true; },
+        destroyActiveTab,
+        invalidateSheetContext,
+        captureUnsavedDraft: (uid, ev) => {
+          capturedEvent = ev;
+          return capturePendingUnsavedDraft(uid, ev);
+        },
+      });
+      await ctrl.restoreSession();
+      await ctrl.subscribe();
+      flushCalls = 0;
+
+      const ag = createSampleAgente(AGENTE_A_ID, 3);
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+        updateAgente: async () => { throw new SupabaseAdapterError('SUPABASE_AUTH', 'Sessão encerrada'); },
+      });
+      await renderSheet(appStage, ag.id);
+      appStage.querySelector('[data-tab-id="descricao"]').click();
+      await wait(15);
+      const ta = appStage.querySelector('[data-desc-key="anotacoes"]');
+      ta.value = 'Alteração antes do logout remoto';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+      // Outra aba dispara SIGNED_OUT
+      client.emitAuthEvent('SIGNED_OUT', null);
+      await wait(40);
+
+      assert(flushCalls === 0, `Logout remoto não deveria tentar flush remoto (flushCalls=${flushCalls})`);
+      assert(capturedEvent === 'REMOTE_SIGNED_OUT', `Esperado REMOTE_SIGNED_OUT, obtido ${capturedEvent}`);
+      assert(getStorageMode() === 'local', 'Deveria ter retornado ao modo local');
+      assert(
+        getPendingRecoverySnapshot(USER_A.id, ag.id)?.patch?.descricao?.anotacoes === 'Alteração antes do logout remoto',
+        'Alteração pendente não preservada no logout remoto'
+      );
+    });
+
+    // #14 Recuperação após reload da página (persistência em localStorage)
+    await runTest(14, 'Snapshot de recuperação persiste em localStorage após reload simulado (reset de memória)', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        agenteNome: 'Arthur Cervero',
+        baseVersion: 5,
+        patch: { pv_atual: 7, pericias: { luta: { treino: 15, outros: 2 } } },
+      });
+
+      // Simula reload limpando todo o estado em memória (sem limpar localStorage)
+      invalidateSheetContext({ clearMemory: true });
+      resetAuthServiceState();
+      resetSupabaseClient();
+
+      const reloaded = getPendingRecoverySnapshot(USER_A.id, AGENTE_A_ID);
+      assert(reloaded && reloaded.baseVersion === 5 && reloaded.patch.pv_atual === 7, 'Snapshot não sobreviveu ao reload');
+      assert(reloaded.patch.pericias.luta.treino === 15, 'Perícia não sobreviveu ao reload');
+    });
+
+    // #15 Descarte explícito de snapshot com confirmação
+    await runTest(15, 'Descarte de snapshot na UI exige confirmação explícita (cancelar mantém, confirmar remove)', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        agenteNome: 'Arthur Cervero',
+        baseVersion: 3,
+        patch: { pv_atual: 12 },
+      });
+
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+      await ctrl.restoreSession();
+
+      const ag = createSampleAgente(AGENTE_A_ID, 3);
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+      });
+
+      await renderSheet(appStage, ag.id);
+      const discardBtn = appStage.querySelector('[data-recovery-discard]');
+      assert(Boolean(discardBtn), 'Botão descartar não encontrado');
+
+      // 1. Usuário cancela confirmação -> snapshot preservado
+      window.confirm = () => false;
+      discardBtn.click();
+      await wait(15);
+      assert(getPendingRecoverySnapshot(USER_A.id, ag.id) !== null, 'Cancelar confirmação não pode apagar snapshot');
+
+      // 2. Usuário confirma -> snapshot removido
+      window.confirm = () => true;
+      discardBtn.click();
+      await wait(15);
+      assert(getPendingRecoverySnapshot(USER_A.id, ag.id) === null, 'Confirmar descarte deveria remover snapshot');
+    });
+
+    // #16 Snapshot só é removido APÓS confirmação de persistência
+    await runTest(16, 'Snapshot permanece intacto enquanto persistência está em voo e só é removido após confirmação', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        baseVersion: 3,
+        patch: { pv_atual: 19 },
+      });
+
+      const gate = deferred();
+      const applyPromise = applyPendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        currentUserId: USER_A.id,
+        storageMode: 'supabase',
+        repo: {
+          updateAgente: async (id, patch) => {
+            await gate.promise;
+            return { id, ...patch, version: 4 };
+          },
+        },
+      });
+
+      await wait(15);
+      assert(getPendingRecoverySnapshot(USER_A.id, AGENTE_A_ID) !== null, 'Snapshot não pode ser removido antes da confirmação');
+
+      gate.resolve();
+      const res = await applyPromise;
+      assert(res.ok === true, 'Reaplicação deveria confirmar sucesso');
+      assert(getPendingRecoverySnapshot(USER_A.id, AGENTE_A_ID) === null, 'Snapshot deveria ser removido após confirmação');
+    });
+
+    // #17 localStorage.setItem() lança QuotaExceededError -> RECOVERY_STORAGE_FAILED
+    await runTest(17, 'localStorage.setItem lançando QuotaExceededError propaga RecoveryStorageError (RECOVERY_STORAGE_FAILED)', async () => {
+      const origSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (String(k).startsWith('kaiser_op_pending_recovery_v1::')) {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        return origSetItem.call(this, k, v);
+      };
+      try {
+        let caught = null;
+        try {
+          savePendingRecoverySnapshot({
+            userId: USER_A.id,
+            agenteId: AGENTE_A_ID,
+            baseVersion: 3,
+            patch: { pv_atual: 10 },
+          });
+        } catch (err) {
+          caught = err;
+        }
+        assert(caught instanceof RecoveryStorageError && caught.code === 'RECOVERY_STORAGE_FAILED', `Esperado RECOVERY_STORAGE_FAILED, obtido ${caught?.code}`);
+      } finally {
+        Storage.prototype.setItem = origSetItem;
+      }
+    });
+
+    // #18 Snapshot anterior permanece intacto após falha de gravação
+    await runTest(18, 'Snapshot anterior permanece intacto em localStorage quando nova gravação falha com QuotaExceededError', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        baseVersion: 3,
+        patch: { pv_atual: 15 },
+      });
+
+      const origSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (String(k).startsWith('kaiser_op_pending_recovery_v1::')) {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        return origSetItem.call(this, k, v);
+      };
+      try {
+        let failed = false;
+        try {
+          savePendingRecoverySnapshot({
+            userId: USER_A.id,
+            agenteId: AGENTE_A_ID,
+            baseVersion: 3,
+            patch: { san_atual: 5 },
+          });
+        } catch {
+          failed = true;
+        }
+        assert(failed, 'Deveria falhar com QuotaExceededError');
+      } finally {
+        Storage.prototype.setItem = origSetItem;
+      }
+
+      const intact = getPendingRecoverySnapshot(USER_A.id, AGENTE_A_ID);
+      assert(intact && intact.patch.pv_atual === 15 && intact.patch.san_atual === undefined, 'Snapshot anterior deveria permanecer intacto');
+    });
+
+    // #19 e #20 Falha de persistência durante SESSION_EXPIRED não anuncia recuperação salva
+    await runTest(19, 'Interface/controlador não anuncia recuperação salva (hasUnsavedDraft=false) quando localStorage falha', async () => {
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      let detail = null;
+      const ctrl = createAuthAdapterController({
+        invalidateSheetContext,
+        captureUnsavedDraft: capturePendingUnsavedDraft,
+        onModeChanged: (d) => { detail = d; },
+      });
+      await ctrl.restoreSession();
+
+      const ag = createSampleAgente(AGENTE_A_ID, 3);
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone(ag),
+        listSubItems: async () => [],
+      });
+      await renderSheet(appStage, ag.id);
+      appStage.querySelector('[data-tab-id="descricao"]').click();
+      await wait(15);
+      const ta = appStage.querySelector('[data-desc-key="anotacoes"]');
+      ta.value = 'Texto com falha de quota';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const origSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (String(k).startsWith('kaiser_op_pending_recovery_v1::')) {
+          throw new Error('QuotaExceededError');
+        }
+        return origSetItem.call(this, k, v);
+      };
+      try {
+        await ctrl.handleSessionExpired();
+      } finally {
+        Storage.prototype.setItem = origSetItem;
+      }
+
+      assert(detail?.hasUnsavedDraft === false, 'Não pode anunciar hasUnsavedDraft=true quando setItem falhou');
+      assert(detail?.recoveryStorageFailed === true, 'Deveria sinalizar recoveryStorageFailed=true');
+    });
+
+    await runTest(20, 'Falha de persistência durante SESSION_EXPIRED conclui saída segura para LocalAdapter sem travar', async () => {
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const ctrl = createAuthAdapterController({
+        invalidateSheetContext,
+        captureUnsavedDraft: () => { throw new RecoveryStorageError('Sem espaço'); },
+      });
+      await ctrl.restoreSession();
+
+      const res = await ctrl.handleSessionExpired();
+      assert(res.applied === true && res.mode === 'local', 'Saída forçada deveria concluir para LocalAdapter');
+      assert(res.recoveryStorageFailed === true && res.hasUnsavedDraft === false, 'Flags de falha de armazenamento incorretas');
+    });
+
+    // #21, #22 e #23 Usuário A inicia recuperação e Usuário B entra antes da resposta
+    await runTest(21, 'Usuário A inicia recuperação e Usuário B entra antes da resposta -> retorna CONTEXT_CHANGED', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        baseVersion: 3,
+        patch: { pv_atual: 13 },
+      });
+
+      const gate = deferred();
+      let activeUid = USER_A.id;
+      const promise = applyPendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        currentUserId: USER_A.id,
+        storageMode: 'supabase',
+        isContextStillValid: () => activeUid === USER_A.id,
+        repo: {
+          updateAgente: async (id, patch) => {
+            await gate.promise;
+            return { id, ...patch, version: 4 };
+          },
+        },
+      });
+
+      await wait(15);
+      activeUid = USER_B.id; // Usuário B entra antes da resposta
+      gate.resolve();
+      const res = await promise;
+      assert(res.ok === false && res.code === 'CONTEXT_CHANGED', `Esperado CONTEXT_CHANGED, obtido ${res.code}`);
+    });
+
+    await runTest(22, 'Resposta tardia da recuperação de A não gera toast de sucesso nem refresh no contexto de B', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        agenteNome: 'Arthur Cervero',
+        baseVersion: 3,
+        patch: { pv_atual: 13 },
+      });
+
+      const { client, factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController({ invalidateSheetContext });
+      await ctrl.restoreSession();
+
+      const gate = deferred();
+      let getAgenteCalls = 0;
+      const ag = createSampleAgente(AGENTE_A_ID, 3);
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => { getAgenteCalls += 1; return structuredClone(ag); },
+        listSubItems: async () => [],
+        updateAgente: async (id, patch) => {
+          await gate.promise;
+          return { ...ag, ...patch, version: 4 };
+        },
+      });
+
+      await renderSheet(appStage, ag.id);
+      const callsBefore = getAgenteCalls;
+      appStage.querySelector('[data-recovery-apply]').click();
+      await wait(15);
+
+      // Usuário B entra antes da resposta de A
+      client.emitAuthEvent('SIGNED_IN', { user: USER_B, expires_at: FUTURE_EXP });
+      await ctrl.applyTransition('SIGNED_IN', { user: USER_B, expires_at: FUTURE_EXP });
+      toastStack.innerHTML = '';
+
+      gate.resolve();
+      await wait(40);
+
+      assert(!toastStack.textContent.includes('Alterações recuperadas'), 'Toast de sucesso de A não pode aparecer no contexto de B');
+      assert(getAgenteCalls === callsBefore, 'refresh() de A não pode rodar no contexto de B');
+    });
+
+    await runTest(23, 'Snapshot de A continua disponível em localStorage após troca para B durante recuperação em voo', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        baseVersion: 3,
+        patch: { pv_atual: 16 },
+      });
+
+      const gate = deferred();
+      let activeUid = USER_A.id;
+      const promise = applyPendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        currentUserId: USER_A.id,
+        storageMode: 'supabase',
+        isContextStillValid: () => activeUid === USER_A.id,
+        repo: {
+          updateAgente: async (id, patch) => {
+            await gate.promise;
+            return { id, ...patch, version: 4 };
+          },
+        },
+      });
+
+      await wait(15);
+      activeUid = USER_B.id;
+      gate.resolve();
+      await promise;
+
+      const stillAvailable = getPendingRecoverySnapshot(USER_A.id, AGENTE_A_ID);
+      assert(stillAvailable && stillAvailable.patch.pv_atual === 16, 'Snapshot de A deveria permanecer disponível após troca para B');
+    });
+
+    // #24 requiresManualReview: true impede reaplicação automática
+    await runTest(24, 'Snapshot com requiresManualReview=true bloqueia reaplicação automática e preserva o snapshot', async () => {
+      savePendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        baseVersion: 3,
+        patch: { pv_atual: 10 },
+        requiresManualReview: true,
+        note: 'Operação parcial de subtabela interrompida',
+      });
+
+      let writeCalls = 0;
+      const res = await applyPendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: AGENTE_A_ID,
+        currentUserId: USER_A.id,
+        storageMode: 'supabase',
+        repo: { updateAgente: async () => { writeCalls += 1; return {}; } },
+      });
+
+      assert(res.ok === false && res.code === 'MANUAL_REVIEW_REQUIRED', `Esperado MANUAL_REVIEW_REQUIRED, obtido ${res.code}`);
+      assert(writeCalls === 0, 'Nenhuma escrita deveria ocorrer quando requiresManualReview=true');
+      assert(getPendingRecoverySnapshot(USER_A.id, AGENTE_A_ID) !== null, 'Snapshot deve permanecer preservado');
+    });
+
+    // #25 Gravação remota confirmada no servidor com resposta perdida -> conflito posterior preserva snapshot sem duplicar
+    await runTest(25, 'Gravação confirmada no servidor com resposta perdida (SUPABASE_NETWORK) gera SUPABASE_CONFLICT na recuperação sem duplicar', async () => {
+      const { factory } = createMockSdk({ initialSession: { user: USER_A, expires_at: FUTURE_EXP } });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+      await ctrl.restoreSession();
+
+      // Servidor já commita v3 -> v4, mas a resposta HTTP se perde no caminho
+      let serverVersion = 3;
+      let serverPv = 20;
+      const ag = createSampleAgente(AGENTE_A_ID, 3);
+      setRepositoryAdapter({
+        mode: 'supabase',
+        getAgente: async () => structuredClone({ ...ag, version: serverVersion, pv_atual: serverPv }),
+        listSubItems: async () => [],
+        updateAgente: async (id, patch, options) => {
+          if (serverVersion === 3) {
+            // Commita no servidor, mas simula perda de resposta de rede
+            serverVersion = 4;
+            serverPv = patch.pv_atual;
+            throw new SupabaseAdapterError('SUPABASE_NETWORK', 'Conexão perdida após envio');
+          }
+          if (options?.expectedVersion !== serverVersion) {
+            throw new SupabaseAdapterError('SUPABASE_CONFLICT', 'Versão remota já avançou');
+          }
+          serverVersion += 1;
+          serverPv = patch.pv_atual;
+          return { ...ag, ...patch, version: serverVersion };
+        },
+      });
+
+      await renderSheet(appStage, ag.id);
+      const pvInp = appStage.querySelector('[data-res-input="pv"]');
+      pvInp.value = '17';
+      pvInp.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(35);
+
+      const snap = getPendingRecoverySnapshot(USER_A.id, ag.id);
+      assert(snap && snap.baseVersion === 3 && snap.patch.pv_atual === 17, 'Snapshot deveria ter baseVersion=3');
+
+      // Tentativa de reaplicar encontra servidor já em v4 -> SUPABASE_CONFLICT sem sobrescrever/duplicar
+      const recRes = await applyPendingRecoverySnapshot({
+        userId: USER_A.id,
+        agenteId: ag.id,
+        currentUserId: USER_A.id,
+        storageMode: 'supabase',
+        repo: repository,
+      });
+      assert(recRes.ok === false && recRes.code === 'SUPABASE_CONFLICT', `Esperado SUPABASE_CONFLICT, obtido ${recRes.code}`);
+      assert(serverVersion === 4 && serverPv === 17, 'Estado do servidor não deveria ter sido duplicado');
+      assert(getPendingRecoverySnapshot(USER_A.id, ag.id) !== null, 'Snapshot deveria permanecer preservado no conflito');
+    });
+
+    resetAll();
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    if (backupCustom !== null) localStorage.setItem(CUSTOM_ITENS_KEY, backupCustom);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

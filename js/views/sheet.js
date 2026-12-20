@@ -17,8 +17,22 @@ import {
   calcRecursosMax,
 } from '../rules/ordem-v13.js';
 import { loadMelhoriasCatalog } from '../rules/melhorias.js';
+import { getCurrentUser } from '../services/authService.js';
 import { rollOrdemTest } from '../services/dice.js';
-import { repository } from '../services/repository.js';
+import {
+  applyPendingRecoverySnapshot,
+  discardPendingRecoverySnapshot,
+  getPendingRecoverySnapshot,
+  mergeAgentPatches,
+  savePendingRecoverySnapshot,
+} from '../services/pendingRecoveryService.js';
+import {
+  captureRepositoryContext,
+  describeStorageError,
+  getRepositoryContextEpoch,
+  getStorageMode,
+  repository,
+} from '../services/repository.js';
 import { renderCombateTab } from '../tabs/combate.js';
 import { renderDescricaoTab } from '../tabs/descricao.js';
 import { renderHabilidadesTab } from '../tabs/habilidades.js';
@@ -65,6 +79,10 @@ let activeTabController = null;
 let sheetRequestSeq = 0;
 let sheetMountedSeq = 0;
 let activeFlushCount = 0;
+let activeSheetDrain = null;
+let activeSheetCapture = null;
+
+export const UNSAVED_DRAFT_SESSION_KEY = 'kaiser_op_unsaved_draft_v1';
 
 // Contadores clicáveis de 3 rodadas para estados críticos (Morrendo / Enlouquecendo)
 const dyingTurnsByAgent = new Map();
@@ -153,6 +171,57 @@ export function destroyActiveTab() {
   activeTabController = null;
 }
 
+export async function drainPendingSheetSaves() {
+  if (typeof activeSheetDrain !== 'function') return true;
+  try {
+    return Boolean(await activeSheetDrain());
+  } catch {
+    return false;
+  }
+}
+
+export async function flushBeforeContextSwitch() {
+  const ok = await flushActiveTab();
+  if (!ok) return false;
+  const queueOk = await drainPendingSheetSaves();
+  return Boolean(queueOk);
+}
+
+export function capturePendingUnsavedDraft(userId = null, reason = 'SESSION_EXPIRED') {
+  if (typeof activeSheetCapture === 'function') {
+    const captured = activeSheetCapture(userId, reason);
+    if (captured) return captured;
+  }
+  const pending = activeTabController?.getUnsavedDraft?.();
+  if (!pending) return null;
+  const record = {
+    userId: userId || null,
+    agenteId: pending.agenteId || null,
+    descricao: pending.descricao,
+    savedAt: new Date().toISOString(),
+  };
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(UNSAVED_DRAFT_SESSION_KEY, JSON.stringify(record));
+    }
+  } catch {
+    // sessionStorage pode estar indisponível em modos restritos
+  }
+  return record;
+}
+
+export function invalidateSheetContext({ clearMemory = true } = {}) {
+  sheetRequestSeq += 1;
+  sheetMountedSeq += 1;
+  destroyActiveTab();
+  activeSheetDrain = null;
+  activeSheetCapture = null;
+  if (clearMemory) {
+    dyingTurnsByAgent.clear();
+    insaneTurnsByAgent.clear();
+  }
+}
+
 export async function beforeLeaveSheet({ isStale = () => false } = {}) {
   const ok = await flushActiveTab();
   if (!ok || isStale()) return false;
@@ -170,12 +239,23 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
   destroyActiveTab();
 
   const myMountedSeq = ++sheetMountedSeq;
+  const mountedMode = getStorageMode();
+  const mountedRepoEpoch = getRepositoryContextEpoch();
+  const mountedUserId = getCurrentUser()?.id || null;
   const mountedHash = typeof window !== 'undefined' ? window.location.hash : '';
   const isNavigatedAway = () =>
     Boolean(isStale()) && (!mountedHash || window.location.hash !== mountedHash);
-  const stale = () => myMountedSeq !== sheetMountedSeq || myRequestSeq !== sheetRequestSeq || isNavigatedAway();
+  const stale = () =>
+    myMountedSeq !== sheetMountedSeq ||
+    myRequestSeq !== sheetRequestSeq ||
+    getStorageMode() !== mountedMode ||
+    getRepositoryContextEpoch() !== mountedRepoEpoch ||
+    isNavigatedAway();
   const isPersistStale = () =>
-    myMountedSeq !== sheetMountedSeq || (isNavigatedAway() && activeFlushCount === 0);
+    myMountedSeq !== sheetMountedSeq ||
+    getStorageMode() !== mountedMode ||
+    getRepositoryContextEpoch() !== mountedRepoEpoch ||
+    (isNavigatedAway() && activeFlushCount === 0);
 
   // Isolamento de estado visual entre agentes: sempre inicia no estado padrão ao montar uma ficha
   currentActiveTab = 'combate';
@@ -188,16 +268,17 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     agente = await repository.getAgente(agenteId);
   } catch (err) {
     if (stale()) return false;
+    const info = describeStorageError(err, getStorageMode());
     root.innerHTML = `
       <div class="empty-state" style="border-color: var(--color-danger)">
-        <strong style="color: var(--color-danger)">Falha de integridade no armazenamento local</strong>
-        <p>${escapeHtml(err.message || 'Não foi possível carregar esta ficha.')}</p>
+        <strong style="color: var(--color-danger)">${escapeHtml(info.heading)}</strong>
+        <p>${escapeHtml(info.message)}</p>
         <div style="margin-top:16px">
           <a href="#/agentes" class="btn btn-outline">Voltar para Agentes</a>
         </div>
       </div>
     `;
-    showErrorToast(err.message || 'Erro ao carregar ficha.', 'Erro de Armazenamento');
+    showErrorToast(info.message, info.title);
     return;
   }
 
@@ -233,10 +314,135 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
   };
 
   let agentSaveQueue = Promise.resolve();
+  let patchEntrySeq = 0;
+  let recoveryBannerDismissed = false;
+  const pendingPatchEntries = new Map();
+
+  const captureSheetPendingState = (overrideUserId = null, reason = 'SESSION_EXPIRED') => {
+    const targetUserId = overrideUserId || mountedUserId || getCurrentUser()?.id || null;
+    let mergedPatch = {};
+    let baseVersion = null;
+    let simAgente = agente ? structuredClone(agente) : null;
+
+    for (const entry of pendingPatchEntries.values()) {
+      let resolved = entry.resolvedPatch;
+      if (!resolved) {
+        try {
+          if (typeof entry.patchOrBuilder === 'function' && simAgente) {
+            const simState = {
+              agente: simAgente,
+              ataques,
+              habilidades,
+              rituais,
+              itens,
+              max: calcRecursosMax(simAgente, habilidades, itens),
+              combate: calcCombateStats(simAgente, itens, habilidades),
+            };
+            resolved = entry.patchOrBuilder(simState);
+          } else if (entry.patchOrBuilder && typeof entry.patchOrBuilder === 'object') {
+            resolved = entry.patchOrBuilder;
+          }
+        } catch {
+          resolved = null;
+        }
+      }
+      if (resolved && typeof resolved === 'object') {
+        mergedPatch = mergeAgentPatches(mergedPatch, resolved);
+        if (simAgente) {
+          simAgente = { ...simAgente, ...structuredClone(resolved) };
+        }
+        if (baseVersion === null && Number.isInteger(entry.baseVersion) && entry.baseVersion >= 1) {
+          baseVersion = entry.baseVersion;
+        }
+      }
+    }
+
+    const descPending = activeTabController?.getUnsavedDraft?.();
+    if (descPending?.descricao) {
+      mergedPatch = mergeAgentPatches(mergedPatch, { descricao: descPending.descricao });
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.setItem(
+            UNSAVED_DRAFT_SESSION_KEY,
+            JSON.stringify({
+              userId: targetUserId,
+              agenteId,
+              descricao: descPending.descricao,
+              savedAt: new Date().toISOString(),
+            })
+          );
+        }
+      } catch {
+        // sessionStorage pode estar indisponível
+      }
+    }
+
+    if (Object.keys(mergedPatch).length === 0) {
+      return null;
+    }
+
+    if (baseVersion === null && Number.isInteger(agente?.version) && agente.version >= 1) {
+      baseVersion = agente.version;
+    }
+
+    if (targetUserId) {
+      try {
+        const saved = savePendingRecoverySnapshot({
+          userId: targetUserId,
+          agenteId,
+          agenteNome: agente?.nome || '',
+          baseVersion,
+          patch: mergedPatch,
+          reason,
+        });
+        return saved ? { ...saved, persisted: true, storageFailed: false } : null;
+      } catch (err) {
+        return {
+          userId: targetUserId,
+          agenteId,
+          agenteNome: agente?.nome || '',
+          baseVersion,
+          patch: mergedPatch,
+          reason,
+          persisted: false,
+          storageFailed: true,
+          errorCode: err?.code || 'RECOVERY_STORAGE_FAILED',
+        };
+      }
+    }
+
+    return {
+      userId: null,
+      agenteId,
+      agenteNome: agente?.nome || '',
+      baseVersion,
+      patch: mergedPatch,
+      reason,
+      persisted: false,
+      storageFailed: false,
+    };
+  };
+
+  activeSheetCapture = captureSheetPendingState;
+  activeSheetDrain = async () => {
+    await agentSaveQueue.catch(() => {});
+    return pendingPatchEntries.size === 0;
+  };
 
   const saveAgentPatchDetailed = (patchOrBuilder, rerender = true) => {
+    const entry = {
+      id: ++patchEntrySeq,
+      patchOrBuilder,
+      resolvedPatch: null,
+      baseVersion: null,
+      status: 'queued',
+      errorCode: null,
+    };
+    pendingPatchEntries.set(entry.id, entry);
+
     const executeSave = async () => {
       if (isPersistStale()) {
+        pendingPatchEntries.delete(entry.id);
         return { ok: false, conflict: false, stale: true };
       }
       try {
@@ -245,24 +451,33 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
             ? patchOrBuilder(getLatestState())
             : patchOrBuilder;
         if (!patch || typeof patch !== 'object') {
+          pendingPatchEntries.delete(entry.id);
           return { ok: false, conflict: false, skipped: true };
         }
         const expectedVersion =
           Number.isInteger(agente?.version) && agente.version >= 1
             ? agente.version
             : undefined;
+        entry.resolvedPatch = structuredClone(patch);
+        entry.baseVersion = expectedVersion ?? null;
+        entry.status = 'inflight';
+
         const options = expectedVersion !== undefined ? { expectedVersion } : {};
         const updated = await repository.updateAgente(agenteId, patch, options);
         if (isPersistStale()) {
+          pendingPatchEntries.delete(entry.id);
           return { ok: false, conflict: false, stale: true };
         }
         if (!updated) {
+          entry.status = 'failed';
+          entry.errorCode = 'NOT_FOUND';
           showErrorToast(
             'Esta ficha não foi encontrada ou foi excluída em outra sessão.',
             'Ficha Não Encontrada'
           );
           return { ok: false, conflict: false, notFound: true };
         }
+        pendingPatchEntries.delete(entry.id);
         agente = updated;
         if (!stale()) {
           setActiveRollAgent(agente);
@@ -272,16 +487,34 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
         }
         return { ok: true, conflict: false };
       } catch (err) {
+        entry.status = 'failed';
+        entry.errorCode = err?.code || 'UNKNOWN';
+        // Preserva imediatamente o patch falho em snapshot dedicado por usuário (nuvem)
+        const targetUid = mountedUserId || getCurrentUser()?.id || null;
+        if (mountedMode === 'supabase' && targetUid && entry.resolvedPatch) {
+          try {
+            savePendingRecoverySnapshot({
+              userId: targetUid,
+              agenteId,
+              agenteNome: agente?.nome || '',
+              baseVersion: entry.baseVersion ?? (Number.isInteger(agente?.version) ? agente.version : null),
+              patch: entry.resolvedPatch,
+              reason: err?.code || 'SAVE_FAILED',
+            });
+          } catch {
+            // Falha de armazenamento local será sinalizada explicitamente em captureSheetPendingState
+          }
+        }
         if (isPersistStale()) {
           return { ok: false, conflict: false, stale: true };
         }
         const isConflict = err?.code === 'SUPABASE_CONFLICT';
-        showErrorToast(
-          isConflict
-            ? 'Esta ficha foi modificada em outra sessão. Suas alterações locais foram preservadas em tela — recarregue a ficha antes de salvar novamente.'
-            : err.message || 'Não foi possível salvar a alteração.',
-          isConflict ? 'Conflito de Versão' : 'Erro ao Salvar'
-        );
+        const info = describeStorageError(err, getStorageMode());
+        const toastTitle =
+          err?.code === 'SUPABASE_CONFLICT' || err?.code === 'SUPABASE_AUTH' || err?.code === 'SUPABASE_NETWORK'
+            ? info.title
+            : 'Erro ao Salvar';
+        showErrorToast(info.message, toastTitle);
         if (rerender && !isConflict && !stale()) {
           draw();
         }
@@ -300,10 +533,13 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
   };
 
   const refresh = async () => {
+    if (stale()) return;
     try {
       await loadSubData();
+      if (stale()) return;
       draw();
     } catch (err) {
+      if (stale()) return;
       showErrorToast(err.message || 'Não foi possível recarregar os dados da ficha.', 'Erro de Armazenamento');
     }
   };
@@ -566,8 +802,33 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     const activeMobileLabel =
       MOBILE_SECTIONS.find((s) => s.id === currentMobileSection)?.label || 'Informações';
 
+    const activeCloudUid = getStorageMode() === 'supabase' ? getCurrentUser()?.id || null : null;
+    const recoverySnap =
+      activeCloudUid && !recoveryBannerDismissed
+        ? getPendingRecoverySnapshot(activeCloudUid, agente.id)
+        : null;
+    const recoveryFieldsList = recoverySnap ? Object.keys(recoverySnap.patch || {}).join(', ') : '';
+    const recoveryBannerHtml = recoverySnap
+      ? `
+        <div id="pending-recovery-banner" role="alert" style="margin-bottom:14px; padding:12px 14px; border:1px solid var(--color-accent); border-radius:var(--radius-md); background:var(--color-surface-2); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px">
+          <div style="font-size:13px">
+            <strong>Alterações não sincronizadas encontradas</strong>
+            <div style="font-size:12px; color:var(--color-text-muted); margin-top:2px">
+              Campos pendentes: ${escapeHtml(recoveryFieldsList)}${recoverySnap.baseVersion ? ` · Versão-base v${recoverySnap.baseVersion}` : ''}.
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap">
+            <button type="button" class="btn btn-primary btn-sm" data-recovery-apply>Reaplicar na nuvem</button>
+            <button type="button" class="btn btn-outline btn-sm" data-recovery-later>Manter para depois</button>
+            <button type="button" class="btn btn-danger btn-sm" data-recovery-discard>Descartar rascunho</button>
+          </div>
+        </div>
+      `
+      : '';
+
     root.innerHTML = `
       <section class="sheet-wrapper" data-mobile-section="${currentMobileSection}">
+        ${recoveryBannerHtml}
         <!-- Banner compacto de seção (visível apenas no mobile <= 900px) -->
         <div class="mobile-section-banner">
           <span>${escapeHtml(agente.nome)}</span>
@@ -869,6 +1130,68 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     `;
 
     destroyActiveTab();
+
+    // Liga controles do banner de recuperação de alterações pendentes (se presente)
+    const recoveryBanner = root.querySelector('#pending-recovery-banner');
+    if (recoveryBanner && activeCloudUid) {
+      const applyBtn = recoveryBanner.querySelector('[data-recovery-apply]');
+      const laterBtn = recoveryBanner.querySelector('[data-recovery-later]');
+      const discardBtn = recoveryBanner.querySelector('[data-recovery-discard]');
+
+      applyBtn?.addEventListener('click', async () => {
+        await runWithButtonLock(applyBtn, async () => {
+          const repoCtx = captureRepositoryContext();
+          const startUserId = getCurrentUser()?.id || null;
+          const isContextStillValid = () =>
+            !stale() &&
+            repoCtx.isValid() &&
+            getStorageMode() === 'supabase' &&
+            Boolean(startUserId) &&
+            startUserId === activeCloudUid &&
+            getCurrentUser()?.id === activeCloudUid;
+
+          if (!isContextStillValid()) return;
+
+          const res = await applyPendingRecoverySnapshot({
+            userId: activeCloudUid,
+            agenteId: agente.id,
+            currentUserId: startUserId,
+            storageMode: getStorageMode(),
+            repo: repository,
+            isContextStillValid,
+          });
+
+          // Revalidação obrigatória após o await: nunca exibir toast ou refresh em outra conta/contexto
+          if (!isContextStillValid() || res.code === 'CONTEXT_CHANGED') {
+            return;
+          }
+
+          if (res.ok) {
+            showNoticeToast('Alterações recuperadas', 'As alterações pendentes foram reaplicadas na nuvem.');
+            await refresh();
+          } else {
+            const info = res.error
+              ? describeStorageError(res.error, getStorageMode())
+              : { title: 'Recuperação Pendente', message: res.message };
+            showErrorToast(info.message || res.message, info.title || 'Recuperação Pendente');
+          }
+        });
+      });
+
+      laterBtn?.addEventListener('click', () => {
+        recoveryBannerDismissed = true;
+        recoveryBanner.remove();
+      });
+
+      discardBtn?.addEventListener('click', () => {
+        if (confirm('Deseja realmente descartar o rascunho de alterações não sincronizadas desta ficha?')) {
+          discardPendingRecoverySnapshot(activeCloudUid, agente.id);
+          recoveryBanner.remove();
+          showNoticeToast('Rascunho descartado', 'As alterações pendentes foram descartadas.');
+        }
+      });
+    }
+
     bindSheetEvents(root, {
       getLatestState,
       saveAgentPatch,

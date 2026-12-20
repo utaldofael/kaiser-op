@@ -3,7 +3,7 @@
  */
 
 import { CLASSES } from '../rules/ordem-v13.js';
-import { repository } from '../services/repository.js';
+import { captureRepositoryContext, repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
 
@@ -140,10 +140,13 @@ export function renderHabilidadesTab(container, ctx) {
         const nextChecked = Boolean(input.checked);
         await runWithButtonLock(input, () =>
           runWithKeyLock(`hab:afinidade:${hab.id}`, async () => {
+            const repoCtx = captureRepositoryContext();
             try {
               await repository.updateHabilidade(hab.id, { afinidade: nextChecked });
+              if (!repoCtx.isValid()) return;
               await refresh();
             } catch (err) {
+              if (!repoCtx.isValid()) return;
               input.checked = !nextChecked;
               showErrorToast(err.message || 'Não foi possível atualizar a afinidade.', 'Erro ao Salvar');
             }
@@ -160,10 +163,13 @@ export function renderHabilidadesTab(container, ctx) {
         await runWithButtonLock(delHabBtn, () =>
           runWithKeyLock(`hab:delete:${hab.id}`, async () => {
             if (confirm(`Remover habilidade "${hab.nome}"?`)) {
+              const repoCtx = captureRepositoryContext();
               try {
                 await repository.deleteHabilidade(hab.id);
+                if (!repoCtx.isValid()) return;
                 await refresh();
               } catch (err) {
+                if (!repoCtx.isValid()) return;
                 showErrorToast(err.message || 'Não foi possível remover a habilidade.', 'Erro ao Salvar');
               }
             }
