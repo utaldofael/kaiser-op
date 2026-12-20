@@ -209,6 +209,8 @@ export const TABLE_COLUMN_WHITELISTS = Object.freeze({
     'nome',
     'fonte',
     'categoria',
+    'elemento',
+    'trilha',
     'afinidade',
     'descricao',
     'imagem_url',

@@ -180,6 +180,8 @@ create table if not exists public.agente_habilidades (
   nome text not null check (char_length(trim(nome)) > 0),
   fonte text not null default 'custom' check (fonte in ('oficial', 'custom')),
   categoria text not null default 'Geral',
+  elemento text not null default '',
+  trilha text not null default '',
   afinidade boolean not null default false,
   descricao text not null default '',
   imagem_url text not null default '',

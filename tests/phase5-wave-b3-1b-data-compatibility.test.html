@@ -456,9 +456,9 @@
     });
 
     // 10. Comportamento seguro de habilidades diante da whitelist remota + erro no toggle de afinidade
-    await runTest(10, 'SupabaseAdapter mantém whitelist estrita em agente_habilidades e toggle de afinidade reverte em erro', async () => {
-      assert(!TABLE_COLUMN_WHITELISTS.agente_habilidades.includes('elemento'), 'Whitelist não deveria incluir elemento antes da migração SQL');
-      assert(!TABLE_COLUMN_WHITELISTS.agente_habilidades.includes('trilha'), 'Whitelist não deveria incluir trilha antes da migração SQL');
+    await runTest(10, 'SupabaseAdapter mantém whitelist estrita em agente_habilidades (com elemento/trilha) e toggle de afinidade reverte em erro', async () => {
+      assert(TABLE_COLUMN_WHITELISTS.agente_habilidades.includes('elemento'), 'Whitelist deveria incluir elemento após B3.2');
+      assert(TABLE_COLUMN_WHITELISTS.agente_habilidades.includes('trilha'), 'Whitelist deveria incluir trilha após B3.2');
 
       const prepared = prepareTablePayload('agente_habilidades', {
         nome: 'Sangue de Ferro',
@@ -468,8 +468,10 @@
         trilha: 'Flagelador',
         afinidade: true,
         descricao: 'Desc',
+        campo_proibido: 'bloqueado',
       });
-      assert(!('elemento' in prepared) && !('trilha' in prepared), 'prepareTablePayload deveria filtrar elemento/trilha até a migração SQL');
+      assert(prepared.elemento === 'Sangue' && prepared.trilha === 'Flagelador', 'prepareTablePayload deveria preservar elemento/trilha após B3.2');
+      assert(!('campo_proibido' in prepared), 'prepareTablePayload deveria rejeitar campo_proibido');
       assert(prepared.afinidade === true, 'afinidade deveria ser preservada');
 
       // Toggle de afinidade com erro de rede deve reverter checkbox e exibir toast

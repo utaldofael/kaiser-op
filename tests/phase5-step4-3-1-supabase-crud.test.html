@@ -287,6 +287,7 @@
         nome: 'Sangue de Ferro',
         afinidade: true,
         elemento: 'Sangue',
+        coluna_invalida: 'nao-permitida',
       });
       await adapter.createSubItem('agente_rituais', AGENT_ID, {
         nome: 'Decadência',
@@ -300,7 +301,12 @@
       }
       assert(mock.log[1].payload.selected_ammo_id === null, 'selected_ammo_id "" deveria virar null');
       assert(mock.log[1].payload.source_item_id === ITEM_ID, 'source_item_id válido deveria ser preservado');
-      assert(!('elemento' in mock.log[2].payload) && mock.log[2].payload.afinidade === true, 'Whitelist de habilidade falhou');
+      assert(
+        mock.log[2].payload.elemento === 'Sangue' &&
+          mock.log[2].payload.afinidade === true &&
+          !('coluna_invalida' in mock.log[2].payload),
+        'Whitelist de habilidade falhou'
+      );
     });
 
     // 8. Atualização e exclusão nas subtabelas sem permitir alterar agente_id

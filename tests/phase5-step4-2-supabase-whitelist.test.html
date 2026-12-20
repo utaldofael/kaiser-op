@@ -157,8 +157,8 @@
       assert(sent.portrait_url === 'https://example.com/arthur.png', 'portrait_url não preservado');
     });
 
-    // 3. agente_habilidades remove elemento e trilha extras enviados pela UI
-    await runTest(3, 'agente_habilidades: remove elemento/trilha extras da UI e preserva afinidade', async () => {
+    // 3. agente_habilidades preserva elemento/trilha/afinidade e rejeita colunas realmente não autorizadas
+    await runTest(3, 'agente_habilidades: preserva elemento/trilha/afinidade e remove colunas não autorizadas', async () => {
       const mock = createMockSupabaseClient();
       const adapter = createSupabaseAdapter(mock);
 
@@ -171,11 +171,13 @@
         afinidade: true,
         descricao: 'PV extra.',
         imagem_url: 'javascript:alert(1)',
+        campo_extra_invalido: 'nao-permitido',
       });
 
       const sent = mock.calls[0].payload;
       assert(sent.agente_id === VALID_UUID_1, 'agente_id não injetado');
-      assert(!('elemento' in sent) && !('trilha' in sent), 'elemento/trilha inexistentes no schema vazaram');
+      assert(sent.elemento === 'Sangue' && sent.trilha === 'Tropa de Choque', 'elemento/trilha deveriam ser preservados');
+      assert(!('campo_extra_invalido' in sent), 'Coluna não autorizada campo_extra_invalido vazou');
       assert(sent.afinidade === true, 'afinidade não preservada');
       assert(sent.imagem_url === '', 'imagem_url maliciosa deveria ser sanitizada para ""');
     });
