@@ -1476,23 +1476,18 @@
   display: block;
 }
 
-/* Zona clicável de cada hexágono na Ficha (clicar no hexágono rola; clicar no número edita) */
+/* Container de posicionamento de cada atributo no pentagrama (clique e hover apenas no número) */
 .pentagram-hex-hit {
   position: absolute;
   transform: translate(-50%, -50%);
   width: 26%;
   height: 29%;
   border-radius: 16px;
-  cursor: pointer;
+  pointer-events: none;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding-top: 4%;
-  transition: background-color var(--transition-fast);
-}
-
-.pentagram-hex-hit:hover {
-  background-color: var(--color-accent-subtle);
 }
 
 .pentagram-hex-val-btn {
@@ -1526,6 +1521,7 @@
 }
 
 .pentagram-hex-input {
+  pointer-events: auto;
   width: 58%;
   padding: 2px 0;
   margin: 0;
@@ -1722,10 +1718,6 @@
   color: var(--color-text);
   padding: 2px 0;
   pointer-events: none;
-}
-
-.pentagram-hex-hit:hover .pentagram-hex-val {
-  color: var(--color-accent-text);
 }
 
 .pentagram-hex-input.is-editing {
@@ -2508,14 +2500,19 @@ select.skill-attr-select option {
 }
 
 .dice-modal-body {
-  padding: 18px;
+  padding: 18px 18px 28px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
 .dice-entry {
+  flex-shrink: 0;
+  height: auto;
+  min-height: fit-content;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -3040,4 +3037,822 @@ select.skill-attr-select option {
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 10px;
+}
+
+/* ==========================================================================
+   DANO EXTRA DINÂMICO (ARMAS E ATAQUES)
+   ========================================================================== */
+
+.dano-extra-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.dano-extra-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dano-extra-header-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-muted);
+}
+
+.dano-extra-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dano-extra-card {
+  border-left: 3px solid var(--color-accent);
+  background-color: var(--color-bg);
+  border-top: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dano-extra-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+@media (max-width: 540px) {
+  .dano-extra-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dano-extra-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.dano-extra-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-accent-border);
+  background-color: var(--color-accent-subtle);
+  color: var(--color-accent-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* ==========================================================================
+   UPLOAD DE IMAGEM (ARMAS, ATAQUES E ITENS)
+   ========================================================================== */
+
+.item-img-picker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.item-img-preview-btn {
+  width: 82px;
+  height: 82px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--color-border-strong);
+  background-color: var(--color-bg);
+  color: var(--color-text-muted);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  overflow: hidden;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.item-img-preview-btn:hover {
+  border-color: var(--color-accent-text);
+  color: var(--color-accent-text);
+}
+
+.item-img-preview-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+  display: block;
+}
+
+.item-img-preview-placeholder {
+  font-size: 11px;
+  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.item-img-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.item-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-xs);
+  object-fit: contain;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+/* Layout 2 colunas no card expandido (detalhes à esquerda + imagem em destaque à direita) */
+.item-body-split {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.item-body-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.item-props-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--color-text);
+}
+
+.item-body-media {
+  flex: 0 0 auto;
+  width: 138px;
+  height: 138px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+
+.item-body-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+  display: block;
+}
+
+@media (max-width: 480px) {
+  .item-body-split {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .item-body-media {
+    width: 130px;
+    height: 130px;
+    align-self: center;
+  }
+}
+
+/* ==========================================================================
+   INVENTÁRIO: EDIÇÃO MANUAL (LIMITES, CARGA, CRÉDITO) & MEUS ITENS
+   ========================================================================== */
+
+.inv-limit-input {
+  width: 100%;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 6px 4px;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  color: var(--color-text);
+}
+
+.inv-limit-input:focus {
+  border-color: var(--color-accent);
+}
+
+.inv-limit-input.over-limit {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.inv-carga-edit-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.inv-carga-input {
+  width: 54px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 6px;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  color: var(--color-text);
+}
+
+.inv-carga-input:focus {
+  border-color: var(--color-accent);
+}
+
+.inv-credito-select {
+  width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 8px;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.inv-credito-select:focus {
+  border-color: var(--color-accent);
+}
+
+.inv-auto-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-accent-border);
+  background-color: var(--color-accent-subtle);
+  color: var(--color-accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.inv-auto-reset-btn:hover {
+  background-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.meus-itens-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+}
+
+.meus-itens-bar-hint {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+/* ==========================================================================
+   MELHORIAS (MODIFICAÇÕES & MALDIÇÕES) E SELETOR DE MUNIÇÃO
+   ========================================================================== */
+
+.melhorias-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.melhorias-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.melhorias-chips-box {
+  min-height: 42px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.melhorias-empty-hint {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.melhoria-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-accent-border);
+  background-color: var(--color-accent-subtle);
+  color: var(--color-accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.melhoria-chip-rm {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+.melhoria-chip-rm:hover {
+  opacity: 1;
+  color: var(--color-danger);
+}
+
+.melhorias-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 54vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.melhoria-option-card {
+  border-left: 3px solid var(--color-accent);
+  background-color: var(--color-bg);
+  border-top: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.melhoria-option-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text);
+  margin: 0;
+}
+
+.melhoria-option-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.melhoria-option-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.melhoria-elem-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.melhoria-elem-badge.elem-conhecimento {
+  background-color: #d97706;
+  color: #0a0a0a;
+}
+
+.melhoria-elem-badge.elem-energia {
+  background-color: #7c3aed;
+  color: #ffffff;
+}
+
+.melhoria-elem-badge.elem-morte {
+  background-color: #3f3f46;
+  color: #ffffff;
+}
+
+.melhoria-elem-badge.elem-sangue {
+  background-color: #dc2626;
+  color: #ffffff;
+}
+
+.melhoria-elem-badge.elem-varia {
+  background-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.melhorias-preview-note {
+  font-size: 11px;
+  color: var(--color-accent-text);
+  font-family: var(--font-mono);
+}
+
+.edit-locked-hint {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.atk-ammo-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+}
+
+.atk-ammo-selector label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-accent-text);
+  white-space: nowrap;
+}
+
+.atk-ammo-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+.atk-ammo-select:focus {
+  border-color: var(--color-accent);
+}
+
+.atk-ammo-warning {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgba(239, 83, 80, 0.45);
+  background-color: rgba(239, 83, 80, 0.12);
+  color: var(--color-danger);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.atk-ammo-inline-warn {
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-danger);
+}
+
+/* Badges de Resistências Automáticas (coluna esquerda da Ficha) */
+.res-auto-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.res-auto-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-accent-border);
+  background-color: var(--color-accent-subtle);
+  color: var(--color-accent-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* Agrupamento por tipo no Inventário */
+.inv-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.inv-group:last-child {
+  margin-bottom: 0;
+}
+
+.inv-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 2px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-text-muted);
+}
+
+.inv-group-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-accent-text);
+}
+
+.inv-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ==========================================================================
+   TEMAS ELEMENTAIS NOS DADOS 3D E VFX AO REDOR DO CARD DE ROLAGEM
+   ========================================================================== */
+
+.dice-entry[data-roll-element] {
+  position: relative;
+  flex-shrink: 0;
+  height: auto;
+  min-height: fit-content;
+  overflow: hidden;
+}
+
+.dice-entry[data-roll-element] .dice-stage {
+  flex-shrink: 0;
+  min-height: 216px;
+}
+
+.dice-entry[data-roll-element] > :not(.dice-vfx-layer) {
+  position: relative;
+  z-index: 2;
+}
+
+.dice-vfx-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.dice-vfx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+/* Espirais Negras da Morte */
+.vfx-morte-spiral {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  color: rgba(122, 122, 138, 0.24);
+  pointer-events: none;
+  animation: vfxSpiralSpin 22s linear infinite;
+}
+
+.vfx-morte-tl {
+  top: -28px;
+  left: -28px;
+}
+
+.vfx-morte-br {
+  bottom: -28px;
+  right: -28px;
+  animation-direction: reverse;
+  animation-duration: 28s;
+}
+
+@keyframes vfxSpiralSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes vfxSanguePulse {
+  0%, 100% { box-shadow: inset 0 0 18px rgba(196, 18, 47, 0.22), 0 0 14px rgba(196, 18, 47, 0.16); }
+  50% { box-shadow: inset 0 0 28px rgba(255, 46, 76, 0.34), 0 0 22px rgba(255, 46, 76, 0.26); }
+}
+
+/* Badges de elemento no cabeçalho da rolagem */
+.dice-elem-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.dice-elem-pill.elem-morte {
+  background-color: #18181f;
+  color: #e4e4ec;
+  border: 1px solid #7a7a86;
+}
+
+.dice-elem-pill.elem-sangue {
+  background-color: #9b0a22;
+  color: #ffffff;
+  border: 1px solid #ff2e4c;
+}
+
+.dice-elem-pill.elem-conhecimento {
+  background-color: #f5c542;
+  color: #0a0a0a;
+  border: 1px solid #ffe58f;
+}
+
+.dice-elem-pill.elem-energia {
+  background-color: #7e22ce;
+  color: #ffffff;
+  border: 1px solid #d8b4fe;
+}
+
+.dice-elem-pill.elem-medo {
+  background-color: #e5e7eb;
+  color: #0a0a0a;
+  border: 1px solid #ffffff;
+}
+
+/* Bordas, títulos e totais temáticos por elemento */
+.dice-entry[data-roll-element="morte"] {
+  border-color: #52525b;
+  box-shadow: inset 0 0 24px rgba(10, 10, 14, 0.55), 0 0 16px rgba(122, 122, 138, 0.18);
+}
+
+.dice-entry[data-roll-element="morte"] .dice-entry-category,
+.dice-entry[data-roll-element="morte"] .dice-result-total {
+  color: #d4d4dc;
+}
+
+:root[data-theme="light"] .dice-entry[data-roll-element="morte"] .dice-entry-category,
+:root[data-theme="light"] .dice-entry[data-roll-element="morte"] .dice-result-total {
+  color: #27272a;
+}
+
+.dice-entry[data-roll-element="sangue"] {
+  border-color: #dc143c;
+  animation: vfxSanguePulse 2.8s ease-in-out infinite;
+}
+
+.dice-entry[data-roll-element="sangue"] .dice-entry-category,
+.dice-entry[data-roll-element="sangue"] .dice-result-total {
+  color: #ff4d6a;
+}
+
+:root[data-theme="light"] .dice-entry[data-roll-element="sangue"] .dice-entry-category,
+:root[data-theme="light"] .dice-entry[data-roll-element="sangue"] .dice-result-total {
+  color: #b91c1c;
+}
+
+.dice-entry[data-roll-element="conhecimento"] {
+  border-color: #e5b22c;
+  box-shadow: inset 0 0 22px rgba(245, 197, 66, 0.16), 0 0 18px rgba(245, 197, 66, 0.18);
+}
+
+.dice-entry[data-roll-element="conhecimento"] .dice-entry-category,
+.dice-entry[data-roll-element="conhecimento"] .dice-result-total {
+  color: #f5c542;
+}
+
+:root[data-theme="light"] .dice-entry[data-roll-element="conhecimento"] .dice-entry-category,
+:root[data-theme="light"] .dice-entry[data-roll-element="conhecimento"] .dice-result-total {
+  color: #a16207;
+}
+
+.dice-entry[data-roll-element="energia"] {
+  border-color: #a855f7;
+  box-shadow: inset 0 0 22px rgba(147, 51, 234, 0.22), 0 0 18px rgba(192, 132, 252, 0.22);
+}
+
+.dice-entry[data-roll-element="energia"] .dice-entry-category,
+.dice-entry[data-roll-element="energia"] .dice-result-total {
+  color: #c084fc;
+}
+
+:root[data-theme="light"] .dice-entry[data-roll-element="energia"] .dice-entry-category,
+:root[data-theme="light"] .dice-entry[data-roll-element="energia"] .dice-result-total {
+  color: #7e22ce;
+}
+
+.dice-entry[data-roll-element="medo"] {
+  border-color: #d1d5db;
+  box-shadow: inset 0 0 22px rgba(229, 231, 235, 0.18), 0 0 16px rgba(255, 255, 255, 0.2);
+}
+
+.dice-entry[data-roll-element="medo"] .dice-entry-category,
+.dice-entry[data-roll-element="medo"] .dice-result-total {
+  color: #f3f4f6;
+}
+
+:root[data-theme="light"] .dice-entry[data-roll-element="medo"] .dice-entry-category,
+:root[data-theme="light"] .dice-entry[data-roll-element="medo"] .dice-result-total {
+  color: #374151;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vfx-morte-spiral,
+  .dice-entry[data-roll-element="sangue"] {
+    animation: none;
+  }
+}
+
+/* Card de Soma Geral de Dano (quando há múltiplos tipos/danos extras) */
+.dice-damage-summary {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-accent-border);
+  background: linear-gradient(135deg, var(--color-accent-subtle), var(--color-surface-elevated));
+}
+
+.dice-damage-summary-left {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dice-damage-summary-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-accent-text);
+}
+
+.dice-damage-summary-breakdown {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  word-break: break-word;
+}
+
+.dice-damage-summary-total {
+  font-family: var(--font-mono);
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--color-accent-text);
+  flex-shrink: 0;
 }

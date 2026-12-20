@@ -184,26 +184,35 @@ textarea {
 }
 
 .btn-sm {
-  padding: 6px 10px;
+  min-height: 36px;
+  padding: 8px 12px;
   font-size: 12px;
 }
 
 .btn-icon {
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   padding: 0;
   border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-text-muted);
-  border: 1px solid transparent;
+  color: var(--color-text);
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border-strong);
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.btn-icon svg,
+.btn svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .btn-icon:hover {
-  color: var(--color-text);
-  background-color: var(--color-surface-elevated);
-  border-color: var(--color-border);
+  color: var(--color-accent-text);
+  background-color: var(--color-accent-subtle);
+  border-color: var(--color-accent-text);
 }
 
 /* Badges */
@@ -253,16 +262,26 @@ textarea {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  width: 100%;
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
 }
 
-.form-group.full {
+.form-group.full,
+.form-grid.full {
   grid-column: 1 / -1;
+  width: 100%;
+}
+
+@media (max-width: 480px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .form-label {

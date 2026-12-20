@@ -11,7 +11,7 @@ export function rollDie(sides) {
   return Math.floor(Math.random() * sides) + 1;
 }
 
-export function rollOrdemTest(label, atributoValor, bonus = 0) {
+export function rollOrdemTest(label, atributoValor, bonus = 0, options = {}) {
   const attr = Number(atributoValor) || 0;
   const mod = Number(bonus) || 0;
 
@@ -39,11 +39,21 @@ export function rollOrdemTest(label, atributoValor, bonus = 0) {
     kept: diceCount > 1 ? idx === chosenIdx : true,
   }));
 
-  presentDiceRoll({ type: 'test', label, total, detail, natural: chosen, keepMode, dice });
+  presentDiceRoll({
+    type: 'test',
+    label,
+    total,
+    detail,
+    natural: chosen,
+    keepMode,
+    dice,
+    element: options?.element || null,
+    agent: options?.agent || null,
+  });
   return { rolls, chosen, mod, total };
 }
 
-export function rollFormula(label, formula) {
+export function rollFormula(label, formula, options = {}) {
   const clean = String(formula || '').replace(/\s+/g, '').toLowerCase();
   const tokenRegex = /([+-]?)(\d+d\d+|\d+)/g;
   let match;
@@ -86,7 +96,16 @@ export function rollFormula(label, formula) {
   }
 
   const detail = parts.join(' ');
-  presentDiceRoll({ type: 'formula', label, total, detail, natural: null, dice });
+  presentDiceRoll({
+    type: 'formula',
+    label,
+    total,
+    detail,
+    natural: null,
+    dice,
+    element: options?.element || null,
+    agent: options?.agent || null,
+  });
   return { total, detail };
 }
 

@@ -182,6 +182,18 @@ export function normalizeAgente(raw, { preserveId = false, preserveTimestamps = 
     resistencias: toSafeString(raw.resistencias, '', 500),
     proficiencias: toSafeString(raw.proficiencias, CLASSES[classe].proficiencias, 500),
     pontos_prestigio: toSafeNumber(raw.pontos_prestigio, 0, { min: 0, max: 99999, integer: true }),
+    limites_itens_manual:
+      Array.isArray(raw.limites_itens_manual) && raw.limites_itens_manual.length === 4
+        ? raw.limites_itens_manual.map((n) => toSafeNumber(n, 0, { min: 0, max: 99, integer: true }))
+        : null,
+    limite_credito_manual:
+      typeof raw.limite_credito_manual === 'string' && raw.limite_credito_manual.trim()
+        ? toSafeString(raw.limite_credito_manual, '', 40).trim()
+        : null,
+    carga_max_manual:
+      raw.carga_max_manual !== null && raw.carga_max_manual !== undefined && raw.carga_max_manual !== ''
+        ? toSafeNumber(raw.carga_max_manual, 2, { min: 0, max: 999, integer: true })
+        : null,
     pericias,
     descricao,
     portrait_url: sanitizeImageUrl(raw.portrait_url),
@@ -226,11 +238,16 @@ export function normalizeAtaque(raw) {
     alcance: toSafeString(raw.alcance, '-', 100).trim() || '-',
     pericia: VALID_PERICIA_IDS.has(rawPericia) ? rawPericia : 'luta',
     atributo_dano: VALID_ATRIBUTO_DANO.has(rawAttrDano) ? rawAttrDano : 'for',
+    municao: toSafeString(raw.municao, '', 60).trim(),
     dano_extra: Array.isArray(raw.dano_extra)
       ? raw.dano_extra
           .filter((entry) => typeof entry === 'string' || isPlainObject(entry))
           .slice(0, 20)
       : [],
+    melhorias: Array.isArray(raw.melhorias)
+      ? raw.melhorias.filter((m) => typeof m === 'string' && m.trim()).slice(0, 20)
+      : [],
+    selected_ammo_id: toSafeString(raw.selected_ammo_id, '', 100).trim(),
     descricao: toSafeString(raw.descricao, '', 5000).trim(),
     imagem_url: sanitizeImageUrl(raw.imagem_url),
   };
@@ -329,6 +346,15 @@ export function normalizeItem(raw) {
     const ad = toSafeString(rawDetalhes.atributo_dano, 'for', 20).trim();
     detalhes.atributo_dano = VALID_ATRIBUTO_DANO.has(ad) ? ad : 'for';
   }
+  if (Array.isArray(rawDetalhes.dano_extra)) {
+    detalhes.dano_extra = rawDetalhes.dano_extra
+      .filter((entry) => isPlainObject(entry) && typeof entry.dano === 'string' && entry.dano.trim())
+      .slice(0, 20)
+      .map((entry) => ({
+        dano: toSafeString(entry.dano, '', 60).trim(),
+        tipo: toSafeString(entry.tipo, '', 60).trim(),
+      }));
+  }
 
   return {
     nome: toSafeString(raw.nome, '', 200).trim() || 'Item',
@@ -337,6 +363,9 @@ export function normalizeItem(raw) {
     categoria: toSafeNumber(raw.categoria, 0, { min: 0, max: 4, integer: true }),
     espacos: toSafeNumber(raw.espacos, 1, { min: 0, max: 999 }),
     equipado: Boolean(raw.equipado),
+    melhorias: Array.isArray(raw.melhorias)
+      ? raw.melhorias.filter((m) => typeof m === 'string' && m.trim()).slice(0, 20)
+      : [],
     detalhes,
     descricao: toSafeString(raw.descricao, '', 10000).trim(),
   };

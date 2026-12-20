@@ -16,6 +16,7 @@ import {
   drawRitualCircleBackdrop,
   stepAndDrawRevealEffects,
 } from './diceCinematics.js';
+import { ELEMENT_DICE_PALETTES } from './diceElementVfx.js';
 
 const PHI = (1 + Math.sqrt(5)) / 2;
 
@@ -473,6 +474,7 @@ function createDieBody(dieSpec, idx, totalCount, layoutSlot, seedBase, durationS
     settled: false,
     radius: layoutSlot.radius,
     accentMode: dieSpec.accentMode || 'obsidian', // 'obsidian' | 'crimson'
+    element: dieSpec.element || null,
   };
 }
 
@@ -555,7 +557,8 @@ function updateDieBody(body, elapsedMs) {
 }
 
 function drawSingleDie(ctx, body, revealed, specialFx = null) {
-  const { mesh, currentQ, x, y, z, radius, kept, faceLabels, targetFaceIdx, accentMode } = body;
+  const { mesh, currentQ, x, y, z, radius, kept, faceLabels, targetFaceIdx, accentMode, element } = body;
+  const elemPal = element ? ELEMENT_DICE_PALETTES[element] || null : null;
 
   const isChosen = revealed && kept === true;
   const isDiscarded = revealed && kept === false;
@@ -610,6 +613,15 @@ function drawSingleDie(ctx, body, revealed, specialFx = null) {
     ctx.beginPath();
     ctx.arc(x, y - liftPx, glowR, 0, Math.PI * 2);
     ctx.fill();
+  } else if (elemPal) {
+    // Brilho elemental constante ao redor do dado (Morte, Sangue, Conhecimento, Energia, Medo)
+    const glow = ctx.createRadialGradient(x, y - liftPx, radius * 0.18, x, y - liftPx, radius * 1.52);
+    glow.addColorStop(0, elemPal.glowInner);
+    glow.addColorStop(1, elemPal.glowOuter);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y - liftPx, radius * 1.52, 0, Math.PI * 2);
+    ctx.fill();
   } else if (isChosen) {
     // Brilho sutil no solo sob o dado escolhido (vantagem/desvantagem no tema padrão)
     const glow = ctx.createRadialGradient(x, y - liftPx, radius * 0.2, x, y - liftPx, radius * 1.45);
@@ -660,15 +672,22 @@ function drawSingleDie(ctx, body, revealed, specialFx = null) {
     const rim = clamp(vDot(rNormal, RIM_LIGHT), 0, 1);
     const spec = Math.pow(clamp(vDot(rNormal, HALF_VEC), 0, 1), 26);
 
-    // Paleta híbrida: grafite/obsidiana + vermelho-sangue sutil nas arestas e reflexo
+    // Paleta elemental (quando presente) ou padrão grafite/obsidiana/carmesim
     const isCrimson = accentMode === 'crimson';
-    const baseR = isCrimson ? 34 : 20;
-    const baseG = isCrimson ? 14 : 21;
-    const baseB = isCrimson ? 16 : 25;
+    let litR, litG, litB;
+    if (elemPal) {
+      litR = Math.round(clamp(elemPal.base[0] + diff * elemPal.diff[0] + rim * elemPal.rim[0] + spec * elemPal.spec[0], 0, 255));
+      litG = Math.round(clamp(elemPal.base[1] + diff * elemPal.diff[1] + rim * elemPal.rim[1] + spec * elemPal.spec[1], 0, 255));
+      litB = Math.round(clamp(elemPal.base[2] + diff * elemPal.diff[2] + rim * elemPal.rim[2] + spec * elemPal.spec[2], 0, 255));
+    } else {
+      const baseR = isCrimson ? 34 : 20;
+      const baseG = isCrimson ? 14 : 21;
+      const baseB = isCrimson ? 16 : 25;
 
-    const litR = Math.round(clamp(baseR + diff * (isCrimson ? 78 : 34) + rim * 38 + spec * 115, 0, 255));
-    const litG = Math.round(clamp(baseG + diff * (isCrimson ? 20 : 35) + rim * 8 + spec * 110, 0, 255));
-    const litB = Math.round(clamp(baseB + diff * (isCrimson ? 24 : 40) + rim * 10 + spec * 115, 0, 255));
+      litR = Math.round(clamp(baseR + diff * (isCrimson ? 78 : 34) + rim * 38 + spec * 115, 0, 255));
+      litG = Math.round(clamp(baseG + diff * (isCrimson ? 20 : 35) + rim * 8 + spec * 110, 0, 255));
+      litB = Math.round(clamp(baseB + diff * (isCrimson ? 24 : 40) + rim * 10 + spec * 115, 0, 255));
+    }
 
     // Polígono externo (chanfro / bevel)
     ctx.beginPath();
@@ -676,18 +695,20 @@ function drawSingleDie(ctx, body, revealed, specialFx = null) {
     for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k].x, pts[k].y);
     ctx.closePath();
 
-    const bevelR = Math.round(clamp(litR * 0.65 + (isChosen ? 40 : 12), 0, 255));
-    const bevelG = Math.round(clamp(litG * 0.65 + (isChosen ? 55 : 10), 0, 255));
-    const bevelB = Math.round(clamp(litB * 0.65 + (isChosen ? 10 : 12), 0, 255));
+    const bevelR = Math.round(clamp(litR * 0.72 + (isChosen ? 40 : 10), 0, 255));
+    const bevelG = Math.round(clamp(litG * 0.72 + (isChosen ? 55 : 10), 0, 255));
+    const bevelB = Math.round(clamp(litB * 0.72 + (isChosen ? 10 : 10), 0, 255));
     ctx.fillStyle = `rgb(${bevelR}, ${bevelG}, ${bevelB})`;
     ctx.fill();
 
-    // Borda chanfrada sutil (transiciona para dourado no crítico ou vermelho intenso no desastre)
-    ctx.lineWidth = isGold || isCrimsonSpecial ? 1.85 : isChosen ? 1.65 : 1.1;
+    // Borda chanfrada sutil (elemental ou crítico/desastre/padrão)
+    ctx.lineWidth = isGold || isCrimsonSpecial ? 1.85 : elemPal ? 1.75 : isChosen ? 1.65 : 1.1;
     ctx.strokeStyle = isGold
       ? `rgba(245, 197, 66, ${0.68 + diff * 0.32})`
       : isCrimsonSpecial
       ? `rgba(239, 52, 62, ${0.65 + diff * 0.35})`
+      : elemPal
+      ? elemPal.edge
       : isChosen
       ? `rgba(198, 244, 50, ${0.55 + diff * 0.45})`
       : isCrimson
@@ -757,7 +778,7 @@ function drawSingleDie(ctx, body, revealed, specialFx = null) {
       ctx.textBaseline = 'middle';
 
       // Sombra sutil gravada na resina (efeito baixo-relevo)
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+      ctx.fillStyle = elemPal ? elemPal.numShadow : 'rgba(0, 0, 0, 0.72)';
       ctx.fillText(labelText, 0.8, 1.2);
 
       // Cor do número com alto contraste
@@ -766,6 +787,10 @@ function drawSingleDie(ctx, body, revealed, specialFx = null) {
         ctx.fillStyle = `rgba(255, 232, 138, ${numAlpha.toFixed(2)})`;
       } else if (isTargetFace && isCrimsonSpecial) {
         ctx.fillStyle = `rgba(255, 148, 152, ${numAlpha.toFixed(2)})`;
+      } else if (elemPal) {
+        const [nr, ng, nb] = elemPal.numColor;
+        const factor = isTargetFace ? 1 : 0.88;
+        ctx.fillStyle = `rgba(${nr}, ${ng}, ${nb}, ${(numAlpha * factor).toFixed(2)})`;
       } else if (isTargetFace && isChosen) {
         ctx.fillStyle = `rgba(198, 244, 50, ${numAlpha.toFixed(2)})`;
       } else if (isTargetFace) {
@@ -817,6 +842,7 @@ export function mountDiceCanvasScene(
     immediate = false,
     accentMode = 'obsidian',
     theme = 'default',
+    element = null,
     durationScale = 1,
     onAllSettled = null,
   } = {}
@@ -849,7 +875,7 @@ export function mountDiceCanvasScene(
   let slots = computeDiceLayout(count, cssWidth, cssHeight);
   const seedBase = Date.now() % 10000;
   const bodies = diceSpecs.map((spec, idx) =>
-    createDieBody({ ...spec, accentMode }, idx, count, slots[idx], seedBase, durationScale)
+    createDieBody({ ...spec, accentMode, element }, idx, count, slots[idx], seedBase, durationScale)
   );
 
   let rafId = null;

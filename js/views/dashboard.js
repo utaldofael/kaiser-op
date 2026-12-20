@@ -86,9 +86,22 @@ export async function renderDashboard(root, { isStale = () => false } = {}) {
             placeholder="Filtrar agentes..."
             aria-label="Filtrar agentes"
           />
-          <button type="button" class="btn btn-outline" id="btn-import-agent">Importar JSON</button>
+          <button type="button" class="btn btn-outline" id="btn-import-agent">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            Importar JSON
+          </button>
           <input type="file" id="import-file-input" accept="application/json" class="hidden" />
-          <a href="#/novo-agente" class="btn btn-primary" id="btn-new-agent">+ Novo Agente</a>
+          <a href="#/novo-agente" class="btn btn-primary" id="btn-new-agent">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            Novo Agente
+          </a>
         </div>
       </div>
 

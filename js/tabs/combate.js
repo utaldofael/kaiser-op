@@ -2,17 +2,20 @@
  * Aba 1 — COMBATE (Filtro, rolador livre, lista e CRUD de ataques com D20 SVG)
  */
 
+import { computeItemEffectiveStats, getCompatibleEquippedAmmo, getWeaponRequiredAmmo } from '../rules/melhorias.js';
 import {
   PERICIAS_LIST,
   calcBonusAtaqueHabilidades,
   calcPericiaTotal,
   getAtaqueEspecialTier,
+  renderTipoDanoOptions,
 } from '../rules/ordem-v13.js';
 import { rollFormula, rollOrdemTest } from '../services/dice.js';
 import { repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
-import { closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
-import { toSafeNumber } from '../utils/sanitize.js';
+import { openImageCropModal } from '../utils/image.js';
+import { bindFormGroupLabels, closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
+import { sanitizeImageUrl, toSafeNumber } from '../utils/sanitize.js';
 
 export const D20_SVG = `
   <svg class="d20-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
@@ -58,15 +61,23 @@ export function renderCombateTab(container, ctx) {
   const getAttackTestStats = (atk, state) => {
     const habsList = state.habilidades || habilidades;
     const itensList = state.itens || itens;
+    const requiredAmmo = getWeaponRequiredAmmo(atk, itensList);
+    const compatAmmo = getCompatibleEquippedAmmo(atk, itensList);
+    const missingAmmo = Boolean(requiredAmmo && compatAmmo.length === 0);
+    const selectedAmmo = requiredAmmo
+      ? (atk.selected_ammo_id ? compatAmmo.find((a) => a.id === atk.selected_ammo_id) : null) || compatAmmo[0] || null
+      : null;
+
     const periciaMeta = PERICIAS_LIST.find((p) => p.id === atk.pericia) || PERICIAS_LIST.find((p) => p.id === 'luta');
     const periciaCalc = calcPericiaTotal(
       state.agente,
       periciaMeta.id,
       state.combate.carga.sobrecarregado,
       state.combate.protecaoPesadaEquipada,
-      habsList
+      habsList,
+      itensList
     );
-    const habBonus = calcBonusAtaqueHabilidades(state.agente, atk, habsList, itensList);
+    const habBonus = calcBonusAtaqueHabilidades(state.agente, atk, habsList, itensList, selectedAmmo);
     const aeTier = getAtaqueEspecialTier(state.agente.nex);
     const aeActive = hasAtaqueEspecial(state) ? ataqueEspecialMode : 'off';
     const aeAtkBonus = aeActive === 'ataque' ? aeTier.bonus : 0;
@@ -107,6 +118,12 @@ export function renderCombateTab(container, ctx) {
       critFormula,
       safeMargem,
       safeMult,
+      effectiveAlcance: habBonus.effectiveAlcance || atk.alcance || '-',
+      danoExtraAuto: habBonus.danoExtraAuto || [],
+      requiredAmmo,
+      missingAmmo,
+      compatAmmo,
+      selectedAmmo,
       fontes,
       aeActive,
       aeTier,
@@ -176,6 +193,45 @@ export function renderCombateTab(container, ctx) {
         const stats = getAttackTestStats(atk, currentState);
         const critDisplay = `${stats.safeMargem}/x${stats.safeMult}`;
         const bonusTooltip = stats.fontes.length ? stats.fontes.join(' · ') : '';
+        const safeThumb = sanitizeImageUrl(atk.imagem_url || '');
+        const manualExtras = Array.isArray(atk.dano_extra)
+          ? atk.dano_extra.filter((ex) => ex && String(ex.dano || '').trim())
+          : [];
+        const allExtras = [...manualExtras, ...(stats.danoExtraAuto || [])];
+        const extrasInline = allExtras.length
+          ? ` + ${allExtras.map((ex) => `${ex.dano}${ex.tipo ? ` ${ex.tipo}` : ''}`).join(' + ')}`
+          : '';
+        const ammoSelectHtml = stats.requiredAmmo
+          ? stats.missingAmmo
+            ? `<div class="atk-ammo-warning" role="alert">
+                ⚠ Sem munição compatível habilitada no Inventário (${escapeHtml(stats.requiredAmmo)})
+              </div>`
+            : `<div class="atk-ammo-selector">
+                <label for="atk-ammo-${escapeHtml(atk.id)}">Munição:</label>
+                <select id="atk-ammo-${escapeHtml(atk.id)}" class="atk-ammo-select" data-ammo-select>
+                  ${stats.compatAmmo
+                    .map((am) => {
+                      const amEff = computeItemEffectiveStats(am);
+                      const modTag = amEff.melhoriasInfo.length
+                        ? ` (${amEff.melhoriasInfo.map((m) => m.nome).join(', ')})`
+                        : '';
+                      const isSel = stats.selectedAmmo?.id === am.id;
+                      return `<option value="${escapeHtml(am.id)}" ${isSel ? 'selected' : ''}>${escapeHtml(am.nome + modTag)}</option>`;
+                    })
+                    .join('')}
+                </select>
+              </div>`
+          : '';
+
+        const attrDanoLabels = {
+          for: 'Força',
+          agi: 'Agilidade',
+          int: 'Intelecto',
+          pre: 'Presença',
+          vig: 'Vigor',
+          nenhum: 'Nenhum',
+        };
+        const attrDanoLabel = attrDanoLabels[atk.atributo_dano] || 'Força';
 
         const bodyId = `atk-body-${escapeHtml(atk.id)}`;
         return `
@@ -192,39 +248,70 @@ export function renderCombateTab(container, ctx) {
                 <div style="min-width:0">
                   <div class="item-card-title">${escapeHtml(atk.nome)}</div>
                   <div class="item-card-sub" title="${escapeHtml(bonusTooltip)}">
-                    <span>Dano: <strong>${escapeHtml(stats.danoFormula)}</strong></span>
+                    <span>Dano: <strong>${escapeHtml(stats.danoFormula)}${escapeHtml(extrasInline)}</strong></span>
                     <span>Crítico: <strong>${escapeHtml(critDisplay)}</strong></span>
                     <span>Teste: <strong data-atk-bonus>${formatSigned(stats.totalAtkBonus)}</strong></span>
                   </div>
+                  ${
+                    stats.missingAmmo
+                      ? `<div class="atk-ammo-inline-warn">Sem munição (${escapeHtml(stats.requiredAmmo)})</div>`
+                      : ''
+                  }
                 </div>
               </button>
               <button
                 type="button"
                 class="d20-btn"
                 data-roll-atk
-                title="Rolar ataque e dano de ${escapeHtml(atk.nome)}"
+                ${stats.missingAmmo ? `disabled title="Habilite ${escapeHtml(stats.requiredAmmo)} no Inventário para rolar"` : `title="Rolar ataque e dano de ${escapeHtml(atk.nome)}"`}
                 aria-label="Rolar ${escapeHtml(atk.nome)}"
               >${D20_SVG}</button>
             </div>
             <div class="item-card-body" id="${bodyId}">
-              <div class="inv-detail-grid">
-                <span><span class="catalog-meta-label">Perícia:</span> ${escapeHtml(stats.periciaMeta.nome)}</span>
-                <span><span class="catalog-meta-label">Tipo:</span> ${escapeHtml(atk.tipo_dano || '—')}</span>
-                <span><span class="catalog-meta-label">Alcance:</span> ${escapeHtml(atk.alcance || '-')}</span>
+              <div class="item-body-split">
+                <div class="item-body-info">
+                  <div class="item-props-list">
+                    <span><span class="catalog-meta-label">Ataque Bônus:</span> ${Number(atk.ataque_bonus) || 0}</span>
+                    <span><span class="catalog-meta-label">Tipo de Dano:</span> ${escapeHtml(atk.tipo_dano || '—')}</span>
+                    <span><span class="catalog-meta-label">Alcance:</span> ${escapeHtml(stats.effectiveAlcance)}</span>
+                    <span><span class="catalog-meta-label">Perícia:</span> ${escapeHtml(stats.periciaMeta.nome)}</span>
+                    <span><span class="catalog-meta-label">Atributo Dano:</span> ${escapeHtml(attrDanoLabel)}</span>
+                  </div>
+                  ${ammoSelectHtml}
+                  ${
+                    allExtras.length
+                      ? `<div class="dano-extra-badges">
+                          ${allExtras
+                            .map(
+                              (ex) =>
+                                `<span class="dano-extra-pill">+ ${escapeHtml(ex.dano)}${ex.tipo ? ` (${escapeHtml(ex.tipo)})` : ''}${ex.critMult ? ' · Crit' : ''}</span>`
+                            )
+                            .join('')}
+                        </div>`
+                      : ''
+                  }
+                  ${
+                    stats.fontes.length
+                      ? `<div class="atk-bonus-badges" style="margin-bottom:0; margin-top:4px">
+                          ${stats.fontes.map((f) => `<span class="badge badge-accent">${escapeHtml(f)}</span>`).join('')}
+                        </div>`
+                      : ''
+                  }
+                  ${atk.descricao ? `<p style="margin:4px 0 0; white-space:pre-line">${escapeHtml(atk.descricao)}</p>` : ''}
+                </div>
+                ${
+                  safeThumb
+                    ? `<div class="item-body-media">
+                        <img src="${escapeHtml(safeThumb)}" alt="${escapeHtml(atk.nome)}" />
+                      </div>`
+                    : ''
+                }
               </div>
-              ${
-                stats.fontes.length
-                  ? `<div class="atk-bonus-badges">
-                      ${stats.fontes.map((f) => `<span class="badge badge-accent">${escapeHtml(f)}</span>`).join('')}
-                    </div>`
-                  : ''
-              }
-              ${atk.descricao ? `<p style="margin:0; white-space:pre-line">${escapeHtml(atk.descricao)}</p>` : ''}
               <div class="item-card-actions">
                 <button type="button" class="btn-danger-text" data-del-atk>Remover</button>
                 <div style="display:flex; gap:6px; flex-wrap:wrap">
-                  <button type="button" class="btn-accent-text" data-roll-dmg>Rolar Dano</button>
-                  <button type="button" class="btn-accent-text" data-roll-crit>Rolar Crítico</button>
+                  <button type="button" class="btn-accent-text" data-roll-dmg ${stats.missingAmmo ? 'disabled title="Sem munição compatível habilitada no Inventário"' : ''}>Rolar Dano</button>
+                  <button type="button" class="btn-accent-text" data-roll-crit ${stats.missingAmmo ? 'disabled title="Sem munição compatível habilitada no Inventário"' : ''}>Rolar Crítico</button>
                   <button type="button" class="btn-accent-text" data-edit-atk>Editar</button>
                 </div>
               </div>
@@ -248,32 +335,82 @@ export function renderCombateTab(container, ctx) {
       const atk = ataques.find((a) => a.id === id);
       if (!atk) return;
 
-      // Clique no D20: rola Teste de Ataque + Dano (ou Crítico automático pela margem efetiva), usando bônus passivos e Ataque Especial
+      card.querySelector('[data-ammo-select]')?.addEventListener('change', async (e) => {
+        const nextAmmoId = String(e.target.value || '').trim();
+        try {
+          await repository.updateAtaque(atk.id, { selected_ammo_id: nextAmmoId });
+          await refresh();
+        } catch (err) {
+          showErrorToast(err.message || 'Não foi possível alterar a munição.', 'Erro ao Salvar');
+        }
+      });
+
+      const rollExtraDamages = (stats, isCrit = false, activeAgent = null) => {
+        const manualExtras = Array.isArray(atk.dano_extra) ? atk.dano_extra : [];
+        const autoExtras = Array.isArray(stats?.danoExtraAuto) ? stats.danoExtraAuto : [];
+        const combined = [...manualExtras, ...autoExtras];
+        const mult = stats?.safeMult || 2;
+
+        for (const ex of combined) {
+          let formula = String(ex?.dano || '').trim();
+          if (!formula) continue;
+          if (isCrit && ex?.critMult) {
+            formula = formula.replace(/(\d+)d(\d+)/gi, (_, c, s) => `${Number(c) * mult}d${s}`);
+          }
+          const tipoLabel = String(ex?.tipo || 'Extra').trim();
+          const fonteLabel = ex?.fonte ? ` · ${ex.fonte}` : '';
+          rollFormula(
+            `Dano Extra (${tipoLabel}${fonteLabel}${isCrit && ex?.critMult ? ` x${mult}` : ''}): ${atk.nome}`,
+            formula,
+            { element: ex?.tipo || '', agent: activeAgent }
+          );
+        }
+      };
+
+      // Clique no D20: rola Teste de Ataque + Dano (ou Crítico automático pela margem efetiva) + Danos Extras
       card.querySelector('[data-roll-atk]')?.addEventListener('click', () => {
         const latest = getState();
         const stats = getAttackTestStats(atk, latest);
+        if (stats.missingAmmo) return;
         const aeAtkSuffix = stats.aeActive === 'ataque' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
         const aeDmgSuffix = stats.aeActive === 'dano' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
-        const res = rollOrdemTest(`Ataque: ${atk.nome}${aeAtkSuffix}`, stats.attrVal, stats.totalAtkBonus);
-        if (res.chosen >= stats.safeMargem) {
-          rollFormula(`Dano Crítico (x${stats.safeMult}): ${atk.nome}${aeDmgSuffix}`, stats.critFormula);
+        const tipoSuffix = atk.tipo_dano ? ` [${atk.tipo_dano}]` : '';
+        const res = rollOrdemTest(`Ataque: ${atk.nome}${aeAtkSuffix}`, stats.attrVal, stats.totalAtkBonus, { agent: latest.agente });
+        const isCrit = res.chosen >= stats.safeMargem;
+        if (isCrit) {
+          rollFormula(
+            `Dano Crítico (x${stats.safeMult}): ${atk.nome}${tipoSuffix}${aeDmgSuffix}`,
+            stats.critFormula,
+            { element: atk.tipo_dano || '', agent: latest.agente }
+          );
         } else {
-          rollFormula(`Dano: ${atk.nome}${aeDmgSuffix}`, stats.danoFormula);
+          rollFormula(
+            `Dano: ${atk.nome}${tipoSuffix}${aeDmgSuffix}`,
+            stats.danoFormula,
+            { element: atk.tipo_dano || '', agent: latest.agente }
+          );
         }
+        rollExtraDamages(stats, isCrit, latest.agente);
       });
 
       card.querySelector('[data-roll-dmg]')?.addEventListener('click', () => {
         const latest = getState();
         const stats = getAttackTestStats(atk, latest);
+        if (stats.missingAmmo) return;
         const aeDmgSuffix = stats.aeActive === 'dano' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
-        rollFormula(`Dano: ${atk.nome}${aeDmgSuffix}`, stats.danoFormula);
+        const tipoSuffix = atk.tipo_dano ? ` [${atk.tipo_dano}]` : '';
+        rollFormula(`Dano: ${atk.nome}${tipoSuffix}${aeDmgSuffix}`, stats.danoFormula, { element: atk.tipo_dano || '', agent: latest.agente });
+        rollExtraDamages(stats, false, latest.agente);
       });
 
       card.querySelector('[data-roll-crit]')?.addEventListener('click', () => {
         const latest = getState();
         const stats = getAttackTestStats(atk, latest);
+        if (stats.missingAmmo) return;
         const aeDmgSuffix = stats.aeActive === 'dano' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
-        rollFormula(`Crítico (x${stats.safeMult}): ${atk.nome}${aeDmgSuffix}`, stats.critFormula);
+        const tipoSuffix = atk.tipo_dano ? ` [${atk.tipo_dano}]` : '';
+        rollFormula(`Crítico (x${stats.safeMult}): ${atk.nome}${tipoSuffix}${aeDmgSuffix}`, stats.critFormula, { element: atk.tipo_dano || '', agent: latest.agente });
+        rollExtraDamages(stats, true, latest.agente);
       });
 
       card.querySelector('[data-edit-atk]')?.addEventListener('click', () => {
@@ -322,7 +459,7 @@ export function renderCombateTab(container, ctx) {
     const input = container.querySelector('#free-roll-input');
     const formula = input.value.trim();
     if (!formula) return;
-    rollFormula('Rolagem Livre', formula);
+    rollFormula('Rolagem Livre', formula, { agent: getState().agente });
   });
 
   container.querySelector('#btn-new-attack').addEventListener('click', () => {
@@ -357,8 +494,18 @@ function openAttackModal(agenteId, existing, refresh) {
     alcance: '-',
     pericia: 'luta',
     atributo_dano: 'for',
+    dano_extra: [],
+    imagem_url: '',
     descricao: '',
   };
+
+  let currentImageUrl = sanitizeImageUrl(atk.imagem_url || '');
+  const initialExtras = Array.isArray(atk.dano_extra)
+    ? atk.dano_extra.map((ex) => ({
+        dano: String(ex?.dano || '').trim(),
+        tipo: String(ex?.tipo || '').trim(),
+      }))
+    : [];
 
   const periciaOpts = ['luta', 'pontaria', 'ocultismo', 'atletismo']
     .map((pid) => {
@@ -395,6 +542,23 @@ function openAttackModal(agenteId, existing, refresh) {
     bodyHtml: `
       <form id="attack-form" class="form-grid">
         <div class="form-group full">
+          <label class="form-label">Imagem (opcional)</label>
+          <div class="item-img-picker">
+            <button type="button" class="item-img-preview-btn" id="btn-atk-img-pick" title="Selecionar e recortar imagem 1:1">
+              ${
+                currentImageUrl
+                  ? `<img src="${escapeHtml(currentImageUrl)}" alt="Pré-visualização do ataque" />`
+                  : `<span class="item-img-preview-placeholder"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg><span>Imagem</span></span>`
+              }
+            </button>
+            <div class="item-img-actions">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-atk-img-choose">${currentImageUrl ? 'Trocar imagem' : 'Escolher imagem'}</button>
+              <button type="button" class="btn-danger-text ${currentImageUrl ? '' : 'hidden'}" id="btn-atk-img-remove">Remover imagem</button>
+            </div>
+            <input type="file" id="atk-img-file-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
+          </div>
+        </div>
+        <div class="form-group full">
           <label class="form-label">Nome do Ataque / Arma *</label>
           <input name="nome" type="text" value="${escapeHtml(atk.nome)}" placeholder="Ex: Katana" required />
         </div>
@@ -424,11 +588,38 @@ function openAttackModal(agenteId, existing, refresh) {
         </div>
         <div class="form-group">
           <label class="form-label">Tipo de Dano</label>
-          <input name="tipo_dano" type="text" value="${escapeHtml(atk.tipo_dano)}" placeholder="Corte, Balístico, Impacto..." />
+          <select name="tipo_dano">${renderTipoDanoOptions(atk.tipo_dano)}</select>
         </div>
         <div class="form-group">
           <label class="form-label">Alcance</label>
           <select name="alcance">${alcanceOpts}</select>
+        </div>
+        <div class="form-group full dano-extra-section">
+          <div class="dano-extra-header">
+            <span class="dano-extra-header-label">Dano extra:</span>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-atk-add-extra">Adicionar</button>
+          </div>
+          <div class="dano-extra-list" id="atk-dano-extra-list">
+            ${initialExtras
+              .map(
+                (ex, idx) => `
+              <div class="dano-extra-card" data-extra-row="${idx}">
+                <div class="dano-extra-row">
+                  <div class="form-group">
+                    <label class="form-label">Dano *</label>
+                    <input type="text" data-extra-dano value="${escapeHtml(ex.dano)}" placeholder="Ex: 1d6" required />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Tipo *</label>
+                    <select data-extra-tipo>${renderTipoDanoOptions(ex.tipo || 'Sangue')}</select>
+                  </div>
+                  <button type="button" class="btn-danger-text" data-remove-extra>Remover</button>
+                </div>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
         </div>
         <div class="form-group full">
           <label class="form-label">Observações</label>
@@ -443,11 +634,95 @@ function openAttackModal(agenteId, existing, refresh) {
     onMount: (el) => {
       const form = el.querySelector('#attack-form');
       const submitBtn = el.querySelector('button[type="submit"][form="attack-form"]');
+
+      // Upload e recorte 1:1 de imagem
+      const imgPickBtn = form.querySelector('#btn-atk-img-pick');
+      const imgChooseBtn = form.querySelector('#btn-atk-img-choose');
+      const imgRemoveBtn = form.querySelector('#btn-atk-img-remove');
+      const imgFileInput = form.querySelector('#atk-img-file-input');
+
+      const syncImgPickerUI = () => {
+        if (!imgPickBtn) return;
+        imgPickBtn.innerHTML = currentImageUrl
+          ? `<img src="${escapeHtml(currentImageUrl)}" alt="Pré-visualização do ataque" />`
+          : `<span class="item-img-preview-placeholder"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg><span>Imagem</span></span>`;
+        if (imgChooseBtn) imgChooseBtn.textContent = currentImageUrl ? 'Trocar imagem' : 'Escolher imagem';
+        if (imgRemoveBtn) imgRemoveBtn.classList.toggle('hidden', !currentImageUrl);
+      };
+
+      const triggerImgFile = () => {
+        if (!imgFileInput) return;
+        imgFileInput.value = '';
+        imgFileInput.click();
+      };
+      imgPickBtn?.addEventListener('click', triggerImgFile);
+      imgChooseBtn?.addEventListener('click', triggerImgFile);
+      imgRemoveBtn?.addEventListener('click', () => {
+        currentImageUrl = '';
+        syncImgPickerUI();
+      });
+      imgFileInput?.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        void openImageCropModal(file, {
+          stacked: true,
+          onConfirm: (croppedDataUrl) => {
+            currentImageUrl = sanitizeImageUrl(croppedDataUrl);
+            syncImgPickerUI();
+            return true;
+          },
+        });
+      });
+
+      // Dano extra dinâmico
+      const extraList = form.querySelector('#atk-dano-extra-list');
+      const addExtraBtn = form.querySelector('#btn-atk-add-extra');
+      const wireRemove = (scope) => {
+        scope.querySelectorAll('[data-remove-extra]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            btn.closest('[data-extra-row]')?.remove();
+          });
+        });
+      };
+      if (extraList) wireRemove(extraList);
+
+      addExtraBtn?.addEventListener('click', () => {
+        if (!extraList) return;
+        const idx = extraList.querySelectorAll('[data-extra-row]').length;
+        const card = document.createElement('div');
+        card.className = 'dano-extra-card';
+        card.dataset.extraRow = String(idx);
+        card.innerHTML = `
+          <div class="dano-extra-row">
+            <div class="form-group">
+              <label class="form-label">Dano *</label>
+              <input type="text" data-extra-dano value="" placeholder="Ex: 1d6" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Tipo *</label>
+              <select data-extra-tipo>${renderTipoDanoOptions('Sangue')}</select>
+            </div>
+            <button type="button" class="btn-danger-text" data-remove-extra>Remover</button>
+          </div>
+        `;
+        extraList.appendChild(card);
+        bindFormGroupLabels(card);
+        wireRemove(card);
+        card.querySelector('[data-extra-dano]')?.focus();
+      });
+
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         await runWithButtonLock(submitBtn, () =>
           runWithKeyLock(`atk:save:${existing?.id || 'new'}`, async () => {
             const fd = new FormData(form);
+            const danoExtra = [];
+            form.querySelectorAll('[data-extra-row]').forEach((row) => {
+              const d = String(row.querySelector('[data-extra-dano]')?.value || '').trim();
+              const t = String(row.querySelector('[data-extra-tipo]')?.value || '').trim();
+              if (d) danoExtra.push({ dano: d, tipo: t });
+            });
+
             const payload = {
               nome: String(fd.get('nome') || '').trim(),
               pericia: String(fd.get('pericia') || 'luta'),
@@ -458,6 +733,8 @@ function openAttackModal(agenteId, existing, refresh) {
               critico_multiplicador: Number(fd.get('critico_multiplicador') || 2),
               tipo_dano: String(fd.get('tipo_dano') || '').trim(),
               alcance: String(fd.get('alcance') || '-').trim(),
+              dano_extra: danoExtra,
+              imagem_url: sanitizeImageUrl(currentImageUrl),
               descricao: String(fd.get('descricao') || '').trim(),
             };
 

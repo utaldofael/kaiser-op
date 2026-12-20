@@ -410,4 +410,50 @@ export const localAdapter = {
     writeDb(db);
     return true;
   },
+
+  // --- BIBLIOTECA PESSOAL (MEUS ITENS) ---
+  async listCustomItens() {
+    try {
+      const raw = localStorage.getItem('kaiser_op_custom_itens_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async createCustomItem(data) {
+    const list = await this.listCustomItens();
+    const safeData = { ...data };
+    if (safeData.imagem_url !== undefined) {
+      safeData.imagem_url = sanitizeImageUrl(safeData.imagem_url);
+    }
+    const item = {
+      ...safeData,
+      id: generateId(),
+      created_at: new Date().toISOString(),
+    };
+    list.unshift(item);
+    try {
+      localStorage.setItem('kaiser_op_custom_itens_v1', JSON.stringify(list));
+    } catch (err) {
+      if (isQuotaError(err)) {
+        throw new StorageIntegrityError(
+          'STORAGE_QUOTA_EXCEEDED',
+          'Não foi possível salvar em Meus Itens: armazenamento local cheio.',
+          { cause: err }
+        );
+      }
+      throw err;
+    }
+    return item;
+  },
+
+  async deleteCustomItem(id) {
+    const list = await this.listCustomItens();
+    const next = list.filter((item) => item.id !== id);
+    localStorage.setItem('kaiser_op_custom_itens_v1', JSON.stringify(next));
+    return true;
+  },
 };

@@ -26,8 +26,8 @@ async function loadRituaisCatalog() {
 }
 
 export function renderRituaisTab(container, ctx) {
-  const { agente, rituais, habilidades = [], refresh } = ctx;
-  const dt = calcDtRituais(agente, habilidades);
+  const { agente, rituais, habilidades = [], itens = [], refresh } = ctx;
+  const dt = calcDtRituais(agente, habilidades, itens);
 
   container.innerHTML = `
     <div class="tab-subbar">
@@ -133,7 +133,7 @@ export function renderRituaisTab(container, ctx) {
               : mode === 'verdadeiro'
               ? rit.dados_verdadeiro
               : rit.dados_base;
-          rollFormula(`Ritual: ${rit.nome} (${mode})`, formula);
+          rollFormula(`Ritual: ${rit.nome} (${mode})`, formula, { element: rit.elemento || '', agent: agente });
         });
       });
 

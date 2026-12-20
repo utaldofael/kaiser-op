@@ -3,6 +3,8 @@
  * Funções puras para todos os cálculos automáticos da ficha.
  */
 
+import { calcPassivosItensEquipados, computeItemEffectiveStats } from './melhorias.js';
+
 export const NEX_OPTIONS = [
   0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50,
   55, 60, 65, 70, 75, 80, 85, 90, 95, 99,
@@ -177,6 +179,29 @@ export const PATENTES = [
   { minPrestigio: 0, nome: 'Recruta', credito: 'Baixo', limites: [2, 0, 0, 0] },
 ];
 
+export const CREDITO_OPCOES = ['Baixo', 'Médio', 'Alto', 'Ilimitado'];
+
+export const TIPOS_DANO_GRUPOS = [
+  { label: 'Físicos', opcoes: ['Balístico', 'Corte', 'Impacto', 'Perfuração'] },
+  { label: 'Elementais / Mundanos', opcoes: ['Fogo', 'Frio', 'Eletricidade', 'Químico', 'Mental'] },
+  { label: 'Paranormais', opcoes: ['Conhecimento', 'Energia', 'Morte', 'Sangue', 'Medo'] },
+];
+
+export const TIPOS_DANO_OFICIAIS = TIPOS_DANO_GRUPOS.flatMap((g) => g.opcoes);
+
+export function renderTipoDanoOptions(selected = 'Corte') {
+  const selNorm = normalizeRuleText(selected || 'Corte');
+  return TIPOS_DANO_GRUPOS.map(
+    (g) =>
+      `<optgroup label="${g.label}">${g.opcoes
+        .map(
+          (op) =>
+            `<option value="${op}" ${normalizeRuleText(op) === selNorm ? 'selected' : ''}>${op}</option>`
+        )
+        .join('')}</optgroup>`
+  ).join('');
+}
+
 export const RITUAL_CUSTO_PE = {
   1: 1,
   2: 3,
@@ -326,23 +351,25 @@ export function calcPassivosHabilidades(agente, habilidades = []) {
 /**
  * Calcula PV, PE e SAN máximos com base em Classe, NEX, VIG, PRE, bônus extras e habilidades passivas.
  */
-export function calcRecursosMax(agente, habilidades = []) {
+export function calcRecursosMax(agente, habilidades = [], itens = []) {
   const cls = CLASSES[agente.classe] || CLASSES.Combatente;
   const isMundano = agente.classe === 'Mundano' || Number(agente.nex) === 0;
   const n = isMundano ? 1 : calcNivelExposicao(agente.nex);
   const vig = Number(agente.atributos?.vig ?? 1);
   const pre = Number(agente.atributos?.pre ?? 1);
   const passivos = calcPassivosHabilidades(agente, habilidades);
+  const passivosItens = calcPassivosItensEquipados(itens);
 
   const pvBase = cls.pvInicial + vig + (n - 1) * (cls.pvPorNex + vig);
   const peBase = cls.peInicial + pre + (n - 1) * (cls.pePorNex + pre);
   const sanBase = cls.sanInicial + (n - 1) * cls.sanPorNex;
 
   return {
-    pvMax: Math.max(1, pvBase + (Number(agente.pv_max_extra) || 0) + passivos.pvExtra),
-    peMax: Math.max(1, peBase + (Number(agente.pe_max_extra) || 0) + passivos.peExtra),
+    pvMax: Math.max(1, pvBase + (Number(agente.pv_max_extra) || 0) + passivos.pvExtra + passivosItens.pvBonus),
+    peMax: Math.max(1, peBase + (Number(agente.pe_max_extra) || 0) + passivos.peExtra + passivosItens.peBonus),
     sanMax: Math.max(1, sanBase + (Number(agente.san_max_extra) || 0) + passivos.sanExtra),
     passivos,
+    passivosItens,
   };
 }
 
@@ -396,8 +423,14 @@ export function calcCarga(agente, itens = [], habilidades = []) {
     return sum;
   }, 0);
   const bonusCargaItens = bonusMochilaMilitar + bonusCargaExtras;
-  const max = baseMax + bonusCargaItens;
-  const atual = itens.reduce((sum, item) => sum + (Number(item.espacos) || 0), 0);
+  const autoMax = baseMax + bonusCargaItens;
+  const hasManualMax =
+    agente.carga_max_manual !== null &&
+    agente.carga_max_manual !== undefined &&
+    agente.carga_max_manual !== '' &&
+    Number.isFinite(Number(agente.carga_max_manual));
+  const max = hasManualMax ? Math.max(0, Number(agente.carga_max_manual)) : autoMax;
+  const atual = itens.reduce((sum, item) => sum + computeItemEffectiveStats(item).espacosEfetivos, 0);
   const sobrecarregado = atual > max;
   const limiteAbsoluto = max * 2;
   const excedeuLimite = atual > limiteAbsoluto;
@@ -405,6 +438,8 @@ export function calcCarga(agente, itens = [], habilidades = []) {
   return {
     atual: Math.round(atual * 10) / 10,
     baseMax,
+    autoMax,
+    hasManualMax,
     bonusMochilaMilitar,
     max,
     bonusCargaItens,
@@ -415,24 +450,43 @@ export function calcCarga(agente, itens = [], habilidades = []) {
 }
 
 /**
- * Calcula Patente, Limite de Crédito e Limite vs. Quantidade por Categoria (I-IV).
+ * Calcula Patente, Limite de Crédito e Limite vs. Quantidade por Categoria (I-IV),
+ * respeitando overrides manuais salvos na ficha quando presentes.
  */
-export function calcPatente(pontosPrestigio, itens = []) {
+export function calcPatente(pontosPrestigio, itens = [], agente = null) {
   const pts = Math.max(0, Number(pontosPrestigio) || 0);
   const patente = PATENTES.find((p) => pts >= p.minPrestigio) || PATENTES[PATENTES.length - 1];
 
   const contagem = [0, 0, 0, 0];
   for (const item of itens) {
-    const cat = Number(item.categoria) || 0;
+    const cat = computeItemEffectiveStats(item).categoriaEfetiva;
     if (cat >= 1 && cat <= 4) {
       contagem[cat - 1] += 1;
     }
   }
 
+  const manualLimites = Array.isArray(agente?.limites_itens_manual) ? agente.limites_itens_manual : null;
+  const limites = patente.limites.map((autoVal, i) => {
+    const m = manualLimites?.[i];
+    return m !== null && m !== undefined && m !== '' && Number.isFinite(Number(m))
+      ? Math.max(0, Number(m))
+      : autoVal;
+  });
+
+  const creditoManual = agente?.limite_credito_manual;
+  const credito = CREDITO_OPCOES.includes(creditoManual) ? creditoManual : patente.credito;
+  const hasManualOverrides = Boolean(
+    (manualLimites && manualLimites.some((v) => v !== null && v !== undefined && v !== '')) ||
+      CREDITO_OPCOES.includes(creditoManual)
+  );
+
   return {
     nome: patente.nome,
-    credito: patente.credito,
-    limites: patente.limites,
+    credito,
+    autoCredito: patente.credito,
+    limites,
+    autoLimites: [...patente.limites],
+    hasManualOverrides,
     contagem,
   };
 }
@@ -440,15 +494,23 @@ export function calcPatente(pontosPrestigio, itens = []) {
 /**
  * Calcula bônus total de uma perícia (Treino + Outros + Passivos - 5 em perícias '+' por Sobrecarga e/ou Proteção Pesada equipada).
  */
-export function calcPericiaTotal(agente, periciaId, sobrecarregado = false, comProtecaoPesada = false, habilidades = []) {
+export function calcPericiaTotal(
+  agente,
+  periciaId,
+  sobrecarregado = false,
+  comProtecaoPesada = false,
+  habilidades = [],
+  itens = []
+) {
   const protPesada = Array.isArray(comProtecaoPesada) ? false : Boolean(comProtecaoPesada);
   const habsList = Array.isArray(comProtecaoPesada) ? comProtecaoPesada : habilidades;
   const meta = PERICIAS_LIST.find((p) => p.id === periciaId);
   const state = agente.pericias?.[periciaId] || { treino: 0, outros: 0 };
   const passivos = calcPassivosHabilidades(agente, habsList);
+  const passivosItens = calcPassivosItensEquipados(itens);
   const treino = Number(state.treino) || 0;
   const outros = Number(state.outros) || 0;
-  const bonusHabilidades = passivos.pericias[periciaId] || 0;
+  const bonusHabilidades = (passivos.pericias[periciaId] || 0) + (passivosItens.periciasBonus[periciaId] || 0);
   const penalidadeCarga = sobrecarregado && meta?.carga ? -5 : 0;
   const penalidadeArmadura = protPesada && meta?.carga ? -5 : 0;
   const atributo = state.atributo || meta?.atributo || 'int';
@@ -470,19 +532,18 @@ export function calcPericiaTotal(agente, periciaId, sobrecarregado = false, comP
  */
 export function calcCombateStats(agente, itens = [], habilidades = []) {
   const passivos = calcPassivosHabilidades(agente, habilidades);
+  const passivosItens = calcPassivosItensEquipados(itens);
   const carga = calcCarga(agente, itens, habilidades);
   const protecaoPesadaEquipada = hasProtecaoPesadaEquipada(itens);
-  const agi = Number(agente.atributos?.agi ?? 1);
+  const agi = Number(agente.atributos?.agi ?? 1) + (passivosItens.atributosBonus.agi || 0);
 
-  const itensComDefesaEquipados = itens.filter(
-    (i) => i.equipado && Number(i.detalhes?.defesa) > 0
-  );
-  const bonusProtecoesEquipadas = itensComDefesaEquipados.reduce(
-    (sum, i) => sum + (Number(i.detalhes?.defesa) || 0),
-    0
-  );
+  const itensComDefesaEquipados = itens
+    .filter((i) => i.equipado)
+    .map((i) => ({ item: i, def: computeItemEffectiveStats(i).defesaEfetiva }))
+    .filter((x) => x.def > 0);
+  const bonusProtecoesEquipadas = itensComDefesaEquipados.reduce((sum, x) => sum + x.def, 0);
   const protecoesEquipadasResumo = itensComDefesaEquipados
-    .map((i) => `${i.nome} (+${Number(i.detalhes?.defesa)})`)
+    .map((x) => `${x.item.nome} (+${x.def})`)
     .join(', ');
 
   const equipManual = Number(agente.defesa_equip) || 0;
@@ -493,16 +554,24 @@ export function calcCombateStats(agente, itens = [], habilidades = []) {
   // Inquebrável (Tropa de Choque 99%): +5 Defesa quando machucado (PV <= metade do máx)
   let bonusInquebravel = 0;
   if (passivos._inquebravel) {
-    const rec = calcRecursosMax(agente, habilidades);
+    const rec = calcRecursosMax(agente, habilidades, itens);
     if (Number(agente.pv_atual ?? rec.pvMax) <= Math.floor(rec.pvMax / 2)) {
       bonusInquebravel = 5;
     }
   }
 
-  const defesa = 10 + agi + equipTotal + outros + passivos.defesaExtra + bonusInquebravel + penalidadeSobrecarga;
+  const defesa =
+    10 +
+    agi +
+    equipTotal +
+    outros +
+    passivos.defesaExtra +
+    passivosItens.defesaExtra +
+    bonusInquebravel +
+    penalidadeSobrecarga;
 
-  const fort = calcPericiaTotal(agente, 'fortitude', carga.sobrecarregado, protecaoPesadaEquipada, habilidades);
-  const refl = calcPericiaTotal(agente, 'reflexos', carga.sobrecarregado, protecaoPesadaEquipada, habilidades);
+  const fort = calcPericiaTotal(agente, 'fortitude', carga.sobrecarregado, protecaoPesadaEquipada, habilidades, itens);
+  const refl = calcPericiaTotal(agente, 'reflexos', carga.sobrecarregado, protecaoPesadaEquipada, habilidades, itens);
 
   const bloqueioDisponivel = fort.treinada;
   const bloqueioRD = bloqueioDisponivel ? fort.total + passivos.bloqueioExtra : 0;
@@ -510,7 +579,7 @@ export function calcCombateStats(agente, itens = [], habilidades = []) {
   const esquivaDisponivel = refl.treinada;
   const esquivaTotal = esquivaDisponivel ? defesa + refl.total : defesa;
 
-  const deslocBase = Number(agente.deslocamento_m) || 9;
+  const deslocBase = (Number(agente.deslocamento_m) || 9) + (passivosItens.deslocamentoExtra || 0);
   const deslocEfetivo = Math.max(1.5, deslocBase - (carga.sobrecarregado ? 3 : 0));
   const quadrados = Math.floor(deslocEfetivo / 1.5);
 
@@ -519,7 +588,7 @@ export function calcCombateStats(agente, itens = [], habilidades = []) {
     equipManual,
     equipTotal,
     bonusProtecoesEquipadas,
-    bonusHabilidadesDefesa: passivos.defesaExtra + bonusInquebravel,
+    bonusHabilidadesDefesa: passivos.defesaExtra + passivosItens.defesaExtra + bonusInquebravel,
     protecoesEquipadasResumo,
     protecaoPesadaEquipada,
     penalidadeSobrecarga,
@@ -531,17 +600,19 @@ export function calcCombateStats(agente, itens = [], habilidades = []) {
     quadrados,
     carga,
     passivos,
+    passivosItens,
   };
 }
 
 /**
- * DT de Rituais = 10 + Limite de PE/turno base + PRE + bônus passivos (ex: Rituais Eficientes +5)
+ * DT de Rituais = 10 + Limite de PE/turno base + PRE + bônus passivos (ex: Rituais Eficientes +5, Potência +1)
  */
-export function calcDtRituais(agente, habilidades = []) {
+export function calcDtRituais(agente, habilidades = [], itens = []) {
   const peTurno = calcPePorTurno(agente.nex);
-  const pre = Number(agente.atributos?.pre ?? 1);
   const passivos = calcPassivosHabilidades(agente, habilidades);
-  return 10 + peTurno + pre + passivos.dtRituaisExtra;
+  const passivosItens = calcPassivosItensEquipados(itens);
+  const pre = Number(agente.atributos?.pre ?? 1) + (passivosItens.atributosBonus.pre || 0);
+  return 10 + peTurno + pre + passivos.dtRituaisExtra + (passivosItens.dtBonus || 0);
 }
 
 /**
@@ -569,7 +640,7 @@ function addExtraDiceToFormula(formula, extraDice) {
  * Calcula todos os bônus passivos de Habilidades (Origens, Classe, Trilhas e Poderes Paranormais)
  * aplicáveis a um ataque específico na aba COMBATE.
  */
-export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], itens = []) {
+export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], itens = [], ammoItem = null) {
   const habs = Array.isArray(habilidades) ? habilidades : [];
   const linkedItem = attack?.source_item_id
     ? (itens || []).find((i) => i.id === attack.source_item_id)
@@ -607,6 +678,7 @@ export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], ite
   let margemBonus = 0;
   let multBonus = 0;
   const fontes = [];
+  const danoExtraAuto = [];
 
   const seen = new Set();
   for (const hab of habs) {
@@ -656,11 +728,58 @@ export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], ite
     }
   }
 
-  const danoBase = addExtraDiceToFormula(attack?.dano || '1d4', extraDice);
-  const baseMargem = Number(attack?.critico_margem) || 20;
-  const baseMult = Number(attack?.critico_multiplicador) || 2;
+  // Melhorias (Modificações e Maldições) da arma vinculada ou do próprio ataque
+  const weaponEff = linkedItem
+    ? computeItemEffectiveStats(linkedItem)
+    : Array.isArray(attack?.melhorias) && attack.melhorias.length
+    ? computeItemEffectiveStats({
+        tipo: 'arma',
+        nome: attack.nome,
+        subtipo: attack.subtipo || '',
+        detalhes: {
+          dano: attack.dano,
+          critico_margem: attack.critico_margem,
+          critico_multiplicador: attack.critico_multiplicador,
+          alcance: attack.alcance,
+          tipo_dano: attack.tipo_dano,
+          pericia: attack.pericia,
+        },
+        melhorias: attack.melhorias,
+      })
+    : null;
+
+  if (weaponEff && weaponEff.melhoriasInfo.length) {
+    ataqueBonus += weaponEff.ataqueBonus;
+    danoBonus += weaponEff.danoBonus;
+    for (const m of weaponEff.melhoriasInfo) {
+      fontes.push(m.nome);
+    }
+    for (const ex of weaponEff.danoExtraMelhorias) {
+      danoExtraAuto.push(ex);
+    }
+  }
+
+  // Munição modificada selecionada (Dum Dum / Explosiva)
+  if (ammoItem && isArmaFogo) {
+    const ammoEff = computeItemEffectiveStats(ammoItem);
+    if (ammoEff.multEfetivo > 2) {
+      const bonusMult = ammoEff.multEfetivo - 2;
+      multBonus += bonusMult;
+      fontes.push(`Munição Dum Dum (+${bonusMult}x crítico)`);
+    }
+    for (const ex of ammoEff.danoExtraMelhorias) {
+      danoExtraAuto.push({ ...ex, fonte: `Munição ${ex.fonte}` });
+      fontes.push(`Munição ${ex.fonte} (+${ex.dano})`);
+    }
+  }
+
+  const baseFormulaFromWeapon = weaponEff ? weaponEff.danoBaseEfetivo : attack?.dano || '1d4';
+  const danoBase = addExtraDiceToFormula(baseFormulaFromWeapon, extraDice);
+  const baseMargem = weaponEff ? weaponEff.margemEfetiva : Number(attack?.critico_margem) || 20;
+  const baseMult = weaponEff ? weaponEff.multEfetivo : Number(attack?.critico_multiplicador) || 2;
   const effectiveMargem = Math.max(1, Math.min(20, baseMargem - margemBonus));
   const effectiveMult = Math.max(2, baseMult + multBonus);
+  const effectiveAlcance = weaponEff ? weaponEff.alcanceEfetivo : attack?.alcance || '-';
 
   return {
     ataqueBonus,
@@ -671,6 +790,8 @@ export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], ite
     danoBase,
     effectiveMargem,
     effectiveMult,
+    effectiveAlcance,
+    danoExtraAuto,
     fontes,
     classificacao: { isCorpoACorpo, isArmaFogo, isDisparo, isTatica },
   };

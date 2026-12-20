@@ -7,6 +7,7 @@
  */
 
 import { getStorageMode } from './services/repository.js';
+import { isSoundEnabled, preloadDiceSounds, toggleSoundEnabled } from './utils/diceAudio.js';
 import { closeModal, escapeHtml, showErrorToast } from './utils/modal.js';
 import { renderDashboard } from './views/dashboard.js';
 import { destroyActiveTab, flushActiveTab, renderSheet } from './views/sheet.js';
@@ -29,10 +30,13 @@ function applyTheme(theme) {
   syncThemeButtons(next);
 }
 
+const ICON_SUN_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+const ICON_MOON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+
 function syncThemeButtons(theme) {
   const isLight = theme === 'light';
   document.querySelectorAll('[data-theme-icon]').forEach((el) => {
-    el.textContent = isLight ? '☾' : '☀';
+    el.innerHTML = isLight ? ICON_MOON_SVG : ICON_SUN_SVG;
   });
   document.querySelectorAll('[data-theme-label]').forEach((el) => {
     const inDrawer = Boolean(el.closest('.mobile-drawer'));
@@ -41,6 +45,32 @@ function syncThemeButtons(theme) {
     } else {
       el.textContent = isLight ? 'Escuro' : 'Claro';
     }
+  });
+}
+
+const ICON_SOUND_ON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
+const ICON_SOUND_OFF_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+
+function syncSoundButtons(enabled) {
+  document.querySelectorAll('[data-sound-toggle]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(!enabled));
+    btn.title = enabled ? 'Som dos dados: Ligado (clique para silenciar)' : 'Som dos dados: Silenciado (clique para ativar)';
+  });
+  document.querySelectorAll('[data-sound-icon]').forEach((el) => {
+    el.innerHTML = enabled ? ICON_SOUND_ON_SVG : ICON_SOUND_OFF_SVG;
+  });
+  document.querySelectorAll('[data-sound-label]').forEach((el) => {
+    el.textContent = enabled ? 'Som: Ligado' : 'Som: Mudo';
+  });
+}
+
+function initSoundToggle() {
+  syncSoundButtons(isSoundEnabled());
+  document.querySelectorAll('[data-sound-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = toggleSoundEnabled();
+      syncSoundButtons(next);
+    });
   });
 }
 
@@ -158,6 +188,8 @@ async function router() {
 window.addEventListener('hashchange', router);
 window.addEventListener('DOMContentLoaded', () => {
   initThemeToggle();
+  initSoundToggle();
+  preloadDiceSounds();
   initMobileDrawer();
   updateStorageIndicator();
   if (!window.location.hash) {

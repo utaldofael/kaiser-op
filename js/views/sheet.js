@@ -25,6 +25,7 @@ import { renderInventarioTab } from '../tabs/inventario.js';
 import { renderRituaisTab } from '../tabs/rituais.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { openPortraitPickerModal, showNoticeToast } from '../utils/image.js';
+import { setActiveRollAgent } from '../utils/diceStage.js';
 import { closeModal, escapeHtml, getInitials, openModal, showErrorToast } from '../utils/modal.js';
 import { sanitizeImageUrl, toSafeNumber } from '../utils/sanitize.js';
 
@@ -148,6 +149,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
       const updated = await repository.updateAgente(agenteId, patch);
       if (updated) {
         agente = updated;
+        setActiveRollAgent(agente);
       }
       if (rerender) {
         draw();
@@ -177,12 +179,12 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     habilidades,
     rituais,
     itens,
-    max: calcRecursosMax(agente, habilidades),
+    max: calcRecursosMax(agente, habilidades, itens),
     combate: calcCombateStats(agente, itens, habilidades),
   });
 
   const updateResourceBarDom = (key) => {
-    const max = calcRecursosMax(agente, habilidades);
+    const max = calcRecursosMax(agente, habilidades, itens);
     const field = `${key}_atual`;
     const safeMax = toSafeNumber(max[`${key}Max`], 1, { min: 1, integer: true });
     const safeAtual = toSafeNumber(agente[field], safeMax, { min: 0, integer: true });
@@ -255,6 +257,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
   };
 
   const updatePortraitDom = () => {
+    setActiveRollAgent(agente);
     const avatarEl = root.querySelector('#btn-edit-portrait');
     if (!avatarEl) return;
     const safePortrait = sanitizeImageUrl(agente.portrait_url);
@@ -271,7 +274,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
 
   const updateSkillRowDom = (pid) => {
     const combate = calcCombateStats(agente, itens, habilidades);
-    const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada, habilidades);
+    const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada, habilidades, itens);
     const row = root.querySelector(`.skill-row[data-skill-id="${pid}"]`);
     if (!row) return;
     row.classList.toggle('is-trained', calc.treinada);
@@ -387,8 +390,9 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
 
   const draw = () => {
     if (!agente) return;
+    setActiveRollAgent(agente);
     const tabUiSnap = captureTabUiState();
-    const max = calcRecursosMax(agente, habilidades);
+    const max = calcRecursosMax(agente, habilidades, itens);
     const combate = calcCombateStats(agente, itens, habilidades);
     const passivos = combate.passivos;
     const peTurnoBase = calcPePorTurno(agente.nex);
@@ -416,7 +420,12 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
         <!-- Cabeçalho da Ficha -->
         <div class="sheet-topbar">
           <div style="display:flex; align-items:center; gap:12px">
-            <a href="#/agentes" class="btn-icon" title="Voltar para Agentes" aria-label="Voltar">←</a>
+            <a href="#/agentes" class="btn-icon" title="Voltar para Agentes" aria-label="Voltar">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12" />
+                <polyline points="12 19 5 12 12 5" />
+              </svg>
+            </a>
             <button
               type="button"
               class="agent-avatar agent-avatar-lg avatar-btn"
@@ -477,8 +486,22 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
           <div class="sheet-topbar-actions">
             <button type="button" class="btn btn-outline btn-sm" id="btn-interludio-modal" title="Cena de Interlúdio / Descanso (recuperar PV e PE)">Interlúdio</button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-bonus-modal" title="Ajustar bônus manuais de PV/SAN/PE">Bônus Máx.</button>
-            <button type="button" class="btn-icon" id="btn-copy-summary" title="Copiar resumo da ficha (Discord/WhatsApp)" aria-label="Copiar resumo">⤴</button>
-            <button type="button" class="btn-icon" id="btn-export-sheet" title="Exportar ficha em JSON" aria-label="Exportar JSON">⤓</button>
+            <button type="button" class="btn-icon" id="btn-copy-summary" title="Compartilhar / Copiar resumo da ficha (Discord/WhatsApp)" aria-label="Compartilhar resumo">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="18" cy="5" r="3" />
+                <circle cx="6" cy="12" r="3" />
+                <circle cx="18" cy="19" r="3" />
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+              </svg>
+            </button>
+            <button type="button" class="btn-icon" id="btn-export-sheet" title="Exportar ficha em JSON" aria-label="Exportar JSON">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+            </button>
           </div>
         </div>
 
@@ -565,9 +588,19 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
                   id="sheet-field-resistencias"
                   class="line-input"
                   data-field="resistencias"
-                  value="${escapeHtml(agente.resistencias || passivos.resistenciasAuto.join(', ') || '')}"
-                  placeholder="${escapeHtml(passivos.resistenciasAuto.join(', ') || 'Ex: Corte 5, Sangue 5')}"
+                  value="${escapeHtml(agente.resistencias || '')}"
+                  placeholder="Ex: Corte 5, Sangue 5 (anotações manuais)"
                 />
+                ${(() => {
+                  const autoRes = [
+                    ...(passivos.resistenciasAuto || []),
+                    ...(combate.passivosItens?.resistenciasAuto || []),
+                  ];
+                  if (!autoRes.length) return '';
+                  return `<div class="res-auto-badges" title="Resistências automáticas de Habilidades, Proteções e Melhorias equipadas">${autoRes
+                    .map((r) => `<span class="res-auto-pill">${escapeHtml(r)}</span>`)
+                    .join('')}</div>`;
+                })()}
               </div>
               <div class="note-field-row">
                 <label for="sheet-field-proficiencias">Proficiências</label>
@@ -603,7 +636,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
 
             <div class="skills-list">
               ${PERICIAS_LIST.map((p) =>
-                renderSkillRow(agente, p, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada, habilidades)
+                renderSkillRow(agente, p, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada, habilidades, itens)
               ).join('')}
             </div>
 
@@ -738,7 +771,11 @@ function renderPentagram(agente) {
         id="btn-toggle-attr-edit"
         title="${isEditingAttrs ? 'Salvar atributos' : 'Editar atributos'}"
         aria-label="${isEditingAttrs ? 'Salvar atributos' : 'Editar atributos'}"
-      >${isEditingAttrs ? '✓' : '✎'}</button>
+      >${
+        isEditingAttrs
+          ? `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`
+          : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`
+      }</button>
 
       <div class="pentagram-img-stage" aria-label="Pentagrama de Atributos">
         <img
@@ -818,8 +855,8 @@ function renderResourceBar(key, label, atual, max) {
   `;
 }
 
-function renderSkillRow(agente, pericia, sobrecarregado, comProtecaoPesada = false, habilidades = []) {
-  const calc = calcPericiaTotal(agente, pericia.id, sobrecarregado, comProtecaoPesada, habilidades);
+function renderSkillRow(agente, pericia, sobrecarregado, comProtecaoPesada = false, habilidades = [], itens = []) {
+  const calc = calcPericiaTotal(agente, pericia.id, sobrecarregado, comProtecaoPesada, habilidades, itens);
   const flags = `${pericia.somenteTreinada ? '*' : ''}${pericia.carga ? '+' : ''}`;
   const bonusSign = calc.total >= 0 ? `+${calc.total}` : `${calc.total}`;
   const isCustomAttr = calc.atributo !== pericia.atributo;
@@ -1039,7 +1076,7 @@ function bindSheetEvents(
       const key = node.dataset.rollAttr;
       const meta = ATRIBUTOS_META.find((a) => a.key === key);
       const val = Number(agente.atributos?.[key] ?? 1);
-      rollOrdemTest(`Atributo: ${meta?.nome || key}`, val, 0);
+      rollOrdemTest(`Atributo: ${meta?.nome || key}`, val, 0, { agent: agente });
     });
   });
 
@@ -1137,9 +1174,9 @@ function bindSheetEvents(
       const pid = btn.dataset.rollSkill;
       const meta = PERICIAS_LIST.find((p) => p.id === pid);
       if (!meta) return;
-      const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada, habilidades);
+      const calc = calcPericiaTotal(agente, pid, combate.carga.sobrecarregado, combate.protecaoPesadaEquipada, habilidades, itens);
       const attrVal = Number(agente.atributos?.[calc.atributo] ?? 1);
-      rollOrdemTest(`Perícia: ${meta.nome} (${calc.atributo.toUpperCase()})`, attrVal, calc.total);
+      rollOrdemTest(`Perícia: ${meta.nome} (${calc.atributo.toUpperCase()})`, attrVal, calc.total, { agent: agente });
     });
   });
 
