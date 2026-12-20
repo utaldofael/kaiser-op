@@ -2,7 +2,12 @@
  * Aba 1 — COMBATE (Filtro, rolador livre, lista e CRUD de ataques com D20 SVG)
  */
 
-import { computeItemEffectiveStats, getCompatibleEquippedAmmo, getWeaponRequiredAmmo } from '../rules/melhorias.js';
+import {
+  computeItemEffectiveStats,
+  getCompatibleEquippedAmmo,
+  getWeaponRequiredAmmo,
+  renderMelhoriasAplicadasHtml,
+} from '../rules/melhorias.js';
 import {
   PERICIAS_LIST,
   calcBonusAtaqueHabilidades,
@@ -55,6 +60,9 @@ export function renderCombateTab(container, ctx) {
 
   // Estado opcional de Ataque Especial ('off' | 'ataque' | 'dano') — desligado por padrão
   let ataqueEspecialMode = 'off';
+  // Estados rápidos por ataque: Fuzil de Precisão (Mirando) e Armas Versáteis (1 Mão vs 2 Mãos)
+  const aimModeByAtkId = new Map();
+  const gripModeByAtkId = new Map();
 
   const formatSigned = (val) => (val >= 0 ? `+${val}` : `${val}`);
 
@@ -77,7 +85,12 @@ export function renderCombateTab(container, ctx) {
       habsList,
       itensList
     );
-    const habBonus = calcBonusAtaqueHabilidades(state.agente, atk, habsList, itensList, selectedAmmo);
+    const isAiming = Boolean(aimModeByAtkId.get(atk.id));
+    const gripMode = gripModeByAtkId.get(atk.id) === '2h' ? '2h' : '1h';
+    const habBonus = calcBonusAtaqueHabilidades(state.agente, atk, habsList, itensList, selectedAmmo, {
+      isAiming,
+      gripMode,
+    });
     const aeTier = getAtaqueEspecialTier(state.agente.nex);
     const aeActive = hasAtaqueEspecial(state) ? ataqueEspecialMode : 'off';
     const aeAtkBonus = aeActive === 'ataque' ? aeTier.bonus : 0;
@@ -120,6 +133,13 @@ export function renderCombateTab(container, ctx) {
       safeMult,
       effectiveAlcance: habBonus.effectiveAlcance || atk.alcance || '-',
       danoExtraAuto: habBonus.danoExtraAuto || [],
+      attackDiceDelta: habBonus.attackDiceDelta || 0,
+      explodingD6: Boolean(habBonus.explodingD6),
+      isFuzilPrecisao: Boolean(habBonus.isFuzilPrecisao),
+      canSnipeAim: Boolean(habBonus.canSnipeAim),
+      isAiming: Boolean(habBonus.isAiming),
+      versatile: habBonus.versatile || null,
+      gripMode: habBonus.gripMode || '1h',
       requiredAmmo,
       missingAmmo,
       compatAmmo,
@@ -233,6 +253,48 @@ export function renderCombateTab(container, ctx) {
         };
         const attrDanoLabel = attrDanoLabels[atk.atributo_dano] || 'Força';
 
+        const quickControlsHtml = [
+          stats.isFuzilPrecisao
+            ? `<div class="atk-quick-row">
+                <button
+                  type="button"
+                  class="ae-pill ${stats.isAiming ? 'active' : ''}"
+                  data-toggle-aim
+                  ${stats.canSnipeAim ? '' : 'disabled title="Requer Veterano em Pontaria (+10)"'}
+                >Mirar (+5 margem)</button>
+                ${
+                  stats.canSnipeAim
+                    ? stats.isAiming
+                      ? '<span class="atk-quick-note is-active">Mirando (+5 margem)</span>'
+                      : ''
+                    : '<span class="atk-quick-note">Requer Veterano em Pontaria (+10)</span>'
+                }
+              </div>`
+            : '',
+          stats.versatile
+            ? `<div class="atk-quick-row" role="group" aria-label="Empunhadura de ${escapeHtml(atk.nome)}">
+                <button
+                  type="button"
+                  class="ae-pill ${stats.gripMode === '1h' ? 'active' : ''}"
+                  data-grip-mode="1h"
+                >${escapeHtml(stats.versatile.oneLabel)} (${escapeHtml(stats.versatile.oneHand)})</button>
+                <button
+                  type="button"
+                  class="ae-pill ${stats.gripMode === '2h' ? 'active' : ''}"
+                  data-grip-mode="2h"
+                >${escapeHtml(stats.versatile.twoLabel)} (${escapeHtml(stats.versatile.twoHand)})</button>
+              </div>`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('');
+
+        const linkedItemForAtk = atk.source_item_id
+          ? (currentState.itens || itens).find((i) => i.id === atk.source_item_id)
+          : null;
+        const atkMelhoriasIds = linkedItemForAtk?.melhorias?.length
+          ? linkedItemForAtk.melhorias
+          : atk.melhorias || [];
         const bodyId = `atk-body-${escapeHtml(atk.id)}`;
         return `
           <div class="item-card" data-atk-id="${escapeHtml(atk.id)}">
@@ -251,6 +313,7 @@ export function renderCombateTab(container, ctx) {
                     <span>Dano: <strong>${escapeHtml(stats.danoFormula)}${escapeHtml(extrasInline)}</strong></span>
                     <span>Crítico: <strong>${escapeHtml(critDisplay)}</strong></span>
                     <span>Teste: <strong data-atk-bonus>${formatSigned(stats.totalAtkBonus)}</strong></span>
+                    ${stats.attackDiceDelta < 0 ? '<span class="atk-penalty-tag">Motosserra: -1d20</span>' : ''}
                   </div>
                   ${
                     stats.missingAmmo
@@ -267,6 +330,7 @@ export function renderCombateTab(container, ctx) {
                 aria-label="Rolar ${escapeHtml(atk.nome)}"
               >${D20_SVG}</button>
             </div>
+            ${quickControlsHtml ? `<div class="atk-quick-bar">${quickControlsHtml}</div>` : ''}
             <div class="item-card-body" id="${bodyId}">
               <div class="item-body-split">
                 <div class="item-body-info">
@@ -307,6 +371,7 @@ export function renderCombateTab(container, ctx) {
                     : ''
                 }
               </div>
+              ${renderMelhoriasAplicadasHtml(atkMelhoriasIds, escapeHtml)}
               <div class="item-card-actions">
                 <button type="button" class="btn-danger-text" data-del-atk>Remover</button>
                 <div style="display:flex; gap:6px; flex-wrap:wrap">
@@ -334,6 +399,28 @@ export function renderCombateTab(container, ctx) {
       const id = card.dataset.atkId;
       const atk = ataques.find((a) => a.id === id);
       if (!atk) return;
+
+      card.querySelector('[data-toggle-aim]')?.addEventListener('click', () => {
+        const wasOpen = card.classList.contains('open');
+        aimModeByAtkId.set(atk.id, !aimModeByAtkId.get(atk.id));
+        drawList();
+        if (wasOpen) {
+          const reopened = listEl.querySelector(`[data-atk-id="${CSS.escape(atk.id)}"]`);
+          reopened?.classList.add('open');
+        }
+      });
+
+      card.querySelectorAll('[data-grip-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const wasOpen = card.classList.contains('open');
+          gripModeByAtkId.set(atk.id, btn.dataset.gripMode === '2h' ? '2h' : '1h');
+          drawList();
+          if (wasOpen) {
+            const reopened = listEl.querySelector(`[data-atk-id="${CSS.escape(atk.id)}"]`);
+            reopened?.classList.add('open');
+          }
+        });
+      });
 
       card.querySelector('[data-ammo-select]')?.addEventListener('change', async (e) => {
         const nextAmmoId = String(e.target.value || '').trim();
@@ -375,19 +462,32 @@ export function renderCombateTab(container, ctx) {
         const aeAtkSuffix = stats.aeActive === 'ataque' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
         const aeDmgSuffix = stats.aeActive === 'dano' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
         const tipoSuffix = atk.tipo_dano ? ` [${atk.tipo_dano}]` : '';
-        const res = rollOrdemTest(`Ataque: ${atk.nome}${aeAtkSuffix}`, stats.attrVal, stats.totalAtkBonus, { agent: latest.agente });
+        const effectiveAttr = stats.attrVal + (stats.attackDiceDelta || 0);
+        const testNoteParts = [];
+        if (stats.attackDiceDelta < 0) testNoteParts.push('Motosserra: -1d20');
+        if (stats.isAiming) testNoteParts.push('Mirando (+5 margem)');
+        const testNote = testNoteParts.join(' · ');
+        const res = rollOrdemTest(`Ataque: ${atk.nome}${aeAtkSuffix}`, effectiveAttr, stats.totalAtkBonus, {
+          agent: latest.agente,
+          note: testNote,
+        });
         const isCrit = res.chosen >= stats.safeMargem;
+        const dmgOpts = {
+          element: atk.tipo_dano || '',
+          agent: latest.agente,
+          explodeOn: stats.explodingD6 ? { sides: 6, value: 6, maxExtras: 30 } : null,
+        };
         if (isCrit) {
           rollFormula(
             `Dano Crítico (x${stats.safeMult}): ${atk.nome}${tipoSuffix}${aeDmgSuffix}`,
             stats.critFormula,
-            { element: atk.tipo_dano || '', agent: latest.agente }
+            dmgOpts
           );
         } else {
           rollFormula(
             `Dano: ${atk.nome}${tipoSuffix}${aeDmgSuffix}`,
             stats.danoFormula,
-            { element: atk.tipo_dano || '', agent: latest.agente }
+            dmgOpts
           );
         }
         rollExtraDamages(stats, isCrit, latest.agente);
@@ -399,7 +499,11 @@ export function renderCombateTab(container, ctx) {
         if (stats.missingAmmo) return;
         const aeDmgSuffix = stats.aeActive === 'dano' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
         const tipoSuffix = atk.tipo_dano ? ` [${atk.tipo_dano}]` : '';
-        rollFormula(`Dano: ${atk.nome}${tipoSuffix}${aeDmgSuffix}`, stats.danoFormula, { element: atk.tipo_dano || '', agent: latest.agente });
+        rollFormula(`Dano: ${atk.nome}${tipoSuffix}${aeDmgSuffix}`, stats.danoFormula, {
+          element: atk.tipo_dano || '',
+          agent: latest.agente,
+          explodeOn: stats.explodingD6 ? { sides: 6, value: 6, maxExtras: 30 } : null,
+        });
         rollExtraDamages(stats, false, latest.agente);
       });
 
@@ -409,7 +513,11 @@ export function renderCombateTab(container, ctx) {
         if (stats.missingAmmo) return;
         const aeDmgSuffix = stats.aeActive === 'dano' ? ` (Ataque Especial +${stats.aeTier.bonus})` : '';
         const tipoSuffix = atk.tipo_dano ? ` [${atk.tipo_dano}]` : '';
-        rollFormula(`Crítico (x${stats.safeMult}): ${atk.nome}${tipoSuffix}${aeDmgSuffix}`, stats.critFormula, { element: atk.tipo_dano || '', agent: latest.agente });
+        rollFormula(`Crítico (x${stats.safeMult}): ${atk.nome}${tipoSuffix}${aeDmgSuffix}`, stats.critFormula, {
+          element: atk.tipo_dano || '',
+          agent: latest.agente,
+          explodeOn: stats.explodingD6 ? { sides: 6, value: 6, maxExtras: 30 } : null,
+        });
         rollExtraDamages(stats, true, latest.agente);
       });
 

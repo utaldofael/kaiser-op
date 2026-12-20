@@ -7,6 +7,7 @@
  */
 
 import { getStorageMode } from './services/repository.js';
+import { loadMelhoriasCatalog } from './rules/melhorias.js';
 import { isSoundEnabled, preloadDiceSounds, toggleSoundEnabled } from './utils/diceAudio.js';
 import { closeModal, escapeHtml, showErrorToast } from './utils/modal.js';
 import { renderDashboard } from './views/dashboard.js';
@@ -190,6 +191,7 @@ window.addEventListener('DOMContentLoaded', () => {
   initThemeToggle();
   initSoundToggle();
   preloadDiceSounds();
+  void loadMelhoriasCatalog();
   initMobileDrawer();
   updateStorageIndicator();
   if (!window.location.hash) {

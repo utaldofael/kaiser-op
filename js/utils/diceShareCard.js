@@ -362,6 +362,9 @@ export async function buildRollShareCanvas(overlayRoot, entries, agentInfo = {},
       const bFg = meta.theme === 'crimson' ? '#FFFFFF' : '#0A0A0A';
       drawBadgeRight(meta.badgeText.toUpperCase(), bBg, bFg);
     }
+    if (Number(entry.explosionCount) > 0) {
+      drawBadgeRight(`★ EXPLOSÃO +${entry.explosionCount}D6`, palette.accent, palette.onAccent);
+    }
     if (elementKey && elemStyle) {
       drawBadgeRight((ELEMENT_LABELS[elementKey] || elementKey).toUpperCase(), elemStyle.badgeBg, elemStyle.badgeFg);
     }
@@ -404,21 +407,30 @@ export async function buildRollShareCanvas(overlayRoot, entries, agentInfo = {},
         for (const d of slice) {
           const isChosen = d.kept === true;
           const isDiscarded = d.kept === false;
+          const isExploded = Boolean(d.exploded);
+          const isExtra = Boolean(d.isExtra);
 
           ctx.save();
           if (isDiscarded) ctx.globalAlpha = 0.42;
           drawRoundRect(ctx, cx, cy, chipW, chipH, 6);
-          ctx.fillStyle = isChosen ? palette.accent : palette.chipBg;
+          ctx.fillStyle = isExploded ? '#F5C542' : isChosen ? palette.accent : palette.chipBg;
           ctx.fill();
-          ctx.strokeStyle = isChosen ? palette.accent : palette.border;
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = isExploded
+            ? '#FFE58F'
+            : isExtra
+            ? palette.accent
+            : isChosen
+            ? palette.accent
+            : palette.border;
+          ctx.lineWidth = isExploded || isExtra ? 1.5 : 1;
           ctx.stroke();
 
           ctx.font = '700 11px "JetBrains Mono", ui-monospace, monospace';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillStyle = isChosen ? palette.onAccent : palette.chipText;
-          const label = `d${d.sides}: ${d.value}`;
+          ctx.fillStyle = isExploded || isChosen ? '#0A0A0A' : palette.chipText;
+          const prefix = isExtra ? `+d${d.sides}` : `d${d.sides}`;
+          const label = `${prefix}: ${d.value}${isExploded ? '★' : ''}`;
           ctx.fillText(label, cx + chipW / 2, cy + chipH / 2 + 0.5);
 
           if (isDiscarded) {

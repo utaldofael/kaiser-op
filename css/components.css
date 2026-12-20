@@ -3856,3 +3856,157 @@ select.skill-attr-select option {
   color: var(--color-accent-text);
   flex-shrink: 0;
 }
+
+/* Motosserra: penalidade -1d20 e chips de dados explosivos (6 -> +1d6) */
+.atk-penalty-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-danger);
+}
+
+.die-chip.is-exploded {
+  border-color: #f5c542;
+  background-color: rgba(245, 197, 66, 0.22);
+  color: #f5c542;
+  box-shadow: 0 0 10px rgba(245, 197, 66, 0.28);
+}
+
+:root[data-theme="light"] .die-chip.is-exploded {
+  color: #92400e;
+  border-color: #d97706;
+  background-color: rgba(245, 197, 66, 0.34);
+}
+
+.die-chip.is-explosion-extra {
+  border-style: dashed;
+  border-color: var(--color-accent-text);
+}
+
+.die-explode-star {
+  font-size: 11px;
+  vertical-align: baseline;
+}
+
+.dice-modal-panel.is-rolling .dice-explode-badge {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* Controles rápidos no card de ataque (Fuzil de Precisão: Mirar / Armas Versáteis: 1M vs 2M) */
+.atk-quick-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 10px 36px;
+}
+
+.atk-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.atk-quick-note {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.atk-quick-note.is-active {
+  color: var(--color-accent-text);
+  font-style: normal;
+  font-weight: 700;
+}
+
+/* Seção "Melhorias Aplicadas" dentro do card expandido (Inventário e Combate) */
+.melhorias-applied-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.melhorias-applied-heading {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--color-text-muted);
+}
+
+.melhorias-applied-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.melhoria-applied-card {
+  border-left: 3px solid var(--color-accent);
+  border-top: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background-color: var(--color-bg);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.melhoria-applied-card.elem-conhecimento {
+  border-left-color: #e5b22c;
+}
+
+.melhoria-applied-card.elem-energia {
+  border-left-color: #a855f7;
+}
+
+.melhoria-applied-card.elem-morte {
+  border-left-color: #71717a;
+}
+
+.melhoria-applied-card.elem-sangue {
+  border-left-color: #dc2626;
+}
+
+.melhoria-applied-card.elem-varia {
+  border-left-color: var(--color-accent);
+}
+
+.melhoria-applied-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.melhoria-applied-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.melhoria-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-accent-border);
+  background-color: var(--color-accent-subtle);
+  color: var(--color-accent-text);
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.melhoria-applied-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}

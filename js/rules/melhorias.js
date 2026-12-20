@@ -91,16 +91,72 @@ export const MELHORIAS_META = {
 };
 
 let cachedCatalog = null;
+let cachedCatalogMap = null;
 
 export async function loadMelhoriasCatalog() {
   if (cachedCatalog) return cachedCatalog;
   try {
     const res = await fetch('./data/melhorias.json');
     cachedCatalog = await res.json();
+    cachedCatalogMap = new Map(cachedCatalog.map((m) => [m.id, m]));
   } catch {
     cachedCatalog = [];
+    cachedCatalogMap = new Map();
   }
   return cachedCatalog;
+}
+
+export function getMelhoriaDetails(id) {
+  if (cachedCatalogMap && cachedCatalogMap.has(id)) {
+    return cachedCatalogMap.get(id);
+  }
+  const meta = MELHORIAS_META[id];
+  if (!meta) return null;
+  return {
+    id,
+    nome: meta.nome,
+    kind: meta.kind,
+    elemento: meta.elemento || null,
+    descricao: '',
+  };
+}
+
+export function renderMelhoriasAplicadasHtml(melhoriasIds, escapeHtml) {
+  const ids = normalizeItemMelhorias(melhoriasIds);
+  if (!ids.length) return '';
+
+  const cards = ids
+    .map((id) => {
+      const m = getMelhoriaDetails(id);
+      if (!m) return '';
+      const isMaldicao = m.kind === 'maldicao';
+      const elemNorm = m.elemento ? normStr(m.elemento) : '';
+      const borderCls = isMaldicao && elemNorm ? `elem-${elemNorm}` : 'is-mod';
+      const badgeHtml = isMaldicao && m.elemento
+        ? `<span class="melhoria-elem-badge elem-${elemNorm}">${escapeHtml(m.elemento)}</span>`
+        : `<span class="melhoria-kind-badge">Modificação</span>`;
+
+      return `
+        <div class="melhoria-applied-card ${borderCls}">
+          <div class="melhoria-applied-head">
+            <strong class="melhoria-applied-name">${escapeHtml(m.nome)}</strong>
+            ${badgeHtml}
+          </div>
+          ${m.descricao ? `<p class="melhoria-applied-desc">${escapeHtml(m.descricao)}</p>` : ''}
+        </div>
+      `;
+    })
+    .filter(Boolean)
+    .join('');
+
+  if (!cards) return '';
+
+  return `
+    <div class="melhorias-applied-section">
+      <div class="melhorias-applied-heading">Melhorias Aplicadas</div>
+      <div class="melhorias-applied-list">${cards}</div>
+    </div>
+  `;
 }
 
 /**

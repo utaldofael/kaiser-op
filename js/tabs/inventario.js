@@ -13,6 +13,7 @@ import {
   isExplosiveItem,
   loadMelhoriasCatalog,
   normalizeItemMelhorias,
+  renderMelhoriasAplicadasHtml,
   supportsMelhorias,
 } from '../rules/melhorias.js';
 import { CREDITO_OPCOES, PATENTES, calcPatente, renderTipoDanoOptions } from '../rules/ordem-v13.js';
@@ -430,6 +431,7 @@ export function renderInventarioTab(container, ctx) {
                   : ''
               }
             </div>
+            ${renderMelhoriasAplicadasHtml(eff.melhoriasIds, escapeHtml)}
             <div class="item-card-actions">
               <button type="button" class="btn-danger-text" data-del-item>Remover</button>
               <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap">
