@@ -397,7 +397,7 @@
         try {
           await call(adapter);
         } catch (err) {
-          threw = Boolean(err && err.code === '42501');
+          threw = Boolean(err && err.code === 'SUPABASE_FORBIDDEN' && err.details?.pgCode === '42501');
         }
         assert(threw, `Erro em ${op} foi silenciado`);
       }

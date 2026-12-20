@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Onda A — Core Completo do supabaseAdapter</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+  </style>
+</head>
+<body>
+  <h1>Onda A — Core Completo do `supabaseAdapter.js`</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+
+  <script type="module">
+    import {
+      createSupabaseAdapter,
+      normalizeSupabaseError,
+      SupabaseAdapterError,
+    } from '../js/services/supabaseAdapter.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const results = [];
+
+    const VALID_PNG =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function createFullMockClient({ failRules = [] } = {}) {
+      const log = [];
+      const store = {
+        agentes: [],
+        agente_itens: [],
+        agente_ataques: [],
+        agente_habilidades: [],
+        agente_rituais: [],
+        usuario_itens_custom: [],
+      };
+      let seq = 1;
+      const nextUuid = () => `10000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`;
+
+      const matchFailure = (op, table) => {
+        for (const rule of failRules) {
+          if (rule.op === op && (!rule.table || rule.table === table)) {
+            return rule.error;
+          }
+        }
+        return null;
+      };
+
+      return {
+        log,
+        store,
+        from(table) {
+          return {
+            select(cols) {
+              const entry = { op: 'select', table, cols, eq: null, orders: [] };
+              log.push(entry);
+
+              const execList = async () => {
+                const fail = matchFailure('select', table);
+                if (fail) {
+                  if (fail instanceof Error) throw fail;
+                  return { data: null, error: fail };
+                }
+                let rows = [...(store[table] || [])];
+                if (entry.eq) rows = rows.filter((r) => r[entry.eq.col] === entry.eq.val);
+                if (entry.orders.length) {
+                  rows.sort((a, b) => {
+                    for (const ord of entry.orders) {
+                      const av = String(a[ord.col] ?? '');
+                      const bv = String(b[ord.col] ?? '');
+                      if (av !== bv) {
+                        return ord.opts?.ascending === false ? bv.localeCompare(av) : av.localeCompare(bv);
+                      }
+                    }
+                    return 0;
+                  });
+                }
+                return { data: rows, error: null };
+              };
+
+              const execOne = async (maybe) => {
+                const res = await execList();
+                if (res.error) return res;
+                const found = res.data[0] || null;
+                if (!found && !maybe) {
+                  return { data: null, error: { code: 'PGRST116', message: '0 rows' } };
+                }
+                return { data: found, error: null };
+              };
+
+              const builder = {
+                eq(col, val) {
+                  entry.eq = { col, val };
+                  return builder;
+                },
+                order(col, opts) {
+                  entry.orders.push({ col, opts });
+                  return builder;
+                },
+                maybeSingle: () => execOne(true),
+                single: () => execOne(false),
+                then: (res, rej) => execList().then(res, rej),
+              };
+              return builder;
+            },
+
+            insert(payload) {
+              const isBatch = Array.isArray(payload);
+              const rowsIn = isBatch ? payload : [payload];
+              const entry = { op: 'insert', table, payload: structuredClone(payload) };
+              log.push(entry);
+
+              const execInsert = async () => {
+                const fail = matchFailure('insert', table);
+                if (fail) {
+                  if (fail instanceof Error) throw fail;
+                  return { data: null, error: fail };
+                }
+                const now = new Date().toISOString();
+                const inserted = rowsIn.map((r) => {
+                  const row = { id: nextUuid(), created_at: now, ...structuredClone(r) };
+                  store[table].push(row);
+                  return row;
+                });
+                return { data: isBatch ? inserted : inserted[0], error: null };
+              };
+
+              return {
+                select() {
+                  return {
+                    single: async () => {
+                      const res = await execInsert();
+                      if (res.error) return res;
+                      return { data: Array.isArray(res.data) ? res.data[0] : res.data, error: null };
+                    },
+                    then: (res, rej) => execInsert().then(res, rej),
+                  };
+                },
+                then: (res, rej) => execInsert().then(res, rej),
+              };
+            },
+
+            update(patch) {
+              const entry = { op: 'update', table, patch: structuredClone(patch), eq: null };
+              log.push(entry);
+
+              const execUpdate = async (maybe) => {
+                const fail = matchFailure('update', table);
+                if (fail) {
+                  if (fail instanceof Error) throw fail;
+                  return { data: null, error: fail };
+                }
+                const idx = (store[table] || []).findIndex((r) => r[entry.eq.col] === entry.eq.val);
+                if (idx === -1) {
+                  if (maybe) return { data: null, error: null };
+                  return { data: null, error: { code: 'PGRST116', message: '0 rows' } };
+                }
+                const updated = { ...store[table][idx], ...structuredClone(patch) };
+                store[table][idx] = updated;
+                return { data: updated, error: null };
+              };
+
+              return {
+                eq(col, val) {
+                  entry.eq = { col, val };
+                  return {
+                    select: () => ({
+                      maybeSingle: () => execUpdate(true),
+                      single: () => execUpdate(false),
+                    }),
+                  };
+                },
+              };
+            },
+
+            delete() {
+              const entry = { op: 'delete', table, eq: null };
+              log.push(entry);
+              return {
+                eq: async (col, val) => {
+                  entry.eq = { col, val };
+                  const fail = matchFailure('delete', table);
+                  if (fail) {
+                    if (fail instanceof Error) throw fail;
+                    return { error: fail };
+                  }
+                  store[table] = (store[table] || []).filter((r) => r[col] !== val);
+                  // Simula ON DELETE CASCADE do PostgreSQL ao deletar agente
+                  if (table === 'agentes' && col === 'id') {
+                    for (const child of ['agente_itens', 'agente_ataques', 'agente_habilidades', 'agente_rituais']) {
+                      store[child] = store[child].filter((r) => r.agente_id !== val);
+                    }
+                  }
+                  return { error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    }
+
+    async function runTest(num, name, fn) {
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      }
+    }
+
+    // 1. Retorno null em registros inexistentes (.maybeSingle)
+    await runTest(1, 'Registros inexistentes retornam null em getAgente, updateAgente, updateSubItem, export e duplicate', async () => {
+      const mock = createFullMockClient();
+      const adapter = createSupabaseAdapter(mock);
+      const missingId = '99999999-0000-4000-8000-000000000099';
+
+      assert((await adapter.getAgente(missingId)) === null, 'getAgente deveria retornar null');
+      assert((await adapter.updateAgente(missingId, { nome: 'X' })) === null, 'updateAgente deveria retornar null');
+      assert((await adapter.updateSubItem('agente_itens', missingId, { equipado: true })) === null, 'updateSubItem deveria retornar null');
+      assert((await adapter.exportAgenteBundle(missingId)) === null, 'exportAgenteBundle deveria retornar null');
+      assert((await adapter.duplicateAgente(missingId)) === null, 'duplicateAgente deveria retornar null');
+    });
+
+    // 2. Proteção contra patches vazios após whitelist
+    await runTest(2, 'Patches vazios não enviam .update() ao Supabase e retornam registro atual ou null', async () => {
+      const mock = createFullMockClient();
+      const adapter = createSupabaseAdapter(mock);
+      const created = await adapter.createAgente({ nome: 'Original', classe: 'Combatente' });
+      const item = await adapter.createSubItem('agente_itens', created.id, { nome: 'Faca', tipo: 'arma' });
+      mock.log.length = 0;
+
+      const agRes = await adapter.updateAgente(created.id, { user_id: 'hack', version: 99, campo_invalido: 1 });
+      const subRes = await adapter.updateSubItem('agente_itens', item.id, { agente_id: 'other', lixo: true });
+
+      const updateCalls = mock.log.filter((c) => c.op === 'update');
+      assert(updateCalls.length === 0, `Nenhum .update() deveria ser enviado (enviados=${updateCalls.length})`);
+      assert(agRes && agRes.id === created.id && agRes.nome === 'Original', 'updateAgente vazio deveria retornar registro atual');
+      assert(subRes && subRes.id === item.id && subRes.nome === 'Faca', 'updateSubItem vazio deveria retornar registro atual');
+    });
+
+    // 3. Normalização de erros sem expor SQL ou detalhes internos
+    await runTest(3, 'normalizeSupabaseError mapeia códigos estáveis e oculta detalhes SQL sensíveis', () => {
+      const cases = [
+        [new TypeError('Failed to fetch'), 'SUPABASE_NETWORK'],
+        [{ status: 401, message: 'JWT expired' }, 'SUPABASE_AUTH'],
+        [{ code: '42501', message: 'new row violates row-level security policy for table "agentes"' }, 'SUPABASE_FORBIDDEN'],
+        [{ code: '23505', message: 'duplicate key value violates unique constraint "agentes_pkey"' }, 'SUPABASE_CONFLICT'],
+        [{ code: '22P02', message: 'invalid input syntax for type uuid: "abc"' }, 'SUPABASE_VALIDATION'],
+        [{ code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' }, 'SUPABASE_NOT_FOUND'],
+        [{ code: 'XX000', message: 'internal postgres failure select * from secret_table' }, 'SUPABASE_UNKNOWN'],
+      ];
+
+      for (const [raw, expectedCode] of cases) {
+        const norm = normalizeSupabaseError(raw, { operation: 'test' });
+        assert(norm instanceof SupabaseAdapterError, 'Deveria retornar instância de SupabaseAdapterError');
+        assert(norm.code === expectedCode, `Esperado ${expectedCode}, obtido ${norm.code}`);
+        assert(!/select \*|agentes_pkey|secret_table|row-level security/i.test(norm.message), `Mensagem vazou detalhe técnico: ${norm.message}`);
+        assert(norm.details && norm.details.operation === 'test', 'Detalhes de diagnóstico ausentes');
+      }
+    });
+
+    // 4. Ordenação determinística com timestamps idênticos (created_at ASC, id ASC)
+    await runTest(4, 'listSubItems ordena por created_at ASC e desempata por id ASC', async () => {
+      const mock = createFullMockClient();
+      const adapter = createSupabaseAdapter(mock);
+      const agId = '11111111-0000-4000-8000-000000000001';
+      const sameTs = '2026-12-20T15:00:00.000Z';
+
+      mock.store.agente_itens.push(
+        { id: '00000000-0000-4000-8000-000000000003', agente_id: agId, nome: 'Item C', created_at: sameTs },
+        { id: '00000000-0000-4000-8000-000000000001', agente_id: agId, nome: 'Item A', created_at: sameTs },
+        { id: '00000000-0000-4000-8000-000000000002', agente_id: agId, nome: 'Item B', created_at: sameTs }
+      );
+
+      const list = await adapter.listSubItems('agente_itens', agId);
+      assert(list.map((i) => i.nome).join(',') === 'Item A,Item B,Item C', `Ordem incorreta: ${list.map((i) => i.nome)}`);
+      const orders = mock.log[0].orders;
+      assert(orders.length === 2 && orders[0].col === 'created_at' && orders[1].col === 'id', 'Critérios de ordenação incorretos');
+    });
+
+    // 5. Validação de bundle inválido rejeita antes de qualquer gravação
+    await runTest(5, 'importAgenteBundle rejeita bundle inválido sem gravar nada no Supabase', async () => {
+      const mock = createFullMockClient();
+      const adapter = createSupabaseAdapter(mock);
+
+      let threw = false;
+      try {
+        await adapter.importAgenteBundle({ agente: { nome: '' } });
+      } catch {
+        threw = true;
+      }
+      assert(threw, 'Bundle sem nome deveria lançar erro');
+      assert(mock.log.length === 0, `Nenhuma gravação deveria ocorrer (chamadas=${mock.log.length})`);
+    });
+
+    // 6. Importação completa: ordem itens -> ataques, remapeamento UUID, JSONB, imagens e limpeza de órfãos
+    await runTest(6, 'importAgenteBundle remapeia source_item_id/selected_ammo_id, respeita ordem e preserva JSONB/imagens', async () => {
+      const mock = createFullMockClient();
+      const adapter = createSupabaseAdapter(mock);
+
+      const bundle = {
+        version: 'kaiser-op-v1',
+        agente: {
+          nome: 'Veríssimo',
+          classe: 'Combatente',
+          nex: 50,
+          atributos: { agi: 3, for: 3, int: 2, pre: 3, vig: 3 },
+          portrait_url: VALID_PNG,
+        },
+        itens: [
+          {
+            id: 'old-weapon-id',
+            nome: 'Pistola',
+            tipo: 'arma',
+            equipado: true,
+            melhorias: ['Certeira'],
+            detalhes: { dano: '1d12', municao: 'Balas Curtas' },
+            imagem_url: 'https://example.com/pistola.png',
+          },
+          {
+            id: 'old-ammo-id',
+            nome: 'Balas Curtas',
+            tipo: 'municao',
+            equipado: true,
+            detalhes: {},
+          },
+        ],
+        ataques: [
+          {
+            nome: 'Tiro de Pistola',
+            dano: '1d12',
+            source_item_id: 'old-weapon-id',
+            selected_ammo_id: 'old-ammo-id',
+            dano_extra: [{ dano: '1d6', tipo: 'Sangue' }],
+            melhorias: ['Certeira'],
+          },
+          {
+            nome: 'Soco',
+            dano: '1d4',
+            source_item_id: 'dangling-foreign-id',
+            selected_ammo_id: '',
+          },
+        ],
+        habilidades: [
+          { nome: 'Sangue de Ferro', fonte: 'oficial', categoria: 'Paranormal', afinidade: true },
+        ],
+        rituais: [
+          { nome: 'Decadência', elemento: 'Morte', circulo: 1, dados_base: '2d8+2' },
+        ],
+      };
+
+      const created = await adapter.importAgenteBundle(bundle);
+      assert(created && created.portrait_url === VALID_PNG, 'portrait_url não preservado');
+
+      const insertOrder = mock.log.filter((c) => c.op === 'insert').map((c) => c.table);
+      assert(insertOrder.indexOf('agente_itens') < insertOrder.indexOf('agente_ataques'), `Ordem inválida: ${insertOrder.join(' -> ')}`);
+
+      const newWeapon = mock.store.agente_itens.find((i) => i.nome === 'Pistola');
+      const newAmmo = mock.store.agente_itens.find((i) => i.nome === 'Balas Curtas');
+      const pistolAtk = mock.store.agente_ataques.find((a) => a.nome === 'Tiro de Pistola');
+      const punchAtk = mock.store.agente_ataques.find((a) => a.nome === 'Soco');
+
+      assert(newWeapon.imagem_url === 'https://example.com/pistola.png', 'imagem_url do item perdida');
+      assert(pistolAtk.source_item_id === newWeapon.id, 'source_item_id não remapeado para novo UUID');
+      assert(pistolAtk.selected_ammo_id === newAmmo.id, 'selected_ammo_id não remapeado para novo UUID');
+      assert(punchAtk.source_item_id === null && punchAtk.selected_ammo_id === null, 'Referências órfãs/vazias deveriam virar null');
+      assert(mock.store.agente_habilidades[0].afinidade === true, 'afinidade perdida na importação');
+      assert(mock.store.agente_rituais.length === 1, 'ritual não importado');
+    });
+
+    // 7. Falha em cada estágio da importação aciona rollback compensatório (cascade limpa tudo)
+    await runTest(7, 'Falha em qualquer subtabela executa rollback compensatório e remove agente/filhos', async () => {
+      for (const failTable of ['agente_itens', 'agente_ataques', 'agente_habilidades', 'agente_rituais']) {
+        const mock = createFullMockClient({
+          failRules: [{ op: 'insert', table: failTable, error: { code: '42501', message: 'denied' } }],
+        });
+        const adapter = createSupabaseAdapter(mock);
+
+        let caught = null;
+        try {
+          await adapter.importAgenteBundle({
+            agente: { nome: 'Rollback Test', classe: 'Ocultista' },
+            itens: [{ id: 'i1', nome: 'Item', tipo: 'arma' }],
+            ataques: [{ nome: 'Atk', dano: '1d6', source_item_id: 'i1' }],
+            habilidades: [{ nome: 'Hab' }],
+            rituais: [{ nome: 'Rit', elemento: 'Morte', circulo: 1 }],
+          });
+        } catch (err) {
+          caught = err;
+        }
+
+        assert(caught instanceof SupabaseAdapterError && caught.code === 'SUPABASE_FORBIDDEN', `Erro original não propagado em ${failTable}`);
+        assert(caught.details.rollbackAttempted === true && caught.details.rollbackSucceeded === true, `Rollback não confirmado em ${failTable}`);
+        assert(mock.store.agentes.length === 0, `Agente órfão permaneceu após falha em ${failTable}`);
+        assert(mock.store.agente_itens.length === 0 && mock.store.agente_ataques.length === 0, `Subtabelas órfãs após falha em ${failTable}`);
+      }
+    });
+
+    // 8. Falha do próprio rollback propaga o erro original e registra rollbackSucceeded: false
+    await runTest(8, 'Falha no rollback compensatório propaga erro original e marca rollbackSucceeded: false', async () => {
+      const mock = createFullMockClient({
+        failRules: [
+          { op: 'insert', table: 'agente_rituais', error: { code: '23514', message: 'check violation' } },
+          { op: 'delete', table: 'agentes', error: new TypeError('Failed to fetch') },
+        ],
+      });
+      const adapter = createSupabaseAdapter(mock);
+
+      let caught = null;
+      try {
+        await adapter.importAgenteBundle({
+          agente: { nome: 'Rollback Fail', classe: 'Mundano' },
+          rituais: [{ nome: 'Rit', elemento: 'Sangue', circulo: 1 }],
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      assert(caught instanceof SupabaseAdapterError && caught.code === 'SUPABASE_VALIDATION', 'Erro original deveria ser preservado');
+      assert(caught.details.rollbackAttempted === true && caught.details.rollbackSucceeded === false, 'Falha do rollback não sinalizada');
+      assert(typeof caught.details.orphanedAgenteId === 'string', 'orphanedAgenteId não registrado');
+    });
+
+    // 9. duplicateAgente utiliza o mesmo pipeline seguro e remapeia UUIDs
+    await runTest(9, 'duplicateAgente() usa export + import seguro, renomeia "(Cópia)" e remapeia referências', async () => {
+      const mock = createFullMockClient();
+      const adapter = createSupabaseAdapter(mock);
+
+      const orig = await adapter.createAgente({ nome: 'Dante', classe: 'Ocultista', nex: 40 });
+      const weapon = await adapter.createSubItem('agente_itens', orig.id, { nome: 'Adaga', tipo: 'arma', equipado: true });
+      await adapter.createSubItem('agente_ataques', orig.id, { nome: 'Golpe', dano: '1d4', source_item_id: weapon.id });
+
+      const copy = await adapter.duplicateAgente(orig.id);
+      assert(copy && copy.id !== orig.id && copy.nome === 'Dante (Cópia)', 'Cópia não criada corretamente');
+
+      const copyItems = await adapter.listSubItems('agente_itens', copy.id);
+      const copyAtks = await adapter.listSubItems('agente_ataques', copy.id);
+      assert(copyItems.length === 1 && copyItems[0].id !== weapon.id, 'Item não duplicado com novo UUID');
+      assert(copyAtks.length === 1 && copyAtks[0].source_item_id === copyItems[0].id, 'Ataque duplicado não remapeado para o item da cópia');
+    });
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

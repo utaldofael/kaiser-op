@@ -10,9 +10,136 @@
  * 4. Trocar o adapter ativo em `js/services/repository.js`.
  */
 
-import { sanitizeImageUrl } from '../utils/sanitize.js';
+import { sanitizeImageUrl, validateAndNormalizeBundle } from '../utils/sanitize.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Erro padronizado do adaptador Supabase.
+ * Mantém mensagem segura para interface (sem SQL, tabelas ou segredos) e
+ * preserva detalhes técnicos em `details` para diagnóstico em desenvolvimento.
+ */
+export class SupabaseAdapterError extends Error {
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = 'SupabaseAdapterError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/**
+ * Converte erros brutos do cliente Supabase / PostgREST / rede em códigos internos estáveis.
+ * Nunca transforma erros desconhecidos em sucesso e não expõe SQL/detalhes internos na mensagem.
+ */
+export function normalizeSupabaseError(err, context = {}) {
+  if (err instanceof SupabaseAdapterError) {
+    return err;
+  }
+
+  const rawCode = String(err?.code || '').trim();
+  const status = Number(err?.status ?? err?.statusCode ?? 0) || 0;
+  const rawMessage = String(err?.message || '');
+  const lowerMsg = rawMessage.toLowerCase();
+
+  const details = {
+    operation: context.operation || 'unknown',
+    status: status || null,
+    pgCode: rawCode || null,
+    cause: err || null,
+  };
+
+  // Falha de rede / offline / DNS / timeout
+  if (
+    err?.name === 'AbortError' ||
+    (err instanceof TypeError && /fetch|network|load failed/i.test(rawMessage)) ||
+    lowerMsg.includes('failed to fetch') ||
+    lowerMsg.includes('networkerror') ||
+    lowerMsg.includes('network request failed')
+  ) {
+    return new SupabaseAdapterError(
+      'SUPABASE_NETWORK',
+      'Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.',
+      details
+    );
+  }
+
+  // Autenticação / sessão expirada
+  if (
+    status === 401 ||
+    rawCode === 'PGRST301' ||
+    rawCode === 'PGRST302' ||
+    lowerMsg.includes('jwt') ||
+    lowerMsg.includes('not authenticated') ||
+    lowerMsg.includes('session_not_found')
+  ) {
+    return new SupabaseAdapterError(
+      'SUPABASE_AUTH',
+      'Sua sessão expirou ou não está autenticada. Faça login novamente.',
+      details
+    );
+  }
+
+  // Autorização / RLS
+  if (
+    status === 403 ||
+    rawCode === '42501' ||
+    lowerMsg.includes('row-level security') ||
+    lowerMsg.includes('permission denied')
+  ) {
+    return new SupabaseAdapterError(
+      'SUPABASE_FORBIDDEN',
+      'Você não tem permissão para realizar esta operação.',
+      details
+    );
+  }
+
+  // Conflito / duplicidade
+  if (
+    status === 409 ||
+    rawCode === '23505' ||
+    lowerMsg.includes('duplicate key') ||
+    lowerMsg.includes('conflict')
+  ) {
+    return new SupabaseAdapterError(
+      'SUPABASE_CONFLICT',
+      'Conflito ao salvar: o registro já existe ou foi alterado recentemente.',
+      details
+    );
+  }
+
+  // Validação / constraints / tipos inválidos
+  if (
+    status === 400 ||
+    status === 422 ||
+    rawCode.startsWith('22') ||
+    rawCode === '23502' ||
+    rawCode === '23503' ||
+    rawCode === '23514' ||
+    rawCode === 'PGRST204'
+  ) {
+    return new SupabaseAdapterError(
+      'SUPABASE_VALIDATION',
+      'Os dados informados são inválidos ou incompatíveis com o formato esperado.',
+      details
+    );
+  }
+
+  // Registro não encontrado
+  if (status === 404 || rawCode === 'PGRST116') {
+    return new SupabaseAdapterError(
+      'SUPABASE_NOT_FOUND',
+      'Registro não encontrado.',
+      details
+    );
+  }
+
+  return new SupabaseAdapterError(
+    'SUPABASE_UNKNOWN',
+    'Não foi possível concluir a operação no servidor. Tente novamente.',
+    details
+  );
+}
 
 /**
  * Whitelist explícita de colunas graváveis por tabela, espelhando exatamente `sql/schema.sql`.
@@ -187,59 +314,90 @@ function assertAllowedSubtable(table) {
   }
 }
 
+function executeMaybeSingle(builder) {
+  if (builder && typeof builder.maybeSingle === 'function') {
+    return builder.maybeSingle();
+  }
+  return builder.single();
+}
+
 export function createSupabaseAdapter(supabaseClient) {
   if (!supabaseClient) {
     throw new Error('[supabaseAdapter] Cliente Supabase não inicializado.');
+  }
+
+  async function runQuery(operation, fn) {
+    try {
+      const result = await fn();
+      if (result?.error) {
+        throw normalizeSupabaseError(result.error, { operation });
+      }
+      return result;
+    } catch (err) {
+      throw normalizeSupabaseError(err, { operation });
+    }
+  }
+
+  async function getSubItemById(table, id) {
+    const { data } = await runQuery(`getSubItem:${table}`, () =>
+      executeMaybeSingle(supabaseClient.from(table).select('*').eq('id', id))
+    );
+    return data || null;
   }
 
   return {
     mode: 'supabase',
 
     async listAgentes() {
-      const { data, error } = await supabaseClient
-        .from('agentes')
-        .select('*')
-        .order('updated_at', { ascending: false });
-      if (error) throw error;
+      const { data } = await runQuery('listAgentes', () =>
+        supabaseClient
+          .from('agentes')
+          .select('*')
+          .order('updated_at', { ascending: false })
+      );
       return data || [];
     },
 
     async getAgente(id) {
-      const { data, error } = await supabaseClient
-        .from('agentes')
-        .select('*')
-        .eq('id', id)
-        .single();
-      if (error) throw error;
-      return data;
+      const { data } = await runQuery('getAgente', () =>
+        executeMaybeSingle(supabaseClient.from('agentes').select('*').eq('id', id))
+      );
+      return data || null;
     },
 
     async createAgente(payload) {
       const safePayload = prepareTablePayload('agentes', payload);
-      const { data, error } = await supabaseClient
-        .from('agentes')
-        .insert(safePayload)
-        .select()
-        .single();
-      if (error) throw error;
+      const { data } = await runQuery('createAgente', () =>
+        supabaseClient
+          .from('agentes')
+          .insert(safePayload)
+          .select()
+          .single()
+      );
       return data;
     },
 
     async updateAgente(id, patch) {
       const safePatch = prepareTablePayload('agentes', patch);
-      const { data, error } = await supabaseClient
-        .from('agentes')
-        .update(safePatch)
-        .eq('id', id)
-        .select()
-        .single();
-      if (error) throw error;
-      return data;
+      if (Object.keys(safePatch).length === 0) {
+        return this.getAgente(id);
+      }
+      const { data } = await runQuery('updateAgente', () =>
+        executeMaybeSingle(
+          supabaseClient
+            .from('agentes')
+            .update(safePatch)
+            .eq('id', id)
+            .select()
+        )
+      );
+      return data || null;
     },
 
     async deleteAgente(id) {
-      const { error } = await supabaseClient.from('agentes').delete().eq('id', id);
-      if (error) throw error;
+      await runQuery('deleteAgente', () =>
+        supabaseClient.from('agentes').delete().eq('id', id)
+      );
       return true;
     },
 
@@ -251,8 +409,9 @@ export function createSupabaseAdapter(supabaseClient) {
     },
 
     async exportAgenteBundle(id) {
-      const [agente, ataques, habilidades, rituais, itens] = await Promise.all([
-        this.getAgente(id),
+      const agente = await this.getAgente(id);
+      if (!agente) return null;
+      const [ataques, habilidades, rituais, itens] = await Promise.all([
         this.listSubItems('agente_ataques', id),
         this.listSubItems('agente_habilidades', id),
         this.listSubItems('agente_rituais', id),
@@ -269,39 +428,123 @@ export function createSupabaseAdapter(supabaseClient) {
       };
     },
 
+    /**
+     * Importa um bundle validado na ordem segura de integridade referencial:
+     * 1. Valida/normaliza tudo via `validateAndNormalizeBundle()` antes de gravar.
+     * 2. Cria o agente.
+     * 3. Insere `agente_itens` e constrói o mapa `oldItemId -> newItemId`.
+     * 4. Remapeia `source_item_id` e `selected_ammo_id` nos ataques (ou `null` se órfão).
+     * 5. Insere `agente_ataques`, `agente_habilidades` e `agente_rituais`.
+     * 6. Em caso de erro após criar o agente, executa rollback compensatório via
+     *    `deleteAgente(created.id)` (que remove subtabelas por ON DELETE CASCADE)
+     *    e propaga o erro original, registrando falha de compensação caso ocorra.
+     */
     async importAgenteBundle(bundle) {
-      const agenteData = prepareTablePayload('agentes', bundle.agente);
-      const created = await this.createAgente(agenteData);
+      const normalized = validateAndNormalizeBundle(bundle);
+      const created = await this.createAgente(normalized.agente);
 
-      const copyRows = async (table, rows = []) => {
-        if (!rows.length) return;
-        assertAllowedSubtable(table);
-        const sanitized = rows.map((row) => ({
-          ...prepareTablePayload(table, row),
-          agente_id: created.id,
-        }));
-        const { error } = await supabaseClient.from(table).insert(sanitized);
-        if (error) throw error;
-      };
+      try {
+        const itemIdMap = new Map();
+        const rawItens = Array.isArray(bundle?.itens) ? bundle.itens : [];
 
-      await Promise.all([
-        copyRows('agente_ataques', bundle.ataques),
-        copyRows('agente_habilidades', bundle.habilidades),
-        copyRows('agente_rituais', bundle.rituais),
-        copyRows('agente_itens', bundle.itens),
-      ]);
+        if (normalized.itens.length > 0) {
+          const itemRows = normalized.itens.map((row) => ({
+            ...prepareTablePayload('agente_itens', row),
+            agente_id: created.id,
+          }));
+          const { data: insertedItems } = await runQuery('import:agente_itens', () =>
+            supabaseClient.from('agente_itens').insert(itemRows).select()
+          );
+          const createdItems = Array.isArray(insertedItems) ? insertedItems : [];
+          createdItems.forEach((inserted, idx) => {
+            const rawOldId = typeof rawItens[idx]?.id === 'string' ? rawItens[idx].id.trim() : '';
+            if (rawOldId && inserted?.id) {
+              itemIdMap.set(rawOldId, inserted.id);
+            }
+          });
+        }
 
-      return created;
+        if (normalized.ataques.length > 0) {
+          const attackRows = normalized.ataques.map((row) => {
+            const remappedSource =
+              row.source_item_id && itemIdMap.has(row.source_item_id)
+                ? itemIdMap.get(row.source_item_id)
+                : null;
+            const remappedAmmo =
+              row.selected_ammo_id && itemIdMap.has(row.selected_ammo_id)
+                ? itemIdMap.get(row.selected_ammo_id)
+                : null;
+            return {
+              ...prepareTablePayload('agente_ataques', {
+                ...row,
+                source_item_id: remappedSource,
+                selected_ammo_id: remappedAmmo,
+              }),
+              agente_id: created.id,
+            };
+          });
+          await runQuery('import:agente_ataques', () =>
+            supabaseClient.from('agente_ataques').insert(attackRows)
+          );
+        }
+
+        if (normalized.habilidades.length > 0) {
+          const habRows = normalized.habilidades.map((row) => ({
+            ...prepareTablePayload('agente_habilidades', row),
+            agente_id: created.id,
+          }));
+          await runQuery('import:agente_habilidades', () =>
+            supabaseClient.from('agente_habilidades').insert(habRows)
+          );
+        }
+
+        if (normalized.rituais.length > 0) {
+          const ritRows = normalized.rituais.map((row) => ({
+            ...prepareTablePayload('agente_rituais', row),
+            agente_id: created.id,
+          }));
+          await runQuery('import:agente_rituais', () =>
+            supabaseClient.from('agente_rituais').insert(ritRows)
+          );
+        }
+
+        return created;
+      } catch (importErr) {
+        const normalizedErr = normalizeSupabaseError(importErr, { operation: 'importAgenteBundle' });
+        try {
+          await this.deleteAgente(created.id);
+          normalizedErr.details = {
+            ...normalizedErr.details,
+            rollbackAttempted: true,
+            rollbackSucceeded: true,
+          };
+        } catch (rollbackErr) {
+          console.error('[supabaseAdapter] Falha no rollback compensatório da importação:', rollbackErr);
+          normalizedErr.details = {
+            ...normalizedErr.details,
+            rollbackAttempted: true,
+            rollbackSucceeded: false,
+            rollbackError: rollbackErr,
+            orphanedAgenteId: created.id,
+          };
+        }
+        throw normalizedErr;
+      }
     },
 
     async listSubItems(table, agenteId) {
       assertAllowedSubtable(table);
-      const { data, error } = await supabaseClient
-        .from(table)
-        .select('*')
-        .eq('agente_id', agenteId)
-        .order('created_at', { ascending: true });
-      if (error) throw error;
+      const { data } = await runQuery(`listSubItems:${table}`, () => {
+        let query = supabaseClient
+          .from(table)
+          .select('*')
+          .eq('agente_id', agenteId)
+          .order('created_at', { ascending: true });
+        if (query && typeof query.order === 'function') {
+          query = query.order('id', { ascending: true });
+        }
+        return query;
+      });
       return data || [];
     },
 
@@ -311,61 +554,68 @@ export function createSupabaseAdapter(supabaseClient) {
         ...prepareTablePayload(table, payload),
         agente_id: agenteId,
       };
-      const { data, error } = await supabaseClient
-        .from(table)
-        .insert(safePayload)
-        .select()
-        .single();
-      if (error) throw error;
+      const { data } = await runQuery(`createSubItem:${table}`, () =>
+        supabaseClient
+          .from(table)
+          .insert(safePayload)
+          .select()
+          .single()
+      );
       return data;
     },
 
     async updateSubItem(table, id, patch) {
       assertAllowedSubtable(table);
       const safePatch = prepareTablePayload(table, patch);
-      const { data, error } = await supabaseClient
-        .from(table)
-        .update(safePatch)
-        .eq('id', id)
-        .select()
-        .single();
-      if (error) throw error;
-      return data;
+      if (Object.keys(safePatch).length === 0) {
+        return getSubItemById(table, id);
+      }
+      const { data } = await runQuery(`updateSubItem:${table}`, () =>
+        executeMaybeSingle(
+          supabaseClient
+            .from(table)
+            .update(safePatch)
+            .eq('id', id)
+            .select()
+        )
+      );
+      return data || null;
     },
 
     async deleteSubItem(table, id) {
       assertAllowedSubtable(table);
-      const { error } = await supabaseClient.from(table).delete().eq('id', id);
-      if (error) throw error;
+      await runQuery(`deleteSubItem:${table}`, () =>
+        supabaseClient.from(table).delete().eq('id', id)
+      );
       return true;
     },
 
     async listCustomItens() {
-      const { data, error } = await supabaseClient
-        .from('usuario_itens_custom')
-        .select('*')
-        .order('created_at', { ascending: false });
-      if (error) throw error;
+      const { data } = await runQuery('listCustomItens', () =>
+        supabaseClient
+          .from('usuario_itens_custom')
+          .select('*')
+          .order('created_at', { ascending: false })
+      );
       return data || [];
     },
 
     async createCustomItem(payload) {
       const safePayload = prepareTablePayload('usuario_itens_custom', payload);
-      const { data, error } = await supabaseClient
-        .from('usuario_itens_custom')
-        .insert(safePayload)
-        .select()
-        .single();
-      if (error) throw error;
+      const { data } = await runQuery('createCustomItem', () =>
+        supabaseClient
+          .from('usuario_itens_custom')
+          .insert(safePayload)
+          .select()
+          .single()
+      );
       return data;
     },
 
     async deleteCustomItem(id) {
-      const { error } = await supabaseClient
-        .from('usuario_itens_custom')
-        .delete()
-        .eq('id', id);
-      if (error) throw error;
+      await runQuery('deleteCustomItem', () =>
+        supabaseClient.from('usuario_itens_custom').delete().eq('id', id)
+      );
       return true;
     },
   };
