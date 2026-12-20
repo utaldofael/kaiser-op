@@ -41,8 +41,10 @@ export function normalizeAuthError(err) {
 
   if (
     err?.name === 'AbortError' ||
+    err?.name === 'FunctionsFetchError' ||
     (err instanceof TypeError && /fetch|network|load failed/i.test(rawMsg)) ||
     lower.includes('failed to fetch') ||
+    lower.includes('failed to send a request to the edge function') ||
     lower.includes('networkerror') ||
     lower.includes('network request failed')
   ) {
