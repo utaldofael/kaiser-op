@@ -62,7 +62,9 @@ let currentMobileSection = 'informacoes';
 let mobileFabOpen = false;
 let isEditingAttrs = false;
 let activeTabController = null;
-let sheetRenderSeq = 0;
+let sheetRequestSeq = 0;
+let sheetMountedSeq = 0;
+let activeFlushCount = 0;
 
 // Contadores clicáveis de 3 rodadas para estados críticos (Morrendo / Enlouquecendo)
 const dyingTurnsByAgent = new Map();
@@ -136,7 +138,12 @@ function renderCriticalStatusHtml(agentId, key, safeAtual, safeMax) {
 
 export async function flushActiveTab() {
   if (!activeTabController?.flush) return true;
-  return Boolean(await activeTabController.flush());
+  activeFlushCount += 1;
+  try {
+    return Boolean(await activeTabController.flush());
+  } finally {
+    activeFlushCount = Math.max(0, activeFlushCount - 1);
+  }
 }
 
 export function destroyActiveTab() {
@@ -154,12 +161,21 @@ export async function beforeLeaveSheet({ isStale = () => false } = {}) {
 }
 
 export async function renderSheet(root, agenteId, { isStale = () => false } = {}) {
-  const mySeq = ++sheetRenderSeq;
-  const stale = () => mySeq !== sheetRenderSeq || isStale();
+  const myRequestSeq = ++sheetRequestSeq;
+  const isRequestStale = () => myRequestSeq !== sheetRequestSeq || isStale();
 
+  // Persiste alterações pendentes da ficha anterior ANTES de invalidar seu sheetMountedSeq
   const ok = await flushActiveTab();
-  if (!ok || stale()) return false;
+  if (!ok || isRequestStale()) return false;
   destroyActiveTab();
+
+  const myMountedSeq = ++sheetMountedSeq;
+  const mountedHash = typeof window !== 'undefined' ? window.location.hash : '';
+  const isNavigatedAway = () =>
+    Boolean(isStale()) && (!mountedHash || window.location.hash !== mountedHash);
+  const stale = () => myMountedSeq !== sheetMountedSeq || myRequestSeq !== sheetRequestSeq || isNavigatedAway();
+  const isPersistStale = () =>
+    myMountedSeq !== sheetMountedSeq || (isNavigatedAway() && activeFlushCount === 0);
 
   // Isolamento de estado visual entre agentes: sempre inicia no estado padrão ao montar uma ficha
   currentActiveTab = 'combate';
@@ -220,7 +236,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
 
   const saveAgentPatchDetailed = (patchOrBuilder, rerender = true) => {
     const executeSave = async () => {
-      if (stale()) {
+      if (isPersistStale()) {
         return { ok: false, conflict: false, stale: true };
       }
       try {
@@ -237,7 +253,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
             : undefined;
         const options = expectedVersion !== undefined ? { expectedVersion } : {};
         const updated = await repository.updateAgente(agenteId, patch, options);
-        if (stale()) {
+        if (isPersistStale()) {
           return { ok: false, conflict: false, stale: true };
         }
         if (!updated) {
@@ -248,13 +264,15 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
           return { ok: false, conflict: false, notFound: true };
         }
         agente = updated;
-        setActiveRollAgent(agente);
-        if (rerender) {
-          draw();
+        if (!stale()) {
+          setActiveRollAgent(agente);
+          if (rerender) {
+            draw();
+          }
         }
         return { ok: true, conflict: false };
       } catch (err) {
-        if (stale()) {
+        if (isPersistStale()) {
           return { ok: false, conflict: false, stale: true };
         }
         const isConflict = err?.code === 'SUPABASE_CONFLICT';
@@ -264,7 +282,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
             : err.message || 'Não foi possível salvar a alteração.',
           isConflict ? 'Conflito de Versão' : 'Erro ao Salvar'
         );
-        if (rerender && !isConflict) {
+        if (rerender && !isConflict && !stale()) {
           draw();
         }
         return { ok: false, conflict: isConflict };

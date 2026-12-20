@@ -79,7 +79,7 @@
               const entry = { op: 'select', table, filters };
               log.push(entry);
               const exec = async () => {
-                let rows = [...(store[table] || [])];
+                let rows = (store[table] || []).map((r) => structuredClone(r));
                 for (const f of filters) rows = rows.filter((r) => r[f.col] === f.val);
                 return { data: rows, error: null };
               };

@@ -368,12 +368,12 @@
         saveAgentPatch: async () => true,
         refresh: async () => {},
       });
-      sandbox.querySelector('#btn-item-catalog').click();
-      await wait(30);
+      sandbox.querySelector('#btn-inv-catalog').click();
+      for (let i = 0; i < 30 && !document.querySelector('[data-seg="meus"]'); i++) await wait(20);
       document.querySelector('[data-seg="meus"]').click();
-      await wait(20);
+      await wait(30);
       document.querySelector('#btn-create-custom-item').click();
-      await wait(20);
+      await wait(30);
 
       const form = document.querySelector('#item-form');
       form.querySelector('input[name="nome"]').value = 'Lanterna Custom';
@@ -406,10 +406,12 @@
         saveAgentPatch: async () => true,
         refresh: async () => {},
       });
-      sandbox.querySelector('#btn-item-catalog').click();
-      await wait(40);
+      sandbox.querySelector('#btn-inv-catalog').click();
+      for (let i = 0; i < 30 && !document.querySelector('[data-seg="meus"]'); i++) await wait(20);
       document.querySelector('[data-seg="meus"]').click();
-      await wait(30);
+      for (let i = 0; i < 20 && !document.querySelector('[data-cat-tab="geral"]'); i++) await wait(20);
+      document.querySelector('[data-cat-tab="geral"]').click();
+      for (let i = 0; i < 20 && !document.querySelector('[data-add-idx="0"]'); i++) await wait(20);
       document.querySelector('[data-add-idx="0"]').click();
       await wait(40);
 

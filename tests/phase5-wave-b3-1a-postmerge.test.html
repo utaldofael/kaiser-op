@@ -78,7 +78,7 @@
             select() {
               const filters = [];
               const exec = async () => {
-                let rows = [...(store[table] || [])];
+                let rows = (store[table] || []).map((r) => structuredClone(r));
                 for (const f of filters) rows = rows.filter((r) => r[f.col] === f.val);
                 return { data: rows, error: null };
               };
@@ -198,6 +198,7 @@
       const mock = createVersionedMockSupabase({ updateDelayMs: 30 });
       setRepositoryAdapter(createSupabaseAdapter(mock));
       const ag = await createBaseAgent({ classe: 'Combatente', nex: 5, pe_atual: 5 });
+      await repository.createHabilidade(ag.id, { nome: 'Ataque Especial', fonte: 'oficial', categoria: 'Combatente', descricao: 'Ataque Especial' });
 
       await renderSheet(sandbox, ag.id);
       sandbox.querySelector('[data-ae-mode="ataque"]').click();
@@ -316,6 +317,7 @@
       const mock = createVersionedMockSupabase({ updateDelayMs: 20 });
       setRepositoryAdapter(createSupabaseAdapter(mock));
       const ag = await createBaseAgent({ classe: 'Combatente', nex: 5, pe_atual: 6 });
+      await repository.createHabilidade(ag.id, { nome: 'Ataque Especial', fonte: 'oficial', categoria: 'Combatente', descricao: 'Ataque Especial' });
 
       await renderSheet(sandbox, ag.id);
       sandbox.querySelector('[data-ae-mode="ataque"]').click();
@@ -334,6 +336,7 @@
       const mock = createVersionedMockSupabase({ updateDelayMs: 20 });
       setRepositoryAdapter(createSupabaseAdapter(mock));
       const ag = await createBaseAgent({ classe: 'Combatente', nex: 5, pe_atual: 6 });
+      await repository.createHabilidade(ag.id, { nome: 'Ataque Especial', fonte: 'oficial', categoria: 'Combatente', descricao: 'Ataque Especial' });
 
       await renderSheet(sandbox, ag.id);
       sandbox.querySelector('[data-ae-mode="ataque"]').click();
@@ -470,6 +473,39 @@
       assert(mock.store.agentes[0].san_max_extra === -1, `Esperado san_max_extra=-1, obtido ${mock.store.agentes[0].san_max_extra}`);
 
       closeDiceOverlay();
+    });
+
+    // 11. Regressão B3.6: troca de agente com Descrição pendente salva A; sob conflito bloqueia troca e preserva rascunho
+    await runTest(11, 'Regressão B3.6: flush na troca de agente persiste edição de A e bloqueia troca sob conflito preservando rascunho', async () => {
+      const mock = createVersionedMockSupabase({ updateDelayMs: 20 });
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const agA = await createBaseAgent({ nome: 'Agente A', descricao: { anotacoes: 'Original A', aparencia: '', personalidade: '', historico: '', objetivo: '' } });
+      const agB = await createBaseAgent({ nome: 'Agente B', descricao: { anotacoes: 'Original B', aparencia: '', personalidade: '', historico: '', objetivo: '' } });
+
+      // 1) Fluxo normal: edita Descrição de A e troca para B -> edição de A deve ser persistida antes de montar B
+      await renderSheet(sandbox, agA.id);
+      sandbox.querySelector('[data-tab-id="descricao"]').click();
+      await wait(15);
+      const areaA = sandbox.querySelector('textarea[data-desc-key="anotacoes"]');
+      areaA.value = 'Salvo na troca para B';
+      areaA.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const switchedOk = await renderSheet(sandbox, agB.id);
+      assert(switchedOk !== false, 'Troca para Agente B deveria concluir após flush válido');
+      assert(mock.store.agentes.find((a) => a.id === agA.id).descricao.anotacoes === 'Salvo na troca para B', 'Edição de A foi perdida na troca para B');
+
+      // 2) Fluxo de conflito: edita Descrição de B, simula conflito externo e tenta voltar para A -> troca bloqueada e rascunho preservado
+      sandbox.querySelector('[data-tab-id="descricao"]').click();
+      await wait(15);
+      mock.store.agentes.find((a) => a.id === agB.id).version = 99;
+      const areaB = sandbox.querySelector('textarea[data-desc-key="anotacoes"]');
+      areaB.value = 'Rascunho B em conflito';
+      areaB.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const switchedConflict = await renderSheet(sandbox, agA.id);
+      assert(switchedConflict === false, 'Troca deveria ser bloqueada quando flush de B sofre conflito');
+      assert(sandbox.querySelector('textarea[data-desc-key="anotacoes"]')?.value === 'Rascunho B em conflito', 'Rascunho de B foi perdido após conflito no flush');
+      assert(toastRoot.textContent.includes('Conflito de Versão'), 'Toast de Conflito de Versão não exibido');
     });
 
     if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
