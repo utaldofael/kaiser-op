@@ -64,6 +64,76 @@ let isEditingAttrs = false;
 let activeTabController = null;
 let sheetRenderSeq = 0;
 
+// Contadores clicáveis de 3 rodadas para estados críticos (Morrendo / Enlouquecendo)
+const dyingTurnsByAgent = new Map();
+const insaneTurnsByAgent = new Map();
+
+function getCriticalTurns(agentId, key) {
+  const map = key === 'pv' ? dyingTurnsByAgent : insaneTurnsByAgent;
+  return Math.max(0, Math.min(3, Number(map.get(agentId)) || 0));
+}
+
+function setCriticalTurns(agentId, key, val) {
+  const map = key === 'pv' ? dyingTurnsByAgent : insaneTurnsByAgent;
+  map.set(agentId, Math.max(0, Math.min(3, Number(val) || 0)));
+}
+
+function renderCriticalStatusHtml(agentId, key, safeAtual, safeMax) {
+  if (key !== 'pv' && key !== 'san') return '';
+  if (safeAtual > 0) {
+    setCriticalTurns(agentId, key, 0);
+  }
+  const half = Math.floor(safeMax / 2);
+
+  if (key === 'pv') {
+    if (safeAtual === 0) {
+      const turns = getCriticalTurns(agentId, 'pv');
+      const dots = [1, 2, 3].map((i) => (i <= turns ? '●' : '○')).join(' ');
+      return `
+        <span class="res-status-wrap">
+          <span class="res-status-badge is-morrendo">MORRENDO</span>
+          <button
+            type="button"
+            class="res-turns-btn is-morrendo"
+            data-critical-turns="pv"
+            title="Turnos Morrendo (clique para marcar 0/3 a 3/3)"
+            aria-label="Turnos Morrendo: ${turns} de 3"
+          >${dots} <small>${turns}/3</small></button>
+        </span>
+      `;
+    }
+    if (safeAtual <= half) {
+      return `<span class="res-status-badge is-machucado" title="PV atual <= 50% do máximo">MACHUCADO</span>`;
+    }
+    return '';
+  }
+
+  if (key === 'san') {
+    if (safeAtual === 0) {
+      const turns = getCriticalTurns(agentId, 'san');
+      const dots = [1, 2, 3].map((i) => (i <= turns ? '●' : '○')).join(' ');
+      return `
+        <span class="res-status-wrap">
+          <span class="res-status-badge is-enlouquecendo">ENLOUQUECENDO</span>
+          <button
+            type="button"
+            class="res-turns-btn is-enlouquecendo"
+            data-critical-turns="san"
+            title="Turnos Enlouquecendo (clique para marcar 0/3 a 3/3)"
+            aria-label="Turnos Enlouquecendo: ${turns} de 3"
+          >${dots} <small>${turns}/3</small></button>
+        </span>
+      `;
+    }
+    if (safeAtual <= half) {
+      return `<span class="res-status-badge is-perturbado" title="SAN atual <= 50% do máximo">PERTURBADO</span>`;
+    }
+    return '';
+  }
+
+  return '';
+}
+
 export async function flushActiveTab() {
   if (!activeTabController?.flush) return true;
   return Boolean(await activeTabController.flush());
@@ -219,21 +289,42 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
   const updateResourceBarDom = (key) => {
     const max = calcRecursosMax(agente, habilidades, itens);
     const field = `${key}_atual`;
-    const safeMax = toSafeNumber(max[`${key}Max`], 1, { min: 1, integer: true });
+    const extraField = `${key}_max_extra`;
+    const minMax = key === 'san' ? 0 : 1;
+    const safeMax = toSafeNumber(max[`${key}Max`], minMax, { min: minMax, integer: true });
     const safeAtual = toSafeNumber(agente[field], safeMax, { min: 0, integer: true });
-    const pct = Math.max(0, Math.min(100, Math.round((safeAtual / safeMax) * 100)));
+    const extra = Number(agente[extraField]) || 0;
+    const autoMax = Number(max[`${key}AutoMax`]) || 0;
+    const pct = safeMax > 0 ? Math.max(0, Math.min(100, Math.round((safeAtual / safeMax) * 100))) : 0;
 
     const bar = root.querySelector(`.resource-bar.${key}`);
     if (!bar) return;
     const fill = bar.querySelector('.resource-fill');
     if (fill) fill.style.width = `${pct}%`;
 
-    const pctEl = bar.closest('.resource-block')?.querySelector('.resource-header span:last-child');
+    const pctEl = bar.closest('.resource-block')?.querySelector('[data-res-pct]');
     if (pctEl) pctEl.textContent = `${pct}%`;
+
+    const statusSlot = bar.closest('.resource-block')?.querySelector('[data-res-status]');
+    if (statusSlot) {
+      statusSlot.innerHTML = renderCriticalStatusHtml(agente.id, key, safeAtual, safeMax);
+    }
 
     const input = bar.querySelector(`[data-res-input="${key}"]`);
     if (input && input.value !== String(safeAtual)) {
       input.value = String(safeAtual);
+    }
+
+    const maxInput = bar.querySelector(`[data-res-max-input="${key}"]`);
+    if (maxInput) {
+      if (maxInput.value !== String(safeMax)) {
+        maxInput.value = String(safeMax);
+      }
+      maxInput.classList.toggle('is-adjusted', extra !== 0);
+      const label = key === 'pv' ? 'Vida' : key === 'san' ? 'Sanidade' : 'Esforço';
+      maxInput.title = extra !== 0
+        ? `${label} máxima permanente (base automática: ${autoMax} · ajuste manual: ${extra > 0 ? '+' : ''}${extra})`
+        : `${label} máxima permanente (clique para editar · base automática: ${autoMax})`;
     }
   };
 
@@ -384,6 +475,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
       combate: latest.combate,
       getLatestState,
       saveAgentPatch,
+      updateResourceBarDom,
       refresh,
     });
   };
@@ -555,7 +647,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
                 <span class="stat-box-label">PE/Turno</span>
                 <span class="stat-box-value" style="color:var(--color-accent-text)">${peTurno}${passivos.peTurnoRituaisExtra ? ` (+${passivos.peTurnoRituaisExtra})` : ''}</span>
               </div>
-              <div class="stat-box" title="${combate.carga.sobrecarregado ? 'Sobrecarga ativa (-3m)' : 'Deslocamento base editável em metros'}">
+              <div class="stat-box" title="${combate.carga.excedeuLimite ? 'Impossível carregar (> 2× carga máxima)' : combate.carga.sobrecarregado ? 'Sobrecarga ativa: -5 em perícias (+) e -3m no Deslocamento' : 'Deslocamento base editável em metros'}">
                 <span class="stat-box-label">Deslocamento</span>
                 <span class="stat-box-value" style="${combate.carga.sobrecarregado ? 'color:var(--color-danger)' : ''}">
                   ${combate.deslocEfetivo}m / ${combate.quadrados}q
@@ -565,9 +657,9 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
 
             <!-- Barras PV / SAN / PE -->
             <div class="bars-stack">
-              ${renderResourceBar('pv', 'Vida', agente.pv_atual ?? max.pvMax, max.pvMax)}
-              ${renderResourceBar('san', 'Sanidade', agente.san_atual ?? max.sanMax, max.sanMax)}
-              ${renderResourceBar('pe', 'Esforço', agente.pe_atual ?? max.peMax, max.peMax)}
+              ${renderResourceBar(agente.id, 'pv', 'Vida', agente.pv_atual ?? max.pvMax, max.pvMax, Number(agente.pv_max_extra) || 0, max.pvAutoMax)}
+              ${renderResourceBar(agente.id, 'san', 'Sanidade', agente.san_atual ?? max.sanMax, max.sanMax, Number(agente.san_max_extra) || 0, max.sanAutoMax)}
+              ${renderResourceBar(agente.id, 'pe', 'Esforço', agente.pe_atual ?? max.peMax, max.peMax, Number(agente.pe_max_extra) || 0, max.peAutoMax)}
             </div>
 
             <!-- Defesa, Bloqueio e Esquiva -->
@@ -769,6 +861,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
       combate,
       getLatestState,
       saveAgentPatch,
+      updateResourceBarDom,
       refresh,
     });
     restoreTabUiState(tabUiSnap);
@@ -858,15 +951,30 @@ function renderPentagram(agente) {
   `;
 }
 
-function renderResourceBar(key, label, atual, max) {
-  const safeMax = toSafeNumber(max, 1, { min: 1, integer: true });
+function renderResourceBar(agentId, key, label, atual, max, extra = 0, autoMax = max) {
+  const minMax = key === 'san' ? 0 : 1;
+  const safeMax = toSafeNumber(max, minMax, { min: minMax, integer: true });
   const safeAtual = toSafeNumber(atual, safeMax, { min: 0, integer: true });
-  const pct = Math.max(0, Math.min(100, Math.round((safeAtual / safeMax) * 100)));
+  const pct = safeMax > 0 ? Math.max(0, Math.min(100, Math.round((safeAtual / safeMax) * 100))) : 0;
+  const statusHtml = renderCriticalStatusHtml(agentId, key, safeAtual, safeMax);
+  const maxTitle = extra !== 0
+    ? `${label} máxima permanente (base automática: ${autoMax} · ajuste manual: ${extra > 0 ? '+' : ''}${extra})`
+    : `${label} máxima permanente (clique para editar · base automática: ${autoMax})`;
   return `
     <div class="resource-block">
       <div class="resource-header">
-        <span>${escapeHtml(label)}</span>
-        <span>${pct}%</span>
+        <span class="resource-header-left">
+          <span>${escapeHtml(label)}</span>
+          <span data-res-status="${escapeHtml(key)}">${statusHtml}</span>
+        </span>
+        <span class="resource-header-right">
+          <span class="resource-max-controls" title="Ajustar ${escapeHtml(label)} máxima permanente">
+            <span class="resource-max-label">Máx</span>
+            <button type="button" class="resource-max-step" data-res-max="${escapeHtml(key)}" data-delta="-1" title="Diminuir ${escapeHtml(label)} máxima em 1" aria-label="Diminuir ${escapeHtml(label)} máxima em 1">−</button>
+            <button type="button" class="resource-max-step" data-res-max="${escapeHtml(key)}" data-delta="1" title="Aumentar ${escapeHtml(label)} máxima em 1" aria-label="Aumentar ${escapeHtml(label)} máxima em 1">+</button>
+          </span>
+          <span data-res-pct>${pct}%</span>
+        </span>
       </div>
       <div class="resource-bar ${escapeHtml(key)}">
         <div class="resource-fill" style="width:${pct}%"></div>
@@ -880,7 +988,16 @@ function renderResourceBar(key, label, atual, max) {
             value="${safeAtual}"
             aria-label="${escapeHtml(label)} atual"
           />
-          <span>/ ${safeMax}</span>
+          <span class="resource-sep">/</span>
+          <input
+            type="number"
+            min="${minMax}"
+            class="resource-max-input ${extra !== 0 ? 'is-adjusted' : ''}"
+            data-res-max-input="${escapeHtml(key)}"
+            value="${safeMax}"
+            title="${escapeHtml(maxTitle)}"
+            aria-label="${escapeHtml(label)} máxima permanente"
+          />
         </div>
         <button type="button" class="resource-step" data-res="${escapeHtml(key)}" data-delta="1" title="+1">›</button>
         <button type="button" class="resource-step" data-res="${escapeHtml(key)}" data-delta="5" title="+5">»</button>
@@ -917,7 +1034,7 @@ function renderSkillRow(agente, pericia, sobrecarregado, comProtecaoPesada = fal
           (a) => `<option value="${a.key}" ${calc.atributo === a.key ? 'selected' : ''}>${a.sigla}</option>`
         ).join('')}
       </select>
-      <span class="skill-bonus" title="${escapeHtml(bonusTips.join(' · '))}">${bonusSign}</span>
+      <span class="skill-bonus ${calc.penalidadeCarga || calc.penalidadeArmadura ? 'is-penalized' : ''}" title="${escapeHtml(bonusTips.join(' · '))}">${bonusSign}</span>
       <select class="skill-train-select" data-skill-treino="${pericia.id}" aria-label="Treino em ${pericia.nome}">
         ${TREINO_OPTIONS.map(
           (opt) => `<option value="${opt.value}" ${calc.treino === opt.value ? 'selected' : ''}>${opt.value === 0 ? '0' : '+' + opt.value}</option>`
@@ -952,6 +1069,18 @@ function bindSheetEvents(
     renderOnlyActiveTab,
   }
 ) {
+  // Contador clicável de 3 rodadas para Morrendo (PV=0) e Enlouquecendo (SAN=0)
+  root.querySelector('.bars-stack')?.addEventListener('click', (e) => {
+    const btn = e.target.closest?.('[data-critical-turns]');
+    if (!btn) return;
+    const key = btn.dataset.criticalTurns;
+    if (key !== 'pv' && key !== 'san') return;
+    const latest = getLatestState();
+    const cur = getCriticalTurns(latest.agente.id, key);
+    setCriticalTurns(latest.agente.id, key, (cur + 1) % 4);
+    updateResourceBarDom(key);
+  });
+
   // Campos de texto do cabeçalho e notas
   root.querySelectorAll('[data-field]').forEach((el) => {
     el.addEventListener('change', async () => {
@@ -981,6 +1110,34 @@ function bindSheetEvents(
           updateNameDom();
         } else if (!res.conflict) {
           el.value = getLatestState().agente.nome || '';
+        }
+      } else if (field === 'origem') {
+        const res = await saveAgentPatchDetailed(({ agente: latestAgente, habilidades: curHabs, itens: curItens }) => {
+          const prevMax = calcRecursosMax(latestAgente, curHabs, curItens);
+          const nextMax = calcRecursosMax({ ...latestAgente, origem: value }, curHabs, curItens);
+          const patch = { origem: value };
+
+          if (nextMax.sanMax !== prevMax.sanMax) {
+            const curSan = toSafeNumber(latestAgente.san_atual, prevMax.sanMax, { min: 0, integer: true });
+            if (curSan === prevMax.sanMax || curSan > nextMax.sanMax) {
+              patch.san_atual = nextMax.sanMax;
+            }
+          }
+          if (nextMax.pvMax !== prevMax.pvMax) {
+            const curPv = toSafeNumber(latestAgente.pv_atual, prevMax.pvMax, { min: 0, integer: true });
+            if (curPv === prevMax.pvMax || curPv > nextMax.pvMax) {
+              patch.pv_atual = nextMax.pvMax;
+            }
+          }
+          return patch;
+        }, false);
+        if (res.ok) {
+          updateResourceBarDom('pv');
+          updateResourceBarDom('san');
+          updateResourceBarDom('pe');
+          updateDefenseAndReactionsDom();
+        } else if (!res.conflict) {
+          el.value = getLatestState().agente.origem || '';
         }
       } else {
         const res = await saveAgentPatchDetailed({ [field]: value }, false);
@@ -1059,6 +1216,46 @@ function bindSheetEvents(
       const res = await saveAgentPatchDetailed({ [`${key}_atual`]: nextVal }, false);
       if (res.ok || !res.conflict) {
         updateResourceBarDom(key);
+        if (key === 'pv') updateDefenseAndReactionsDom();
+      }
+    });
+  });
+
+  // Botões de passo (− / +) para PV / SAN / PE máximos permanentes (atualização localizada, calculada dentro da fila)
+  root.querySelectorAll('[data-res-max]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const key = btn.dataset.resMax;
+      const minMax = key === 'san' ? 0 : 1;
+      const delta = Number(btn.dataset.delta);
+      const res = await saveAgentPatchDetailed(({ max: latestMax }) => {
+        const currentMax = toSafeNumber(latestMax[`${key}Max`], minMax, { min: minMax, integer: true });
+        const autoMax = Number(latestMax[`${key}AutoMax`]) || 0;
+        const desiredMax = Math.max(minMax, currentMax + delta);
+        const nextExtra = Math.max(-999, Math.min(9999, desiredMax - autoMax));
+        return { [`${key}_max_extra`]: nextExtra };
+      }, false);
+      if (res.ok || !res.conflict) {
+        updateResourceBarDom(key);
+        if (key === 'pv') updateDefenseAndReactionsDom();
+      }
+    });
+  });
+
+  // Input direto do valor máximo permanente de PV / SAN / PE na barra (atualização localizada; preserva valor em conflito)
+  root.querySelectorAll('[data-res-max-input]').forEach((input) => {
+    input.addEventListener('change', async () => {
+      const key = input.dataset.resMaxInput;
+      const minMax = key === 'san' ? 0 : 1;
+      const parsed = Number(input.value);
+      const desiredMax = Math.max(minMax, Number.isFinite(parsed) ? Math.trunc(parsed) : minMax);
+      const res = await saveAgentPatchDetailed(({ max: latestMax }) => {
+        const autoMax = Number(latestMax[`${key}AutoMax`]) || 0;
+        const nextExtra = Math.max(-999, Math.min(9999, desiredMax - autoMax));
+        return { [`${key}_max_extra`]: nextExtra };
+      }, false);
+      if (res.ok || !res.conflict) {
+        updateResourceBarDom(key);
+        if (key === 'pv') updateDefenseAndReactionsDom();
       }
     });
   });
@@ -1222,7 +1419,7 @@ function bindSheetEvents(
   // Rolagem de perícias (usa o atributo selecionado na linha)
   root.querySelectorAll('[data-roll-skill]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const { agente, combate, habilidades } = getLatestState();
+      const { agente, combate, habilidades, itens } = getLatestState();
       const pid = btn.dataset.rollSkill;
       const meta = PERICIAS_LIST.find((p) => p.id === pid);
       if (!meta) return;

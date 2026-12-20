@@ -40,6 +40,21 @@ export function rollOrdemTest(label, atributoValor, bonus = 0, options = {}) {
     kept: diceCount > 1 ? idx === chosenIdx : true,
   }));
 
+  const paranormalCheck = options?.paranormalCheck || null;
+  const paranormalOutcome = paranormalCheck
+    ? {
+        dt: Number(paranormalCheck.dt) || 20,
+        total,
+        costPe: Number(paranormalCheck.costPe) || 1,
+        passed: total >= (Number(paranormalCheck.dt) || 20),
+        diff: (Number(paranormalCheck.dt) || 20) - total,
+        isSevere:
+          total < (Number(paranormalCheck.dt) || 20) &&
+          (Number(paranormalCheck.dt) || 20) - total >= 5,
+        onApplySan: typeof paranormalCheck.onApplySan === 'function' ? paranormalCheck.onApplySan : null,
+      }
+    : null;
+
   presentDiceRoll({
     type: 'test',
     label,
@@ -50,8 +65,9 @@ export function rollOrdemTest(label, atributoValor, bonus = 0, options = {}) {
     dice,
     element: options?.element || null,
     agent: options?.agent || null,
+    paranormalOutcome,
   });
-  return { rolls, chosen, mod, total };
+  return { rolls, chosen, mod, total, paranormalOutcome };
 }
 
 export function rollFormula(label, formula, options = {}) {

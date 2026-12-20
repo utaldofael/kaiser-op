@@ -2,15 +2,57 @@
  * Aba 3 — RITUAIS (DT automática, catálogo oficial + rituais customizados)
  */
 
-import { RITUAL_CUSTO_PE, calcDtRituais } from '../rules/ordem-v13.js';
-import { rollFormula } from '../services/dice.js';
+import {
+  RITUAL_CUSTO_PE,
+  calcCustoInvocandoMedo,
+  calcDtRituais,
+  calcPePorTurno,
+  calcPericiaTotal,
+} from '../rules/ordem-v13.js';
+import { rollFormula, rollOrdemTest } from '../services/dice.js';
 import { repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
+import { showNoticeToast } from '../utils/image.js';
 import { closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
 import { toSafeNumber } from '../utils/sanitize.js';
 import { D20_SVG } from './combate.js';
 
 const D20_SVG_SM = D20_SVG.replace('class="d20-icon"', 'class="d20-icon-sm"');
+
+function parseRitualUpgradeExtraPe(descricao, mode) {
+  const text = String(descricao || '');
+  const re =
+    mode === 'discente'
+      ? /discente\s*\(\s*\+\s*(\d+)\s*pe/i
+      : /verdadeiro\s*\(\s*\+\s*(\d+)\s*pe/i;
+  const m = text.match(re);
+  return m ? Number(m[1]) || 0 : 0;
+}
+
+function getRitualModePeCost(rit, mode) {
+  const safeCirculo = toSafeNumber(rit?.circulo, 1, { min: 1, max: 4, integer: true });
+  const basePe = RITUAL_CUSTO_PE[safeCirculo] || 1;
+  if (mode === 'discente') {
+    const extra = parseRitualUpgradeExtraPe(rit?.descricao, 'discente');
+    return basePe + (extra || 2);
+  }
+  if (mode === 'verdadeiro') {
+    const extra = parseRitualUpgradeExtraPe(rit?.descricao, 'verdadeiro');
+    return basePe + (extra || 5);
+  }
+  return basePe;
+}
+
+function hasRitualMode(rit, mode) {
+  const desc = String(rit?.descricao || '');
+  if (mode === 'discente') return Boolean(rit?.dados_discente || /discente\s*\(/i.test(desc));
+  if (mode === 'verdadeiro') return Boolean(rit?.dados_verdadeiro || /verdadeiro\s*\(/i.test(desc));
+  return true;
+}
+
+function isRitualMedo(rit) {
+  return String(rit?.elemento || '').trim().toLowerCase() === 'medo';
+}
 
 let rituaisCatalog = null;
 
@@ -26,8 +68,9 @@ async function loadRituaisCatalog() {
 }
 
 export function renderRituaisTab(container, ctx) {
-  const { agente, rituais, habilidades = [], itens = [], refresh } = ctx;
+  const { agente, rituais, habilidades = [], itens = [], getLatestState, saveAgentPatch, updateResourceBarDom, refresh } = ctx;
   const dt = calcDtRituais(agente, habilidades, itens);
+  const selectedModeByRitId = new Map();
 
   container.innerHTML = `
     <div class="tab-subbar">
@@ -58,6 +101,13 @@ export function renderRituaisTab(container, ctx) {
       .map((rit) => {
         const safeCirculo = toSafeNumber(rit.circulo, 1, { min: 1, max: 4, integer: true });
         const custoPe = RITUAL_CUSTO_PE[safeCirculo] || 1;
+        const hasDisc = hasRitualMode(rit, 'discente');
+        const hasVerd = hasRitualMode(rit, 'verdadeiro');
+        const activeMode = selectedModeByRitId.get(rit.id) || 'base';
+        const activePe = getRitualModePeCost(rit, activeMode);
+        const isMedo = isRitualMedo(rit);
+        const medoCost = isMedo ? calcCustoInvocandoMedo(activePe, activeMode) : null;
+        const dtParanormal = 20 + activePe;
         const bodyId = `rit-body-${escapeHtml(rit.id)}`;
         return `
           <div class="item-card" data-rit-id="${escapeHtml(rit.id)}">
@@ -101,6 +151,44 @@ export function renderRituaisTab(container, ctx) {
                     </div>`
                   : ''
               }
+              <div class="ritual-paranormal-bar">
+                ${
+                  hasDisc || hasVerd
+                    ? `<div class="ritual-mode-pills" role="group" aria-label="Versão do ritual">
+                        <button type="button" class="ae-pill ${activeMode === 'base' ? 'active' : ''}" data-rit-mode="base">Normal (${getRitualModePeCost(rit, 'base')} PE)</button>
+                        ${hasDisc ? `<button type="button" class="ae-pill ${activeMode === 'discente' ? 'active' : ''}" data-rit-mode="discente">Discente (${getRitualModePeCost(rit, 'discente')} PE)</button>` : ''}
+                        ${hasVerd ? `<button type="button" class="ae-pill ${activeMode === 'verdadeiro' ? 'active' : ''}" data-rit-mode="verdadeiro">Verdadeiro (${getRitualModePeCost(rit, 'verdadeiro')} PE)</button>` : ''}
+                      </div>`
+                    : ''
+                }
+                ${
+                  isMedo
+                    ? `<div class="ritual-medo-notice">
+                        <strong>Invocando o Medo:</strong> sem teste de Ocultismo — perde
+                        <span class="ritual-medo-loss">−<span data-medo-san>${medoCost.sanAtualLoss}</span> SAN e −<span data-medo-san-perm>${medoCost.sanPermanenteLoss}</span> SAN perm.</span>
+                      </div>`
+                    : ''
+                }
+                <div class="ritual-paranormal-actions">
+                  ${
+                    isMedo
+                      ? `<button
+                          type="button"
+                          class="btn btn-outline btn-sm btn-medo-cost"
+                          data-apply-medo-cost
+                          title="Invocando o Medo (v1.3): perde SAN atual igual ao custo em PE e SAN permanente (1 Normal / 2 Discente / 3 Verdadeiro)"
+                        >
+                          Aplicar Custo do Medo (−<span data-medo-san>${medoCost.sanAtualLoss}</span> SAN / −<span data-medo-san-perm>${medoCost.sanPermanenteLoss}</span> SAN perm.)
+                        </button>`
+                      : `<button type="button" class="btn btn-outline btn-sm" data-paranormal-test title="Rola Ocultismo contra DT 20 + custo em PE (v1.3)">
+                          Teste do Paranormal (DT <span data-para-dt>${dtParanormal}</span>)
+                        </button>`
+                  }
+                  <button type="button" class="btn btn-outline btn-sm btn-spend-pe" data-spend-rit-pe title="Deduzir PE do esforço atual do agente">
+                    Gastar <span data-para-pe>${activePe}</span> PE
+                  </button>
+                </div>
+              </div>
               <div class="item-card-actions">
                 <button type="button" class="btn-danger-text" data-del-rit>Remover</button>
                 <button type="button" class="btn-accent-text" data-edit-rit>Editar</button>
@@ -135,6 +223,161 @@ export function renderRituaisTab(container, ctx) {
               : rit.dados_base;
           rollFormula(`Ritual: ${rit.nome} (${mode})`, formula, { element: rit.elemento || '', agent: agente });
         });
+      });
+
+      const syncRitModeUi = () => {
+        const mode = selectedModeByRitId.get(rit.id) || 'base';
+        const pe = getRitualModePeCost(rit, mode);
+        card.querySelectorAll('[data-rit-mode]').forEach((p) => {
+          p.classList.toggle('active', p.dataset.ritMode === mode);
+        });
+        const dtEl = card.querySelector('[data-para-dt]');
+        if (dtEl) dtEl.textContent = String(20 + pe);
+        const peEl = card.querySelector('[data-para-pe]');
+        if (peEl) peEl.textContent = String(pe);
+        if (isRitualMedo(rit)) {
+          const { sanAtualLoss, sanPermanenteLoss } = calcCustoInvocandoMedo(pe, mode);
+          card.querySelectorAll('[data-medo-san]').forEach((el) => {
+            el.textContent = String(sanAtualLoss);
+          });
+          card.querySelectorAll('[data-medo-san-perm]').forEach((el) => {
+            el.textContent = String(sanPermanenteLoss);
+          });
+        }
+      };
+
+      card.querySelectorAll('[data-rit-mode]').forEach((pill) => {
+        pill.addEventListener('click', () => {
+          selectedModeByRitId.set(rit.id, pill.dataset.ritMode || 'base');
+          syncRitModeUi();
+        });
+      });
+
+      card.querySelector('[data-apply-medo-cost]')?.addEventListener('click', async () => {
+        const latest = typeof getLatestState === 'function' ? getLatestState() : { agente, max: null };
+        const ag = latest.agente || agente;
+        const mode = selectedModeByRitId.get(rit.id) || 'base';
+        const costPe = getRitualModePeCost(rit, mode);
+        const { sanAtualLoss, sanPermanenteLoss } = calcCustoInvocandoMedo(costPe, mode);
+
+        const currentSanMax = toSafeNumber(latest.max?.sanMax, 0, { min: 0, integer: true });
+        const sanAutoMax = Number(latest.max?.sanAutoMax);
+        const nextSanMax = Math.max(0, currentSanMax - sanPermanenteLoss);
+        const nextSanMaxExtra = Number.isFinite(sanAutoMax)
+          ? Math.max(-999, Math.min(9999, nextSanMax - sanAutoMax))
+          : (Number(ag.san_max_extra) || 0) - sanPermanenteLoss;
+
+        const currentSanAtual = toSafeNumber(ag.san_atual, currentSanMax, { min: 0, integer: true });
+        const nextSanAtual = Math.max(0, Math.min(nextSanMax, currentSanAtual - sanAtualLoss));
+
+        const patch = {
+          san_max_extra: nextSanMaxExtra,
+          san_atual: nextSanAtual,
+        };
+
+        if (typeof saveAgentPatch === 'function') {
+          const ok = await saveAgentPatch(patch, false);
+          if (!ok) return;
+          if (typeof updateResourceBarDom === 'function') {
+            updateResourceBarDom('san');
+          }
+        } else {
+          await repository.updateAgente(ag.id, patch);
+          await refresh();
+        }
+
+        const modeLabel = mode === 'discente' ? ' (Discente)' : mode === 'verdadeiro' ? ' (Verdadeiro)' : '';
+        showNoticeToast(
+          `Invocando o Medo — ${rit.nome}${modeLabel}`,
+          `−${sanAtualLoss} SAN atual e −${sanPermanenteLoss} SAN perm. · Sanidade: ${nextSanAtual} / ${nextSanMax}`
+        );
+      });
+
+      card.querySelector('[data-paranormal-test]')?.addEventListener('click', () => {
+        const latest = typeof getLatestState === 'function' ? getLatestState() : { agente, habilidades, itens };
+        const ag = latest.agente || agente;
+        const habs = latest.habilidades || habilidades;
+        const its = latest.itens || itens;
+        const mode = selectedModeByRitId.get(rit.id) || 'base';
+        const costPe = getRitualModePeCost(rit, mode);
+        const dtPara = 20 + costPe;
+
+        const ocult = calcPericiaTotal(ag, 'ocultismo', false, false, habs, its);
+        const attrKey = ocult.atributo || 'int';
+        const attrVal = Number(ag.atributos?.[attrKey] ?? 1);
+        const modeLabel = mode === 'discente' ? ' (Discente)' : mode === 'verdadeiro' ? ' (Verdadeiro)' : '';
+
+        rollOrdemTest(
+          `Custo do Paranormal: ${rit.nome}${modeLabel}`,
+          attrVal,
+          ocult.total,
+          {
+            element: rit.elemento || '',
+            agent: ag,
+            note: `Ocultismo · DT ${dtPara}`,
+            paranormalCheck: {
+              dt: dtPara,
+              costPe,
+              onApplySan: async (sanLoss, isSevere) => {
+                const curState = typeof getLatestState === 'function' ? getLatestState() : { agente: ag, max: null };
+                const curAg = curState.agente || ag;
+                const sanMax = curState.max?.sanMax ?? Math.max(1, Number(curAg.san_atual) || 1);
+                const sanAtual = toSafeNumber(curAg.san_atual, sanMax, { min: 0, integer: true });
+                const novoSan = Math.max(0, sanAtual - sanLoss);
+                const patch = { san_atual: novoSan };
+                if (isSevere) {
+                  patch.san_max_extra = (Number(curAg.san_max_extra) || 0) - 1;
+                }
+                if (typeof saveAgentPatch === 'function') {
+                  await saveAgentPatch(patch, isSevere);
+                  if (!isSevere && typeof updateResourceBarDom === 'function') {
+                    updateResourceBarDom('san');
+                  }
+                } else {
+                  await repository.updateAgente(curAg.id, patch);
+                  await refresh();
+                }
+              },
+            },
+          }
+        );
+      });
+
+      card.querySelector('[data-spend-rit-pe]')?.addEventListener('click', async () => {
+        const latest = typeof getLatestState === 'function' ? getLatestState() : { agente, max: null, combate: null };
+        const ag = latest.agente || agente;
+        const mode = selectedModeByRitId.get(rit.id) || 'base';
+        const costPe = getRitualModePeCost(rit, mode);
+        const peMax = latest.max?.peMax ?? Math.max(1, Number(ag.pe_atual) || 1);
+        const peAtual = toSafeNumber(ag.pe_atual, peMax, { min: 0, integer: true });
+        const peTurnoBase = calcPePorTurno(ag.nex);
+        const peTurnoMax =
+          peTurnoBase +
+          (latest.combate?.passivos?.peTurnoExtra || 0) +
+          (latest.combate?.passivos?.peTurnoRituaisExtra || 0);
+
+        if (peAtual < costPe) {
+          showErrorToast(
+            `PE insuficiente (${peAtual} atual para gastar ${costPe} PE).`,
+            'Esforço Insuficiente'
+          );
+          return;
+        }
+
+        const novoPe = Math.max(0, peAtual - costPe);
+        if (typeof saveAgentPatch === 'function') {
+          await saveAgentPatch({ pe_atual: novoPe }, false);
+          if (typeof updateResourceBarDom === 'function') updateResourceBarDom('pe');
+        } else {
+          await repository.updateAgente(ag.id, { pe_atual: novoPe });
+          await refresh();
+        }
+
+        const warnTurno = costPe > peTurnoMax ? ` (⚠ acima do limite de ${peTurnoMax} PE/turno)` : '';
+        showNoticeToast(
+          `-${costPe} PE gastos (${rit.nome})`,
+          `Esforço atual: ${novoPe} / ${peMax}${warnTurno}`
+        );
       });
 
       card.querySelector('[data-edit-rit]')?.addEventListener('click', () => {

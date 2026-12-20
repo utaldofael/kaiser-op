@@ -471,6 +471,48 @@ function renderDamageSummaryHtml(entries) {
   `;
 }
 
+function renderParanormalOutcomeHtml(entries) {
+  const entry = entries.find((e) => e?.paranormalOutcome);
+  if (!entry) return '';
+  const out = entry.paranormalOutcome;
+  const hiddenCls = currentState === 'rolling' ? 'hidden' : '';
+
+  if (out.passed) {
+    return `
+      <div class="dice-paranormal-card is-passed ${hiddenCls}" data-paranormal-card>
+        <div class="dice-paranormal-head">
+          <span class="dice-paranormal-badge is-passed">RESISTIU</span>
+          <span class="dice-paranormal-vs">Ocultismo <strong>${out.total}</strong> vs DT <strong>${out.dt}</strong></span>
+        </div>
+        <p class="dice-paranormal-msg">Você suportou o Custo do Paranormal sem perder Sanidade.</p>
+      </div>
+    `;
+  }
+
+  const severeNote = out.isSevere
+    ? ` <strong class="dice-paranormal-severe">Falha por 5+: perde ${out.costPe} SAN permanente (-1 SAN máx.)!</strong>`
+    : '';
+
+  return `
+    <div class="dice-paranormal-card is-failed ${hiddenCls}" data-paranormal-card>
+      <div class="dice-paranormal-head">
+        <span class="dice-paranormal-badge is-failed">FALHOU</span>
+        <span class="dice-paranormal-vs">Ocultismo <strong>${out.total}</strong> vs DT <strong>${out.dt}</strong></span>
+      </div>
+      <div class="dice-paranormal-body-row">
+        <p class="dice-paranormal-msg">Perde <strong>${out.costPe} SAN</strong>.${severeNote}</p>
+        ${
+          out.onApplySan
+            ? `<button type="button" class="btn btn-outline btn-sm dice-paranormal-apply-btn" data-apply-paranormal-san>
+                Aplicar -${out.costPe} SAN${out.isSevere ? ' (-1 máx)' : ''}
+              </button>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+}
+
 function renderOverlayDom() {
   const root = getOverlay();
   const isCombined = currentEntries.length > 1;
@@ -508,6 +550,7 @@ function renderOverlayDom() {
       <div class="dice-modal-body" data-dice-skip-area>
         ${currentEntries.map((e, idx) => renderEntryHtml(e, idx)).join('')}
         ${renderDamageSummaryHtml(currentEntries)}
+        ${renderParanormalOutcomeHtml(currentEntries)}
       </div>
 
       <div class="dice-modal-footer">
@@ -555,6 +598,24 @@ function renderOverlayDom() {
   root.setAttribute('aria-hidden', 'false');
 
   const panel = root.querySelector('.dice-modal-panel');
+
+  const applySanBtn = root.querySelector('[data-apply-paranormal-san]');
+  if (applySanBtn) {
+    applySanBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const entry = currentEntries.find((en) => en?.paranormalOutcome?.onApplySan);
+      if (!entry || applySanBtn.disabled) return;
+      const out = entry.paranormalOutcome;
+      applySanBtn.disabled = true;
+      try {
+        await out.onApplySan(out.costPe, out.isSevere);
+        applySanBtn.textContent = 'Sanidade aplicada ✓';
+        applySanBtn.classList.add('is-applied');
+      } catch {
+        applySanBtn.disabled = false;
+      }
+    });
+  }
 
   root.querySelectorAll('[data-dice-close]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -737,6 +798,17 @@ export function revealDiceOverlay({ skipEffects = true } = {}) {
     summaryEl.classList.remove('hidden');
     try {
       summaryEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch {
+      // Ignora
+    }
+  }
+
+  const paraEl = root.querySelector('[data-paranormal-card]');
+  if (paraEl) {
+    paraEl.classList.remove('hidden');
+    paraEl.classList.add('is-entering');
+    try {
+      paraEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch {
       // Ignora
     }

@@ -11,6 +11,7 @@ import {
 import {
   PERICIAS_LIST,
   calcBonusAtaqueHabilidades,
+  calcPePorTurno,
   calcPericiaTotal,
   getAtaqueEspecialTier,
   renderTipoDanoOptions,
@@ -18,7 +19,7 @@ import {
 import { rollFormula, rollOrdemTest } from '../services/dice.js';
 import { repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
-import { openImageCropModal } from '../utils/image.js';
+import { openImageCropModal, showNoticeToast } from '../utils/image.js';
 import { bindFormGroupLabels, closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
 import { sanitizeImageUrl, toSafeNumber } from '../utils/sanitize.js';
 
@@ -47,7 +48,7 @@ const ARMA_ALCANCES = [
 ];
 
 export function renderCombateTab(container, ctx) {
-  const { agente, ataques, habilidades = [], itens = [], combate, refresh, getLatestState } = ctx;
+  const { agente, ataques, habilidades = [], itens = [], combate, refresh, getLatestState, saveAgentPatch, updateResourceBarDom } = ctx;
   const getState = () =>
     typeof getLatestState === 'function'
       ? getLatestState()
@@ -179,6 +180,7 @@ export function renderCombateTab(container, ctx) {
               <button type="button" class="ae-pill active" data-ae-mode="off">Off</button>
               <button type="button" class="ae-pill" data-ae-mode="ataque">+${initialAeTier.bonus} Teste</button>
               <button type="button" class="ae-pill" data-ae-mode="dano">+${initialAeTier.bonus} Dano</button>
+              <button type="button" class="ae-pill btn-spend-pe hidden" id="btn-spend-ae-pe" title="Deduzir ${initialAeTier.pe} PE do esforço atual">Gastar ${initialAeTier.pe} PE</button>
             </div>
           </div>`
         : ''
@@ -546,15 +548,44 @@ export function renderCombateTab(container, ctx) {
   drawList();
 
   const aeBar = container.querySelector('#ataque-especial-bar');
+  const spendAeBtn = container.querySelector('#btn-spend-ae-pe');
   aeBar?.querySelectorAll('[data-ae-mode]').forEach((pill) => {
     pill.addEventListener('click', () => {
       ataqueEspecialMode = pill.dataset.aeMode || 'off';
       aeBar.classList.toggle('is-active', ataqueEspecialMode !== 'off');
+      spendAeBtn?.classList.toggle('hidden', ataqueEspecialMode === 'off');
       aeBar.querySelectorAll('[data-ae-mode]').forEach((p) => {
         p.classList.toggle('active', p === pill);
       });
       drawList();
     });
+  });
+
+  spendAeBtn?.addEventListener('click', async () => {
+    const latest = getState();
+    const ag = latest.agente || agente;
+    const tier = getAtaqueEspecialTier(ag.nex);
+    if (!tier) return;
+    const peMax = latest.max?.peMax ?? Math.max(1, Number(ag.pe_atual) || 1);
+    const peAtual = toSafeNumber(ag.pe_atual, peMax, { min: 0, integer: true });
+    const peTurnoMax = calcPePorTurno(ag.nex) + (latest.combate?.passivos?.peTurnoExtra || 0);
+
+    if (peAtual < tier.pe) {
+      showErrorToast(`PE insuficiente (${peAtual} atual para gastar ${tier.pe} PE).`, 'Esforço Insuficiente');
+      return;
+    }
+
+    const novoPe = Math.max(0, peAtual - tier.pe);
+    if (typeof saveAgentPatch === 'function') {
+      await saveAgentPatch({ pe_atual: novoPe }, false);
+      if (typeof updateResourceBarDom === 'function') updateResourceBarDom('pe');
+    } else {
+      await repository.updateAgente(ag.id, { pe_atual: novoPe });
+      await refresh();
+    }
+
+    const warnTurno = tier.pe > peTurnoMax ? ` (⚠ acima do limite de ${peTurnoMax} PE/turno)` : '';
+    showNoticeToast(`-${tier.pe} PE gastos (Ataque Especial)`, `Esforço atual: ${novoPe} / ${peMax}${warnTurno}`);
   });
 
   container.querySelector('#combate-filter').addEventListener('input', (e) => {

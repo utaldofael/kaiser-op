@@ -328,6 +328,7 @@ textarea {
   justify-content: space-between;
   padding: 16px 20px;
   border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
 }
 
 .modal-title {
@@ -342,6 +343,8 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  flex: 1;
+  min-height: 0;
 }
 
 .modal-footer {
@@ -352,6 +355,7 @@ textarea {
   padding: 14px 20px;
   border-top: 1px solid var(--color-border);
   background-color: var(--color-bg);
+  flex-shrink: 0;
 }
 
 /* Empty state */
