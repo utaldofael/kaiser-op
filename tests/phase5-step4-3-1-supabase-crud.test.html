@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Etapa 4.3.1 — CRUD Básico do supabaseAdapter</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+  </style>
+</head>
+<body>
+  <h1>Etapa 4.3.1 — CRUD Básico do `supabaseAdapter.js`</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+
+  <script type="module">
+    import { createSupabaseAdapter } from '../js/services/supabaseAdapter.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const results = [];
+
+    const AGENT_ID = '11111111-2222-4333-8444-555555555555';
+    const ITEM_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const SUB_ID = '22222222-3333-4444-8555-666666666666';
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function createStatefulMockClient({ failOn = null } = {}) {
+      const log = [];
+      const store = {
+        agentes: [],
+        agente_itens: [],
+        agente_ataques: [],
+        agente_habilidades: [],
+        agente_rituais: [],
+        usuario_itens_custom: [],
+      };
+      let seq = 1;
+
+      const makeError = (op, table) => {
+        if (failOn && (failOn === op || (failOn.op === op && (!failOn.table || failOn.table === table)))) {
+          return { message: `Erro simulado em ${op}:${table}`, code: '42501' };
+        }
+        return null;
+      };
+
+      return {
+        log,
+        store,
+        from(table) {
+          return {
+            select(cols) {
+              const entry = { op: 'select', table, cols, eq: null, order: null };
+              log.push(entry);
+              const resolveList = async () => {
+                const err = makeError('select', table);
+                if (err) return { data: null, error: err };
+                let rows = [...(store[table] || [])];
+                if (entry.eq) rows = rows.filter((r) => r[entry.eq.col] === entry.eq.val);
+                return { data: rows, error: null };
+              };
+              const chain = {
+                order(col, opts) {
+                  entry.order = { col, opts };
+                  return resolveList();
+                },
+                eq(col, val) {
+                  entry.eq = { col, val };
+                  return {
+                    order(oCol, oOpts) {
+                      entry.order = { col: oCol, opts: oOpts };
+                      return resolveList();
+                    },
+                    single: async () => {
+                      const err = makeError('select', table);
+                      if (err) return { data: null, error: err };
+                      const found = (store[table] || []).find((r) => r[col] === val) || null;
+                      return { data: found, error: null };
+                    },
+                    then: (res, rej) => resolveList().then(res, rej),
+                  };
+                },
+              };
+              return chain;
+            },
+            insert(payload) {
+              const entry = { op: 'insert', table, payload: structuredClone(payload) };
+              log.push(entry);
+              return {
+                select: () => ({
+                  single: async () => {
+                    const err = makeError('insert', table);
+                    if (err) return { data: null, error: err };
+                    const row = {
+                      id: `00000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`,
+                      created_at: new Date().toISOString(),
+                      ...payload,
+                    };
+                    if (!store[table]) store[table] = [];
+                    store[table].push(row);
+                    return { data: row, error: null };
+                  },
+                }),
+              };
+            },
+            update(patch) {
+              const entry = { op: 'update', table, patch: structuredClone(patch), eq: null };
+              log.push(entry);
+              return {
+                eq(col, val) {
+                  entry.eq = { col, val };
+                  return {
+                    select: () => ({
+                      single: async () => {
+                        const err = makeError('update', table);
+                        if (err) return { data: null, error: err };
+                        const idx = (store[table] || []).findIndex((r) => r[col] === val);
+                        const updated = idx >= 0
+                          ? { ...store[table][idx], ...patch }
+                          : { id: val, ...patch };
+                        if (idx >= 0) store[table][idx] = updated;
+                        return { data: updated, error: null };
+                      },
+                    }),
+                  };
+                },
+              };
+            },
+            delete() {
+              const entry = { op: 'delete', table, eq: null };
+              log.push(entry);
+              return {
+                eq: async (col, val) => {
+                  entry.eq = { col, val };
+                  const err = makeError('delete', table);
+                  if (err) return { error: err };
+                  store[table] = (store[table] || []).filter((r) => r[col] !== val);
+                  return { error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    }
+
+    async function runTest(num, name, fn) {
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      }
+    }
+
+    // 1. Listagem de agentes
+    await runTest(1, 'listAgentes() consulta public.agentes ordenado por updated_at DESC', async () => {
+      const mock = createStatefulMockClient();
+      mock.store.agentes.push({ id: AGENT_ID, nome: 'Joui' });
+      const adapter = createSupabaseAdapter(mock);
+
+      const list = await adapter.listAgentes();
+      assert(Array.isArray(list) && list.length === 1 && list[0].nome === 'Joui', 'Retorno de listAgentes incorreto');
+      assert(mock.log[0].table === 'agentes' && mock.log[0].order?.col === 'updated_at' && mock.log[0].order?.opts?.ascending === false, 'Ordenação por updated_at DESC não enviada');
+    });
+
+    // 2. Busca de agente por ID
+    await runTest(2, 'getAgente(id) consulta public.agentes filtrando por id', async () => {
+      const mock = createStatefulMockClient();
+      mock.store.agentes.push({ id: AGENT_ID, nome: 'Kaiser' });
+      const adapter = createSupabaseAdapter(mock);
+
+      const ag = await adapter.getAgente(AGENT_ID);
+      assert(ag && ag.id === AGENT_ID && ag.nome === 'Kaiser', 'getAgente não retornou o agente esperado');
+      assert(mock.log[0].eq?.col === 'id' && mock.log[0].eq?.val === AGENT_ID, 'Filtro .eq("id", id) não aplicado');
+    });
+
+    // 3. Criação de agente com payload filtrado
+    await runTest(3, 'createAgente(payload) aplica whitelist e bloqueia user_id/version/share_token', async () => {
+      const mock = createStatefulMockClient();
+      const adapter = createSupabaseAdapter(mock);
+
+      const created = await adapter.createAgente({
+        nome: 'Liz Webber',
+        classe: 'Especialista',
+        nex: 25,
+        user_id: 'forged-user',
+        version: 10,
+        share_token: 'forged',
+        campo_extra: 123,
+      });
+
+      assert(created && created.nome === 'Liz Webber', 'createAgente não retornou registro criado');
+      const sent = mock.log[0].payload;
+      assert(!('user_id' in sent) && !('version' in sent) && !('share_token' in sent) && !('campo_extra' in sent), 'Campos proibidos enviados no insert');
+    });
+
+    // 4. Atualização de agente
+    await runTest(4, 'updateAgente(id, patch) filtra patch e atualiza por id sem sobrescrever timestamps', async () => {
+      const mock = createStatefulMockClient();
+      mock.store.agentes.push({ id: AGENT_ID, nome: 'Antes', pv_atual: 20 });
+      const adapter = createSupabaseAdapter(mock);
+
+      const updated = await adapter.updateAgente(AGENT_ID, {
+        pv_atual: 15,
+        user_id: 'hack',
+        updated_at: '1999-01-01T00:00:00Z',
+      });
+
+      assert(updated.pv_atual === 15, 'updateAgente não atualizou pv_atual');
+      const call = mock.log[0];
+      assert(call.op === 'update' && call.eq?.col === 'id' && call.eq?.val === AGENT_ID, 'Filtro id ausente');
+      assert(!('user_id' in call.patch) && !('updated_at' in call.patch), 'user_id ou updated_at vazou no update');
+    });
+
+    // 5. Exclusão de agente
+    await runTest(5, 'deleteAgente(id) remove por id e retorna true', async () => {
+      const mock = createStatefulMockClient();
+      mock.store.agentes.push({ id: AGENT_ID, nome: 'Excluir' });
+      const adapter = createSupabaseAdapter(mock);
+
+      const ok = await adapter.deleteAgente(AGENT_ID);
+      assert(ok === true, 'deleteAgente deveria retornar true');
+      assert(mock.log[0].op === 'delete' && mock.log[0].table === 'agentes' && mock.log[0].eq?.val === AGENT_ID, 'Delete incorreto');
+      assert(mock.store.agentes.length === 0, 'Agente não removido no mock');
+    });
+
+    // 6. Listagem de cada uma das quatro subtabelas
+    await runTest(6, 'listSubItems(table, agenteId) consulta as 4 subtabelas com filtro agente_id e ordem created_at ASC', async () => {
+      const mock = createStatefulMockClient();
+      const tables = ['agente_itens', 'agente_ataques', 'agente_habilidades', 'agente_rituais'];
+      for (const t of tables) {
+        mock.store[t].push({ id: SUB_ID, agente_id: AGENT_ID, nome: `Reg ${t}` });
+      }
+      const adapter = createSupabaseAdapter(mock);
+
+      for (const t of tables) {
+        const rows = await adapter.listSubItems(t, AGENT_ID);
+        assert(rows.length === 1 && rows[0].nome === `Reg ${t}`, `Listagem falhou em ${t}`);
+      }
+      assert(mock.log.length === 4, 'Esperado 4 chamadas de select');
+      for (const entry of mock.log) {
+        assert(entry.eq?.col === 'agente_id' && entry.eq?.val === AGENT_ID, `Filtro agente_id incorreto em ${entry.table}`);
+        assert(entry.order?.col === 'created_at' && entry.order?.opts?.ascending === true, `Ordenação created_at ASC ausente em ${entry.table}`);
+      }
+    });
+
+    // 7. Criação nas quatro subtabelas com injeção confiável de agente_id
+    await runTest(7, 'createSubItem(table, agenteId, payload) cria nas 4 subtabelas com whitelist e agente_id confiável', async () => {
+      const mock = createStatefulMockClient();
+      const adapter = createSupabaseAdapter(mock);
+
+      await adapter.createSubItem('agente_itens', AGENT_ID, {
+        agente_id: 'forged-agent',
+        nome: 'Katana',
+        tipo: 'arma',
+        detalhes: { dano: '1d10' },
+        melhorias: ['Certeira'],
+      });
+      await adapter.createSubItem('agente_ataques', AGENT_ID, {
+        agente_id: 'forged-agent',
+        nome: 'Corte',
+        source_item_id: ITEM_ID,
+        selected_ammo_id: '',
+        dano_extra: [{ dano: '1d6', tipo: 'Sangue' }],
+      });
+      await adapter.createSubItem('agente_habilidades', AGENT_ID, {
+        nome: 'Sangue de Ferro',
+        afinidade: true,
+        elemento: 'Sangue',
+      });
+      await adapter.createSubItem('agente_rituais', AGENT_ID, {
+        nome: 'Decadência',
+        elemento: 'Morte',
+        circulo: 1,
+      });
+
+      assert(mock.log.length === 4, 'Esperado 4 inserts');
+      for (const entry of mock.log) {
+        assert(entry.payload.agente_id === AGENT_ID, `agente_id forjado não foi sobrescrito em ${entry.table}`);
+      }
+      assert(mock.log[1].payload.selected_ammo_id === null, 'selected_ammo_id "" deveria virar null');
+      assert(mock.log[1].payload.source_item_id === ITEM_ID, 'source_item_id válido deveria ser preservado');
+      assert(!('elemento' in mock.log[2].payload) && mock.log[2].payload.afinidade === true, 'Whitelist de habilidade falhou');
+    });
+
+    // 8. Atualização e exclusão nas subtabelas sem permitir alterar agente_id
+    await runTest(8, 'updateSubItem e deleteSubItem filtram por id e bloqueiam alteração de agente_id', async () => {
+      const mock = createStatefulMockClient();
+      mock.store.agente_itens.push({ id: ITEM_ID, agente_id: AGENT_ID, nome: 'Espada', equipado: false });
+      const adapter = createSupabaseAdapter(mock);
+
+      const updated = await adapter.updateSubItem('agente_itens', ITEM_ID, {
+        equipado: true,
+        agente_id: 'other-agent',
+      });
+      assert(updated.equipado === true, 'updateSubItem não atualizou equipado');
+      assert(!('agente_id' in mock.log[0].patch), 'updateSubItem não pode permitir alterar agente_id');
+      assert(mock.log[0].eq?.col === 'id' && mock.log[0].eq?.val === ITEM_ID, 'Filtro id incorreto no updateSubItem');
+
+      const deleted = await adapter.deleteSubItem('agente_itens', ITEM_ID);
+      assert(deleted === true && mock.store.agente_itens.length === 0, 'deleteSubItem falhou');
+      assert(mock.log[1].eq?.col === 'id' && mock.log[1].eq?.val === ITEM_ID, 'Filtro id incorreto no deleteSubItem');
+    });
+
+    // 9. Rejeição de nomes de tabelas não permitidos
+    await runTest(9, 'Rejeita nomes de tabelas não permitidos em list/create/update/deleteSubItem', async () => {
+      const mock = createStatefulMockClient();
+      const adapter = createSupabaseAdapter(mock);
+      const badTables = ['agentes', 'auth.users', 'usuario_itens_custom', 'outra_tabela'];
+
+      for (const bad of badTables) {
+        for (const fn of [
+          () => adapter.listSubItems(bad, AGENT_ID),
+          () => adapter.createSubItem(bad, AGENT_ID, { nome: 'x' }),
+          () => adapter.updateSubItem(bad, SUB_ID, { nome: 'x' }),
+          () => adapter.deleteSubItem(bad, SUB_ID),
+        ]) {
+          let threw = false;
+          try { await fn(); } catch { threw = true; }
+          assert(threw, `Tabela inválida "${bad}" deveria lançar erro`);
+        }
+      }
+      assert(mock.log.length === 0, 'Nenhuma chamada ao Supabase deveria ocorrer para tabela inválida');
+    });
+
+    // 10. Criação e listagem de itens personalizados
+    await runTest(10, 'createCustomItem e listCustomItens operam sobre usuario_itens_custom com ordem created_at DESC', async () => {
+      const mock = createStatefulMockClient();
+      const adapter = createSupabaseAdapter(mock);
+
+      const created = await adapter.createCustomItem({
+        user_id: 'forged',
+        equipado: true,
+        nome: 'Amuleto Pessoal',
+        tipo: 'amaldicoado',
+        categoria: 2,
+        espacos: 1,
+      });
+      assert(created && created.nome === 'Amuleto Pessoal', 'createCustomItem não retornou item');
+      assert(!('user_id' in mock.log[0].payload) && !('equipado' in mock.log[0].payload), 'Campos proibidos vazaram');
+
+      const list = await adapter.listCustomItens();
+      assert(list.length === 1 && list[0].nome === 'Amuleto Pessoal', 'listCustomItens não retornou item criado');
+      assert(mock.log[1].table === 'usuario_itens_custom' && mock.log[1].order?.col === 'created_at' && mock.log[1].order?.opts?.ascending === false, 'Ordenação created_at DESC ausente');
+    });
+
+    // 11. Exclusão de itens personalizados
+    await runTest(11, 'deleteCustomItem(id) remove de usuario_itens_custom por id e retorna true', async () => {
+      const mock = createStatefulMockClient();
+      mock.store.usuario_itens_custom.push({ id: ITEM_ID, nome: 'Remover' });
+      const adapter = createSupabaseAdapter(mock);
+
+      const ok = await adapter.deleteCustomItem(ITEM_ID);
+      assert(ok === true && mock.store.usuario_itens_custom.length === 0, 'deleteCustomItem falhou');
+      assert(mock.log[0].table === 'usuario_itens_custom' && mock.log[0].eq?.col === 'id' && mock.log[0].eq?.val === ITEM_ID, 'Filtro id incorreto');
+    });
+
+    // 12. Propagação correta de erros simulados pelo mock (sem sucesso falso)
+    await runTest(12, 'Erros simulados pelo Supabase são propagados em todas as operações CRUD sem sucesso falso', async () => {
+      for (const [op, call] of [
+        ['select', (a) => a.listAgentes()],
+        ['select', (a) => a.getAgente(AGENT_ID)],
+        ['insert', (a) => a.createAgente({ nome: 'Erro' })],
+        ['update', (a) => a.updateAgente(AGENT_ID, { nome: 'Erro' })],
+        ['delete', (a) => a.deleteAgente(AGENT_ID)],
+        ['select', (a) => a.listSubItems('agente_itens', AGENT_ID)],
+        ['insert', (a) => a.createSubItem('agente_itens', AGENT_ID, { nome: 'Erro' })],
+        ['update', (a) => a.updateSubItem('agente_itens', ITEM_ID, { nome: 'Erro' })],
+        ['delete', (a) => a.deleteSubItem('agente_itens', ITEM_ID)],
+        ['select', (a) => a.listCustomItens()],
+        ['insert', (a) => a.createCustomItem({ nome: 'Erro' })],
+        ['delete', (a) => a.deleteCustomItem(ITEM_ID)],
+      ]) {
+        const mock = createStatefulMockClient({ failOn: op });
+        const adapter = createSupabaseAdapter(mock);
+        let threw = false;
+        try {
+          await call(adapter);
+        } catch (err) {
+          threw = Boolean(err && err.code === '42501');
+        }
+        assert(threw, `Erro em ${op} foi silenciado`);
+      }
+    });
+
+    // 13. Preservação dos contratos de retorno em comparação com localAdapter
+    await runTest(13, 'Contratos de retorno do supabaseAdapter espelham localAdapter', async () => {
+      localStorage.removeItem(STORAGE_KEY);
+      const mock = createStatefulMockClient();
+      const supa = createSupabaseAdapter(mock);
+
+      const locAg = await localAdapter.createAgente({ nome: 'Contrato', classe: 'Combatente', nex: 5 });
+      const supAg = await supa.createAgente({ nome: 'Contrato', classe: 'Combatente', nex: 5 });
+      assert(typeof locAg.id === 'string' && typeof supAg.id === 'string', 'createAgente deve retornar objeto com id');
+
+      const locList = await localAdapter.listAgentes();
+      const supList = await supa.listAgentes();
+      assert(Array.isArray(locList) && Array.isArray(supList), 'listAgentes deve retornar array');
+
+      const locDel = await localAdapter.deleteAgente(locAg.id);
+      const supDel = await supa.deleteAgente(supAg.id);
+      assert(locDel === true && supDel === true, 'deleteAgente deve retornar true');
+    });
+
+    // Restaurar ambiente
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    else localStorage.removeItem(STORAGE_KEY);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

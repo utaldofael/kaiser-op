@@ -299,7 +299,8 @@ export function createSupabaseAdapter(supabaseClient) {
       const { data, error } = await supabaseClient
         .from(table)
         .select('*')
-        .eq('agente_id', agenteId);
+        .eq('agente_id', agenteId)
+        .order('created_at', { ascending: true });
       if (error) throw error;
       return data || [];
     },
