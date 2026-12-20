@@ -187,6 +187,13 @@ function resolveAgenteVersion(agente) {
   return Number.isInteger(agente?.version) && agente.version >= 1 ? agente.version : 1;
 }
 
+function remapItemRef(rawRef, itemIdMap) {
+  if (typeof rawRef !== 'string') return null;
+  const trimmed = rawRef.trim();
+  if (!trimmed) return null;
+  return itemIdMap.has(trimmed) ? itemIdMap.get(trimmed) : null;
+}
+
 export const localAdapter = {
   mode: 'local',
 
@@ -310,8 +317,11 @@ export const localAdapter = {
         id: generateId(),
         agente_id: newId,
       };
-      if (cloned.source_item_id && itemIdMap.has(cloned.source_item_id)) {
-        cloned.source_item_id = itemIdMap.get(cloned.source_item_id);
+      if (cloned.source_item_id !== undefined) {
+        cloned.source_item_id = remapItemRef(cloned.source_item_id, itemIdMap);
+      }
+      if (cloned.selected_ammo_id !== undefined) {
+        cloned.selected_ammo_id = remapItemRef(cloned.selected_ammo_id, itemIdMap);
       }
       db.agente_ataques.push(cloned);
     }
@@ -382,9 +392,10 @@ export const localAdapter = {
         id: generateId(),
         agente_id: newId,
       };
-      if (inserted.source_item_id && itemIdMap.has(inserted.source_item_id)) {
-        inserted.source_item_id = itemIdMap.get(inserted.source_item_id);
+      if (inserted.source_item_id !== undefined) {
+        inserted.source_item_id = remapItemRef(inserted.source_item_id, itemIdMap);
       }
+      inserted.selected_ammo_id = remapItemRef(inserted.selected_ammo_id, itemIdMap);
       db.agente_ataques.push(inserted);
     }
 

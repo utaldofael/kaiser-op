@@ -136,8 +136,19 @@ export function renderHabilidadesTab(container, ctx) {
       if (!hab) return;
 
       card.querySelector('[data-toggle-afinidade]')?.addEventListener('change', async (e) => {
-        await repository.updateHabilidade(hab.id, { afinidade: e.target.checked });
-        await refresh();
+        const input = e.target;
+        const nextChecked = Boolean(input.checked);
+        await runWithButtonLock(input, () =>
+          runWithKeyLock(`hab:afinidade:${hab.id}`, async () => {
+            try {
+              await repository.updateHabilidade(hab.id, { afinidade: nextChecked });
+              await refresh();
+            } catch (err) {
+              input.checked = !nextChecked;
+              showErrorToast(err.message || 'Não foi possível atualizar a afinidade.', 'Erro ao Salvar');
+            }
+          })
+        );
       });
 
       card.querySelector('[data-edit-hab]')?.addEventListener('click', () => {
@@ -467,6 +478,8 @@ function openHabilidadeModal(agenteId, existing, refresh) {
               categoria: String(fd.get('categoria') || 'Geral'),
               descricao: String(fd.get('descricao') || '').trim(),
               fonte: existing?.fonte || 'custom',
+              ...(existing?.elemento ? { elemento: existing.elemento } : {}),
+              ...(existing?.trilha ? { trilha: existing.trilha } : {}),
             };
             try {
               if (existing) {

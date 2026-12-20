@@ -985,7 +985,14 @@ async function openItemCatalogModal(agenteId, agentItens, refresh, opts = {}) {
             const chosen = items[Number(btn.dataset.addIdx)];
             if (!chosen) return;
             await runWithButtonLock(btn, async () => {
-              const { id: _id, agente_id: _aid, created_at: _cat, ...clean } = structuredClone(chosen);
+              const {
+                id: _id,
+                agente_id: _aid,
+                user_id: _uid,
+                created_at: _cat,
+                updated_at: _uat,
+                ...clean
+              } = structuredClone(chosen);
               try {
                 const created = await repository.createItem(agenteId, { ...clean, equipado: false });
                 if (created && Array.isArray(agentItens)) {
@@ -1589,11 +1596,12 @@ function openItemModal(agenteId, tipoDefault, existing, refresh, modalOpts = {})
 
             try {
               if (saveToCustomLibrary) {
-                await repository.createCustomItem(payload);
+                const { equipado: _equipado, ...customPayload } = payload;
+                await repository.createCustomItem(customPayload);
                 closeModal();
-                showNoticeToast('Salvo em Meus Itens', `"${payload.nome}" foi adicionado à sua biblioteca pessoal.`);
+                showNoticeToast('Salvo em Meus Itens', `"${customPayload.nome}" foi adicionado à sua biblioteca pessoal.`);
                 if (typeof onCustomSaved === 'function') {
-                  onCustomSaved(payload.tipo);
+                  onCustomSaved(customPayload.tipo);
                 }
                 return;
               }

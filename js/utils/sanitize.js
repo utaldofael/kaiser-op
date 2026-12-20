@@ -159,10 +159,15 @@ export function normalizeAgente(raw, { preserveId = false, preserveTimestamps = 
   const pericias = createEmptyPericias();
   for (const meta of PERICIAS_LIST) {
     const entry = isPlainObject(rawPericias[meta.id]) ? rawPericias[meta.id] : {};
-    pericias[meta.id] = {
+    const normalizedEntry = {
       treino: normalizeTreino(entry.treino),
       outros: toSafeNumber(entry.outros, 0, { min: -99, max: 99, integer: true }),
     };
+    const rawAttr = typeof entry.atributo === 'string' ? entry.atributo.trim().toLowerCase() : '';
+    if (VALID_ATTR_KEYS.has(rawAttr)) {
+      normalizedEntry.atributo = rawAttr;
+    }
+    pericias[meta.id] = normalizedEntry;
   }
 
   const rawDesc = isPlainObject(raw.descricao) ? raw.descricao : {};
@@ -276,7 +281,7 @@ export function normalizeHabilidade(raw) {
   }
 
   const rawFonte = toSafeString(raw.fonte, 'custom', 20).trim();
-  return {
+  const normalized = {
     nome: toSafeString(raw.nome, '', 200).trim() || 'Habilidade',
     fonte: VALID_HABILIDADE_FONTES.has(rawFonte) ? rawFonte : 'custom',
     categoria: toSafeString(raw.categoria, 'Geral', 80).trim() || 'Geral',
@@ -284,6 +289,17 @@ export function normalizeHabilidade(raw) {
     descricao: toSafeString(raw.descricao, '', 10000).trim(),
     imagem_url: sanitizeImageUrl(raw.imagem_url),
   };
+
+  const elemento = toSafeString(raw.elemento, '', 60).trim();
+  if (elemento) {
+    normalized.elemento = elemento;
+  }
+  const trilha = toSafeString(raw.trilha, '', 120).trim();
+  if (trilha) {
+    normalized.trilha = trilha;
+  }
+
+  return normalized;
 }
 
 export function normalizeRitual(raw) {
