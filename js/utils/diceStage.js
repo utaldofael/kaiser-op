@@ -162,8 +162,15 @@ function getDieShapeKind(sides) {
 
 function renderDieChipHtml(die) {
   const kind = getDieShapeKind(die.sides);
-  const stateCls = die.kept === true ? 'is-chosen' : die.kept === false ? 'is-discarded' : '';
+  const stateCls = [
+    die.kept === true ? 'is-chosen' : die.kept === false ? 'is-discarded' : '',
+    die.exploded ? 'is-exploded' : '',
+    die.isExtra ? 'is-explosion-extra' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   const finalVal = escapeHtml(String(die.value));
+  const starHtml = die.exploded ? ' <span class="die-explode-star" title="Explodiu (+1d6)">★</span>' : '';
 
   return `
     <span
@@ -171,9 +178,10 @@ function renderDieChipHtml(die) {
       data-die-sides="${die.sides}"
       data-die-value="${finalVal}"
       data-die-kept="${die.kept === true ? 'true' : die.kept === false ? 'false' : 'neutral'}"
+      ${die.isExtra ? 'title="Dado adicional de explosão (Motosserra)"' : ''}
     >
-      <span class="die-type-tag">d${die.sides}</span>
-      <strong class="die-val-num">${finalVal}</strong>
+      <span class="die-type-tag">${die.isExtra ? '+d' : 'd'}${die.sides}</span>
+      <strong class="die-val-num">${finalVal}${starHtml}</strong>
     </span>
   `;
 }
@@ -212,6 +220,10 @@ function renderEntryHtml(entry, entryIdx) {
   const elemBadgeHtml = elementKey
     ? `<span class="dice-elem-pill elem-${elementKey}">${escapeHtml(ELEMENT_LABELS[elementKey] || elementKey)}</span>`
     : '';
+  const explosionBadgeHtml =
+    Number(entry.explosionCount) > 0
+      ? `<span class="badge badge-accent dice-explode-badge" title="Dados extras gerados por 6 no d6">★ Explosão +${entry.explosionCount}d6</span>`
+      : '';
 
   return `
     <section
@@ -229,6 +241,7 @@ function renderEntryHtml(entry, entryIdx) {
           <span class="dice-entry-label">${escapeHtml(entry.label || 'Rolagem')}</span>
         </div>
         <div class="dice-entry-meta-badges">
+          ${explosionBadgeHtml}
           ${elemBadgeHtml}
           ${dtHtml}
           <span class="dice-entry-badge">${badgeHtml}</span>

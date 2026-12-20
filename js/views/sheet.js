@@ -16,6 +16,7 @@ import {
   calcPericiaTotal,
   calcRecursosMax,
 } from '../rules/ordem-v13.js';
+import { loadMelhoriasCatalog } from '../rules/melhorias.js';
 import { rollOrdemTest } from '../services/dice.js';
 import { repository } from '../services/repository.js';
 import { renderCombateTab } from '../tabs/combate.js';
@@ -141,6 +142,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
       repository.listHabilidades(agenteId),
       repository.listRituais(agenteId),
       repository.listItens(agenteId),
+      loadMelhoriasCatalog(),
     ]);
   };
 

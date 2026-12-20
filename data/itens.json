@@ -77,7 +77,7 @@
     "categoria": 0,
     "espacos": 1,
     "detalhes": {
-      "dano": "1d6",
+      "dano": "1d6/1d8",
       "critico_margem": 20,
       "critico_multiplicador": 2,
       "alcance": "-",
@@ -181,7 +181,7 @@
     "categoria": 1,
     "espacos": 1,
     "detalhes": {
-      "dano": "1d8",
+      "dano": "1d8/1d10",
       "critico_margem": 19,
       "critico_multiplicador": 2,
       "alcance": "-",

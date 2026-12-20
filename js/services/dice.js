@@ -32,7 +32,8 @@ export function rollOrdemTest(label, atributoValor, bonus = 0, options = {}) {
 
   const sign = mod > 0 ? `+${mod}` : mod < 0 ? `${mod}` : '';
   const modeLabel = keepMode === 'max' ? 'maior' : 'menor';
-  const detail = `${diceCount}d20 (${modeLabel}) [${rolls.join(', ')}] ${sign}`.trim();
+  const noteSuffix = options?.note ? ` · ${options.note}` : '';
+  const detail = `${diceCount}d20 (${modeLabel}) [${rolls.join(', ')}] ${sign}${noteSuffix}`.trim();
   const dice = rolls.map((value, idx) => ({
     sides: 20,
     value,
@@ -56,8 +57,17 @@ export function rollOrdemTest(label, atributoValor, bonus = 0, options = {}) {
 export function rollFormula(label, formula, options = {}) {
   const clean = String(formula || '').replace(/\s+/g, '').toLowerCase();
   const tokenRegex = /([+-]?)(\d+d\d+|\d+)/g;
+  const explodeCfg = options?.explodeOn
+    ? {
+        sides: Number(options.explodeOn.sides) || 6,
+        value: Number(options.explodeOn.value) || 6,
+        maxExtras: Math.min(50, Math.max(1, Number(options.explodeOn.maxExtras) || 30)),
+      }
+    : null;
+
   let match;
   let total = 0;
+  let explosionCount = 0;
   const parts = [];
   const dice = [];
 
@@ -70,12 +80,39 @@ export function rollFormula(label, formula, options = {}) {
       const count = Math.min(50, Math.max(1, parseInt(countStr, 10) || 1));
       const sides = Math.min(1000, Math.max(2, parseInt(sidesStr, 10) || 6));
       const rolls = Array.from({ length: count }, () => rollDie(sides));
-      const subtotal = rolls.reduce((a, b) => a + b, 0) * sign;
-      total += subtotal;
-      parts.push(`${sign < 0 ? '-' : parts.length ? '+' : ''}${token}[${rolls.join(',')}]`);
+      const extraRolls = [];
+
+      const shouldExplode = Boolean(explodeCfg && sign > 0 && sides === explodeCfg.sides);
+      let pendingExplosions = 0;
+
       for (const value of rolls) {
-        dice.push({ sides, value, kept: null });
+        const exploded = shouldExplode && value === explodeCfg.value;
+        if (exploded) pendingExplosions += 1;
+        dice.push({ sides, value, kept: null, exploded, isExtra: false });
       }
+
+      while (shouldExplode && pendingExplosions > 0 && explosionCount < explodeCfg.maxExtras) {
+        pendingExplosions -= 1;
+        const extraVal = rollDie(sides);
+        const explodedAgain = extraVal === explodeCfg.value;
+        if (explodedAgain) pendingExplosions += 1;
+        explosionCount += 1;
+        extraRolls.push(extraVal);
+        dice.push({ sides, value: extraVal, kept: null, exploded: explodedAgain, isExtra: true });
+      }
+
+      const subtotal = (rolls.reduce((a, b) => a + b, 0) + extraRolls.reduce((a, b) => a + b, 0)) * sign;
+      total += subtotal;
+
+      const baseFmt = rolls.map((v) => (shouldExplode && v === explodeCfg.value ? `${v}★` : String(v))).join(',');
+      let segText = `${sign < 0 ? '-' : parts.length ? '+' : ''}${token}[${baseFmt}]`;
+      if (extraRolls.length) {
+        const extraFmt = extraRolls
+          .map((v) => (v === explodeCfg.value ? `${v}★` : String(v)))
+          .join(',');
+        segText += ` + Explosão(${extraRolls.length}d${sides})[${extraFmt}]`;
+      }
+      parts.push(segText);
     } else {
       const val = parseInt(token, 10) * sign;
       total += val;
@@ -103,10 +140,11 @@ export function rollFormula(label, formula, options = {}) {
     detail,
     natural: null,
     dice,
+    explosionCount,
     element: options?.element || null,
     agent: options?.agent || null,
   });
-  return { total, detail };
+  return { total, detail, explosionCount, dice };
 }
 
 export function showRollToast({ label, total, detail, natural = null, dice = [] }) {

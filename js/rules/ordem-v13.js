@@ -640,7 +640,57 @@ function addExtraDiceToFormula(formula, extraDice) {
  * Calcula todos os bônus passivos de Habilidades (Origens, Classe, Trilhas e Poderes Paranormais)
  * aplicáveis a um ataque específico na aba COMBATE.
  */
-export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], itens = [], ammoItem = null) {
+/**
+ * Retorna opções de empunhadura (1 Mão vs 2 Mãos) para armas versáteis ou com dano duplo ("1d6/1d8").
+ */
+export function getVersatileDamageOptions(attack, linkedItem = null) {
+  const rawDano = String(linkedItem?.detalhes?.dano || attack?.dano || '').trim();
+  const nomeNorm = normalizeRuleText(attack?.nome || linkedItem?.nome || '');
+
+  if (rawDano.includes('/')) {
+    const [d1, d2] = rawDano.split('/').map((s) => s.trim());
+    if (d1 && d2) {
+      const isCoronhada = nomeNorm.includes('coronhada');
+      return {
+        oneHand: d1,
+        twoHand: d2,
+        oneLabel: isCoronhada ? 'Leve/1 Mão' : '1 Mão',
+        twoLabel: '2 Mãos',
+      };
+    }
+  }
+
+  const sec = String(attack?.dano_secundario || linkedItem?.detalhes?.dano_secundario || '').trim();
+  if (sec) {
+    return {
+      oneHand: rawDano || '1d6',
+      twoHand: sec,
+      oneLabel: '1 Mão',
+      twoLabel: '2 Mãos',
+    };
+  }
+
+  if (nomeNorm === 'bastao') {
+    return { oneHand: '1d6', twoHand: '1d8', oneLabel: '1 Mão', twoLabel: '2 Mãos' };
+  }
+  if (nomeNorm === 'espada') {
+    return { oneHand: '1d8', twoHand: '1d10', oneLabel: '1 Mão', twoLabel: '2 Mãos' };
+  }
+  if (nomeNorm.includes('coronhada')) {
+    return { oneHand: '1d4', twoHand: '1d6', oneLabel: 'Leve/1 Mão', twoLabel: '2 Mãos' };
+  }
+
+  return null;
+}
+
+export function calcBonusAtaqueHabilidades(
+  agente,
+  attack,
+  habilidades = [],
+  itens = [],
+  ammoItem = null,
+  combatOpts = {}
+) {
   const habs = Array.isArray(habilidades) ? habilidades : [];
   const linkedItem = attack?.source_item_id
     ? (itens || []).find((i) => i.id === attack.source_item_id)
@@ -667,6 +717,13 @@ export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], ite
     (subNorm.includes('corpo a corpo') || periciaNorm === 'luta' || alcanceNorm === '-' || alcanceNorm === '');
 
   const isTatica = subNorm.includes('tatica');
+  const isMotosserra = /motosserra|motoserra/.test(nomeNorm);
+  const isFuzilPrecisao = /fuzil de precis/.test(nomeNorm);
+  const pontariaTreino = Number(agente?.pericias?.pontaria?.treino) || 0;
+  const canSnipeAim = isFuzilPrecisao && pontariaTreino >= 10;
+  const isAiming = Boolean(canSnipeAim && combatOpts?.isAiming);
+  const versatile = getVersatileDamageOptions(attack, linkedItem);
+  const gripMode = combatOpts?.gripMode === '2h' ? '2h' : '1h';
 
   const agi = Number(agente?.atributos?.agi ?? 1);
   const intAttr = Number(agente?.atributos?.int ?? 1);
@@ -677,8 +734,19 @@ export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], ite
   let extraDice = 0;
   let margemBonus = 0;
   let multBonus = 0;
+  let attackDiceDelta = 0;
   const fontes = [];
   const danoExtraAuto = [];
+
+  if (isMotosserra) {
+    attackDiceDelta -= 1;
+    fontes.push('Motosserra: -1d20');
+    fontes.push('Explosiva: 6 no d6 → +1d6');
+  }
+  if (isAiming) {
+    margemBonus += 5;
+    fontes.push('Mirando (+5 margem)');
+  }
 
   const seen = new Set();
   for (const hab of habs) {
@@ -773,11 +841,22 @@ export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], ite
     }
   }
 
-  const baseFormulaFromWeapon = weaponEff ? weaponEff.danoBaseEfetivo : attack?.dano || '1d4';
+  const rawWeaponDano = versatile
+    ? gripMode === '2h'
+      ? versatile.twoHand
+      : versatile.oneHand
+    : attack?.dano || '1d4';
+
+  const baseFormulaFromWeapon = weaponEff
+    ? versatile
+      ? addExtraDiceToFormula(rawWeaponDano, weaponEff.melhoriasIds.includes('calibre_grosso') ? 1 : 0)
+      : weaponEff.danoBaseEfetivo
+    : rawWeaponDano;
   const danoBase = addExtraDiceToFormula(baseFormulaFromWeapon, extraDice);
   const baseMargem = weaponEff ? weaponEff.margemEfetiva : Number(attack?.critico_margem) || 20;
   const baseMult = weaponEff ? weaponEff.multEfetivo : Number(attack?.critico_multiplicador) || 2;
-  const effectiveMargem = Math.max(1, Math.min(20, baseMargem - margemBonus));
+  const minMargem = isAiming ? 2 : 1;
+  const effectiveMargem = Math.max(minMargem, Math.min(20, baseMargem - margemBonus));
   const effectiveMult = Math.max(2, baseMult + multBonus);
   const effectiveAlcance = weaponEff ? weaponEff.alcanceEfetivo : attack?.alcance || '-';
 
@@ -787,13 +866,20 @@ export function calcBonusAtaqueHabilidades(agente, attack, habilidades = [], ite
     extraDice,
     margemBonus,
     multBonus,
+    attackDiceDelta,
+    explodingD6: isMotosserra,
+    isFuzilPrecisao,
+    canSnipeAim,
+    isAiming,
+    versatile,
+    gripMode,
     danoBase,
     effectiveMargem,
     effectiveMult,
     effectiveAlcance,
     danoExtraAuto,
     fontes,
-    classificacao: { isCorpoACorpo, isArmaFogo, isDisparo, isTatica },
+    classificacao: { isCorpoACorpo, isArmaFogo, isDisparo, isTatica, isMotosserra, isFuzilPrecisao },
   };
 }
 
