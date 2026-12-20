@@ -35,6 +35,16 @@ export function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function toSafeBoolean(value, fallback = false) {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const norm = value.trim().toLowerCase();
+    if (norm === 'true') return true;
+    if (norm === 'false') return false;
+  }
+  return fallback;
+}
+
 /**
  * Converte um valor arbitrário em número finito seguro.
  * Rejeita strings não numéricas, HTML, objetos, arrays, booleanos, NaN e Infinity.
@@ -270,6 +280,7 @@ export function normalizeHabilidade(raw) {
     nome: toSafeString(raw.nome, '', 200).trim() || 'Habilidade',
     fonte: VALID_HABILIDADE_FONTES.has(rawFonte) ? rawFonte : 'custom',
     categoria: toSafeString(raw.categoria, 'Geral', 80).trim() || 'Geral',
+    afinidade: toSafeBoolean(raw.afinidade, false),
     descricao: toSafeString(raw.descricao, '', 10000).trim(),
     imagem_url: sanitizeImageUrl(raw.imagem_url),
   };
@@ -368,6 +379,7 @@ export function normalizeItem(raw) {
       : [],
     detalhes,
     descricao: toSafeString(raw.descricao, '', 10000).trim(),
+    imagem_url: sanitizeImageUrl(raw.imagem_url),
   };
 }
 
