@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Onda B3.3 — Migração Local -> Nuvem (Segura, Não Destrutiva e Serializada)</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+  </style>
+</head>
+<body>
+  <h1>Onda B3.3 — Migração Local -> Nuvem (Segura, Não Destrutiva e Serializada)</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+
+  <script type="module">
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+    import { createSupabaseAdapter } from '../js/services/supabaseAdapter.js';
+    import {
+      getMigrationManifestKey,
+      inspectLocalDataForMigration,
+      migrateLocalToSupabase,
+      readMigrationManifest,
+      reconcileRemoteAgente,
+    } from '../js/services/migrationService.js';
+
+    const CUSTOM_ITENS_KEY = 'kaiser_op_custom_itens_v1';
+    const USER_A = 'user-aaa-111';
+    const USER_B = 'user-bbb-222';
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const backupCustom = localStorage.getItem(CUSTOM_ITENS_KEY);
+    const results = [];
+    const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    /**
+     * Mock isolado de Supabase com isolamento RLS por `currentUserId`,
+     * índice único `(user_id, source_local_id)`, ON DELETE CASCADE em `agentes`,
+     * latência configurável e contadores explícitos de operações de escrita.
+     */
+    function createCloudMock({ currentUserId = USER_A, delayMs = 0 } = {}) {
+      let activeUser = currentUserId;
+      let seq = 1;
+      const log = [];
+      const store = {
+        agentes: [],
+        agente_itens: [],
+        agente_ataques: [],
+        agente_habilidades: [],
+        agente_rituais: [],
+        usuario_itens_custom: [],
+      };
+      let hooks = {
+        dropResponseAfterInsertTable: null,
+        failInsertTableOnce: null,
+        failSelectOnce: false,
+        failDeleteOnce: false,
+      };
+
+      const ownedAgenteIds = () =>
+        new Set(store.agentes.filter((a) => a.user_id === activeUser).map((a) => a.id));
+
+      return {
+        log,
+        store,
+        setUser(uid) { activeUser = uid; },
+        setHooks(next) { hooks = { ...hooks, ...next }; },
+        countOps(op, table = null) {
+          return log.filter((e) => e.op === op && (!table || e.table === table)).length;
+        },
+        from(table) {
+          return {
+            select() {
+              const filters = [];
+              const exec = async () => {
+                if (delayMs > 0) await wait(delayMs);
+                if (hooks.failSelectOnce) {
+                  hooks.failSelectOnce = false;
+                  throw new TypeError('Failed to fetch');
+                }
+                let rows = [...(store[table] || [])];
+                if (table === 'agentes' || table === 'usuario_itens_custom') {
+                  rows = rows.filter((r) => r.user_id === activeUser);
+                } else {
+                  const owned = ownedAgenteIds();
+                  rows = rows.filter((r) => owned.has(r.agente_id));
+                }
+                for (const f of filters) rows = rows.filter((r) => r[f.col] === f.val);
+                return { data: structuredClone(rows), error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                order() { return builder; },
+                maybeSingle: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                single: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                then: (res, rej) => exec().then(res, rej),
+              };
+              return builder;
+            },
+            insert(payload) {
+              const rowsIn = Array.isArray(payload) ? payload : [payload];
+
+              const runInsert = async () => {
+                if (delayMs > 0) await wait(delayMs);
+                log.push({ op: 'insert', table, user: activeUser, count: rowsIn.length });
+
+                if (hooks.failInsertTableOnce === table) {
+                  hooks.failInsertTableOnce = null;
+                  throw new TypeError('Failed to fetch');
+                }
+
+                if (table === 'agentes' || table === 'usuario_itens_custom') {
+                  for (const r of rowsIn) {
+                    if (r.source_local_id) {
+                      const dup = store[table].some(
+                        (ex) => ex.user_id === activeUser && ex.source_local_id === r.source_local_id
+                      );
+                      if (dup) {
+                        return { data: null, error: { code: '23505', status: 409, message: 'duplicate key' } };
+                      }
+                    }
+                  }
+                }
+
+                const inserted = rowsIn.map((r) => {
+                  const row = {
+                    id: `50000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`,
+                    ...(table === 'agentes' || table === 'usuario_itens_custom' ? { user_id: activeUser } : {}),
+                    ...(table === 'agentes' ? { version: 1 } : {}),
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                    ...structuredClone(r),
+                  };
+                  store[table].push(row);
+                  return structuredClone(row);
+                });
+
+                if (hooks.dropResponseAfterInsertTable === table) {
+                  hooks.dropResponseAfterInsertTable = null;
+                  throw new TypeError('Failed to fetch');
+                }
+
+                return { data: Array.isArray(payload) ? inserted : inserted[0], error: null };
+              };
+
+              return {
+                select: () => ({
+                  single: async () => {
+                    const res = await runInsert();
+                    if (res.error) return res;
+                    return { data: Array.isArray(res.data) ? res.data[0] : res.data, error: null };
+                  },
+                  maybeSingle: async () => {
+                    const res = await runInsert();
+                    if (res.error) return res;
+                    return { data: Array.isArray(res.data) ? res.data[0] || null : res.data, error: null };
+                  },
+                  then: (res, rej) => runInsert().then(res, rej),
+                }),
+                then: (res, rej) => runInsert().then(res, rej),
+              };
+            },
+            update(patch) {
+              const filters = [];
+              const execUpdate = async () => {
+                if (delayMs > 0) await wait(delayMs);
+                log.push({ op: 'update', table, user: activeUser });
+                const idx = (store[table] || []).findIndex((r) =>
+                  filters.every((f) => r[f.col] === f.val)
+                );
+                if (idx === -1) return { data: null, error: null };
+                store[table][idx] = {
+                  ...store[table][idx],
+                  ...structuredClone(patch),
+                  version: (store[table][idx].version || 1) + 1,
+                };
+                return { data: structuredClone(store[table][idx]), error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                select: () => ({ maybeSingle: execUpdate, single: execUpdate }),
+              };
+              return builder;
+            },
+            delete() {
+              return {
+                eq: async (col, val) => {
+                  if (delayMs > 0) await wait(delayMs);
+                  log.push({ op: 'delete', table, user: activeUser, col, val });
+                  if (hooks.failDeleteOnce) {
+                    hooks.failDeleteOnce = false;
+                    throw new TypeError('Failed to fetch');
+                  }
+                  if (table === 'agentes' && col === 'id') {
+                    store.agentes = store.agentes.filter((a) => !(a.id === val && a.user_id === activeUser));
+                    for (const sub of ['agente_itens', 'agente_ataques', 'agente_habilidades', 'agente_rituais']) {
+                      store[sub] = store[sub].filter((r) => r.agente_id !== val);
+                    }
+                  } else {
+                    store[table] = (store[table] || []).filter((r) => r[col] !== val);
+                  }
+                  return { error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    }
+
+    function clearTestStorage() {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(CUSTOM_ITENS_KEY);
+      localStorage.removeItem(getMigrationManifestKey(USER_A));
+      localStorage.removeItem(getMigrationManifestKey(USER_B));
+    }
+
+    async function runTest(num, name, fn) {
+      clearTestStorage();
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      }
+    }
+
+    // 1. Migração completa de múltiplos agentes e Meus Itens
+    await runTest(1, 'Migração completa de múltiplos agentes (com subtabelas) e Meus Itens', async () => {
+      const a1 = await localAdapter.createAgente({ nome: 'Arthur', classe: 'Combatente', nex: 20 });
+      const a2 = await localAdapter.createAgente({ nome: 'Dante', classe: 'Ocultista', nex: 35 });
+      await localAdapter.createSubItem('agente_rituais', a2.id, { nome: 'Decadência', elemento: 'Morte', circulo: 1 });
+      await localAdapter.createCustomItem({ nome: 'Bússola Paranormal', tipo: 'amaldicoado', espacos: 1, equipado: true });
+
+      const plan = await inspectLocalDataForMigration(USER_A);
+      assert(plan.totals.agentes === 2 && plan.totals.customItens === 1, 'Plano inicial incorreto');
+
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      const supa = createSupabaseAdapter(cloud);
+      const events = [];
+      const res = await migrateLocalToSupabase({
+        userId: USER_A,
+        localAdapter,
+        supabaseAdapter: supa,
+        onProgress: (ev) => events.push(ev),
+      });
+
+      assert(res.agentes.migrated === 2 && res.agentes.failed === 0, 'Resumo de agentes incorreto');
+      assert(res.customItens.migrated === 1 && res.customItens.failed === 0, 'Resumo de Meus Itens incorreto');
+      assert(cloud.countOps('delete') === 0, 'Migração normal nunca deveria executar DELETE');
+      assert(cloud.store.agentes.length === 2 && cloud.store.agente_rituais.length === 1, 'Registros remotos ausentes');
+      assert(cloud.store.usuario_itens_custom.length === 1 && !('equipado' in cloud.store.usuario_itens_custom[0]), 'Item customizado incorreto');
+      assert(events.length >= 3, 'Callback onProgress não recebeu eventos');
+    });
+
+    // 2. Segunda execução sem duplicações (idempotência)
+    await runTest(2, 'Segunda execução (mesmo com manifesto apagado) não gera duplicações nem DELETEs', async () => {
+      await localAdapter.createAgente({ nome: 'Joui', classe: 'Combatente', nex: 15 });
+      await localAdapter.createCustomItem({ nome: 'Katana Custom', tipo: 'arma', espacos: 1 });
+
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      const supa = createSupabaseAdapter(cloud);
+      await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa });
+
+      localStorage.removeItem(getMigrationManifestKey(USER_A));
+      const insertsBefore = cloud.countOps('insert');
+      const res2 = await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa });
+
+      assert(res2.agentes.migrated === 0 && res2.agentes.skipped === 1, '2ª execução deveria reconciliar sem duplicar agente');
+      assert(res2.customItens.migrated === 0 && res2.customItens.skipped === 1, '2ª execução deveria reconciliar sem duplicar item');
+      assert(cloud.countOps('insert') === insertsBefore, '2ª execução não deveria executar novos INSERTs');
+      assert(cloud.countOps('delete') === 0, '2ª execução nunca deveria executar DELETE');
+      assert(cloud.store.agentes.length === 1 && cloud.store.usuario_itens_custom.length === 1, 'Duplicatas criadas');
+    });
+
+    // 3. Resposta HTTP perdida após INSERT confirmado no banco
+    await runTest(3, 'Resposta HTTP perdida após INSERT confirmado reconcilia na retomada sem duplicar', async () => {
+      await localAdapter.createAgente({ nome: 'Liz', classe: 'Especialista', nex: 25 });
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      const supa = createSupabaseAdapter(cloud);
+
+      cloud.setHooks({ dropResponseAfterInsertTable: 'agentes' });
+      const run1 = await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa });
+      assert(run1.agentes.failed === 1 && cloud.store.agentes.length === 1, 'Estado pós-resposta perdida incorreto');
+
+      const insertsBefore = cloud.countOps('insert');
+      const run2 = await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa });
+      assert(run2.agentes.skipped === 1 && run2.agentes.migrated === 0, 'Retomada deveria reconciliar agente já inserido');
+      assert(cloud.countOps('insert') === insertsBefore, 'Retomada não deveria disparar novo INSERT');
+      assert(cloud.countOps('delete') === 0, 'Retomada nunca deveria executar DELETE');
+    });
+
+    // 4. Queda de rede no meio da fila e retomada
+    await runTest(4, 'Queda de rede no meio da fila permite retomada sem duplicar quem já migrou', async () => {
+      await localAdapter.createAgente({ nome: 'Agente 1', classe: 'Combatente', nex: 5 });
+      await localAdapter.createAgente({ nome: 'Agente 2', classe: 'Especialista', nex: 10 });
+
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      const supa = createSupabaseAdapter(cloud);
+
+      cloud.setHooks({ failInsertTableOnce: 'agentes' });
+      const run1 = await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa });
+      assert(run1.agentes.failed === 1 && run1.agentes.migrated === 1, '1ª execução deveria ter 1 falha + 1 sucesso');
+
+      const run2 = await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa });
+      assert(run2.agentes.migrated === 1 && run2.agentes.skipped === 1 && run2.agentes.failed === 0, 'Retomada incompleta');
+      assert(cloud.store.agentes.length === 2 && cloud.countOps('delete') === 0, 'Estado final incorreto');
+    });
+
+    // 5. Agente inválido não interrompe a migração dos demais
+    await runTest(5, 'Agente local inválido falha isoladamente sem interromper os agentes válidos', async () => {
+      await localAdapter.createAgente({ nome: 'Válido', classe: 'Ocultista', nex: 10 });
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      raw.agentes.push({ id: 'invalid-local-1', nome: '   ', classe: 'Combatente' });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(raw));
+
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      const res = await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: createSupabaseAdapter(cloud) });
+      assert(res.agentes.migrated === 1 && res.agentes.failed === 1, 'Isolamento de falha incorreto');
+      assert(cloud.store.agentes.length === 1 && cloud.store.agentes[0].nome === 'Válido', 'Agente válido não migrado');
+    });
+
+    // 6. Preservação integral dos dois armazenamentos locais
+    await runTest(6, 'Migração preserva integralmente kaiser_op_db_v1 e kaiser_op_custom_itens_v1', async () => {
+      await localAdapter.createAgente({ nome: 'Preservado', classe: 'Combatente', nex: 5 });
+      await localAdapter.createCustomItem({ nome: 'Item Preservado', tipo: 'geral', espacos: 1 });
+
+      const beforeDb = localStorage.getItem(STORAGE_KEY);
+      const beforeCustom = localStorage.getItem(CUSTOM_ITENS_KEY);
+
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: createSupabaseAdapter(cloud) });
+
+      assert(localStorage.getItem(STORAGE_KEY) === beforeDb, 'kaiser_op_db_v1 foi modificado');
+      assert(localStorage.getItem(CUSTOM_ITENS_KEY) === beforeCustom, 'kaiser_op_custom_itens_v1 foi modificado');
+    });
+
+    // 7. Isolamento de manifestos e dados remotos entre usuários
+    await runTest(7, 'Manifestos locais e registros remotos permanecem isolados entre USER_A e USER_B', async () => {
+      await localAdapter.createAgente({ nome: 'Compartilhado Local', classe: 'Especialista', nex: 10 });
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      const supa = createSupabaseAdapter(cloud);
+
+      await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa });
+      const planB = await inspectLocalDataForMigration(USER_B);
+      assert(planB.totals.pendingAgentes === 1 && planB.totals.migratedAgentes === 0, 'Manifesto vazou entre usuários');
+
+      cloud.setUser(USER_B);
+      const resB = await migrateLocalToSupabase({ userId: USER_B, localAdapter, supabaseAdapter: supa });
+      assert(resB.agentes.migrated === 1 && cloud.store.agentes.length === 2, 'USER_B deveria ter cópia isolada');
+    });
+
+    // 8. SEGURANÇA: Agente remoto com menos itens (manifesto ausente OU pending) NUNCA sofre DELETE/substituição automática
+    await runTest(8, 'Segurança: agente remoto editado com menos itens (manifesto ausente ou pending) é 100% preservado como needs_reconciliation', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Versão Local Antiga', classe: 'Ocultista', nex: 10 });
+      await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Item 1', tipo: 'geral' });
+      await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Item 2', tipo: 'geral' });
+      await localAdapter.createSubItem('agente_rituais', ag.id, { nome: 'Cinerária', elemento: 'Medo', circulo: 1 });
+
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      const supa = createSupabaseAdapter(cloud);
+
+      // Simula agente já existente e editado na nuvem (version 5, nome evoluído, 1 item removido legitimamente)
+      cloud.store.agentes.push({
+        id: '50000000-0000-4000-8000-000000000777',
+        user_id: USER_A,
+        source_local_id: ag.id,
+        nome: 'Versão Remota Evoluída',
+        classe: 'Ocultista',
+        nex: 45,
+        version: 5,
+      });
+      cloud.store.agente_itens.push({
+        id: '50000000-0000-4000-8000-000000000778',
+        agente_id: '50000000-0000-4000-8000-000000000777',
+        nome: 'Item Remoto Novo',
+        tipo: 'geral',
+      });
+
+      // Caso A: manifesto totalmente ausente
+      const runAbsent = await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa });
+      assert(runAbsent.agentes.needsReconciliation === 1, 'Deveria marcar needs_reconciliation com manifesto ausente');
+      assert(cloud.countOps('delete') === 0, 'PROIBIDO executar DELETE automático');
+      assert(cloud.countOps('insert', 'agentes') === 0, 'PROIBIDO executar INSERT substitutivo automático');
+      assert(cloud.store.agentes[0].nome === 'Versão Remota Evoluída' && cloud.store.agentes[0].version === 5, 'Dados remotos foram alterados!');
+
+      const detail = runAbsent.details.agentes[0];
+      assert(detail.remoteId === '50000000-0000-4000-8000-000000000777', 'remoteId ausente no diagnóstico');
+      assert(detail.remoteVersion === 5, 'remoteVersion ausente no diagnóstico');
+      assert(detail.missingSubtables.includes('agente_itens') && detail.missingSubtables.includes('agente_rituais'), 'missingSubtables incorreto');
+      assert(detail.counts.agente_itens.local === 2 && detail.counts.agente_itens.remote === 1, 'counts de subtabelas incorretos');
+
+      // Caso B: manifesto explicitamente em estado `pending`
+      localStorage.setItem(
+        getMigrationManifestKey(USER_A),
+        JSON.stringify({ version: 1, userId: USER_A, agentes: { [ag.id]: { status: 'pending' } }, customItens: {} })
+      );
+      const runPending = await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa });
+      assert(runPending.agentes.needsReconciliation === 1, 'Manifesto pending nunca autoriza exclusão');
+      assert(cloud.countOps('delete') === 0 && cloud.store.agentes[0].nome === 'Versão Remota Evoluída', 'Dados remotos destruídos com manifesto pending!');
+    });
+
+    // 9. Preservação de referências entre armas, munições e ataques na migração
+    await runTest(9, 'Migração preserva referências remapeadas entre 2 armas, munição compartilhada e ataques', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Arsenal', classe: 'Combatente', nex: 15 });
+      const arma1 = await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Pistola', tipo: 'arma', equipado: true });
+      const arma2 = await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Submetralhadora', tipo: 'arma', equipado: true });
+      const ammo = await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Balas Curtas', tipo: 'municao', equipado: false });
+      await localAdapter.createSubItem('agente_ataques', ag.id, { nome: 'Pistola', dano: '1d12', source_item_id: arma1.id, selected_ammo_id: ammo.id });
+      await localAdapter.createSubItem('agente_ataques', ag.id, { nome: 'Submetralhadora', dano: '2d6', source_item_id: arma2.id, selected_ammo_id: ammo.id });
+
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: createSupabaseAdapter(cloud) });
+
+      const cArma1 = cloud.store.agente_itens.find((i) => i.nome === 'Pistola');
+      const cArma2 = cloud.store.agente_itens.find((i) => i.nome === 'Submetralhadora');
+      const cAmmo = cloud.store.agente_itens.find((i) => i.nome === 'Balas Curtas');
+      const cAtk1 = cloud.store.agente_ataques.find((a) => a.nome === 'Pistola');
+      const cAtk2 = cloud.store.agente_ataques.find((a) => a.nome === 'Submetralhadora');
+
+      assert(cAtk1.source_item_id === cArma1.id && cAtk2.source_item_id === cArma2.id, 'source_item_id quebrado');
+      assert(cAtk1.selected_ammo_id === cAmmo.id && cAtk2.selected_ammo_id === cAmmo.id, 'selected_ammo_id compartilhado quebrado');
+    });
+
+    // 10. Preservação de elemento, trilha, pericias[pid].atributo e tolerância a manifesto corrompido
+    await runTest(10, 'Migração preserva elemento, trilha e pericias[pid].atributo e tolera manifesto corrompido', async () => {
+      localStorage.setItem(getMigrationManifestKey(USER_A), '{json-quebrado');
+      const manifestRecovered = readMigrationManifest(USER_A);
+      assert(manifestRecovered.version === 1 && Object.keys(manifestRecovered.agentes).length === 0, 'Manifesto corrompido não tolerado');
+
+      const ag = await localAdapter.createAgente({
+        nome: 'Completo',
+        classe: 'Ocultista',
+        nex: 20,
+        pericias: { luta: { treino: 5, outros: 2, atributo: 'agi' } },
+      });
+      await localAdapter.createSubItem('agente_habilidades', ag.id, {
+        nome: 'Sangue de Ferro',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        elemento: 'Sangue',
+        trilha: 'Flagelador',
+        afinidade: true,
+        descricao: 'PV extra',
+      });
+
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      await migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: createSupabaseAdapter(cloud) });
+
+      assert(cloud.store.agentes[0].pericias?.luta?.atributo === 'agi', 'pericias.luta.atributo perdido');
+      assert(cloud.store.agente_habilidades[0].elemento === 'Sangue', 'elemento perdido');
+      assert(cloud.store.agente_habilidades[0].trilha === 'Flagelador', 'trilha perdida');
+      assert(cloud.store.agente_habilidades[0].afinidade === true, 'afinidade perdida');
+    });
+
+    // 11. reconcileRemoteAgente: keep_remote preserva dados remotos sem escrita destrutiva
+    await runTest(11, 'reconcileRemoteAgente(keep_remote) mantém agente remoto intacto, zero escritas e registra decisão', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Local', classe: 'Combatente', nex: 5 });
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      const supa = createSupabaseAdapter(cloud);
+      cloud.store.agentes.push({
+        id: '50000000-0000-4000-8000-000000000888',
+        user_id: USER_A,
+        source_local_id: ag.id,
+        nome: 'Remoto Mantido',
+        classe: 'Combatente',
+        nex: 30,
+        version: 4,
+      });
+
+      const res = await reconcileRemoteAgente({
+        userId: USER_A,
+        localId: ag.id,
+        strategy: 'keep_remote',
+        supabaseAdapter: supa,
+      });
+
+      assert(res.ok === true && res.status === 'migrated' && res.resolution === 'keep_remote', 'Retorno keep_remote inválido');
+      assert(cloud.countOps('delete') === 0 && cloud.countOps('insert') === 0 && cloud.countOps('update') === 0, 'keep_remote não pode executar escritas');
+      assert(cloud.store.agentes[0].nome === 'Remoto Mantido' && cloud.store.agentes[0].version === 4, 'Agente remoto alterado');
+      const manifest = readMigrationManifest(USER_A);
+      assert(manifest.agentes[ag.id].status === 'migrated' && manifest.agentes[ag.id].resolution === 'keep_remote', 'Decisão não registrada no manifesto');
+    });
+
+    // 12. reconcileRemoteAgente: replace_with_local exige expectedVersion, detecta conflito e bloqueia substituição não atômica
+    await runTest(12, 'reconcileRemoteAgente(replace_with_local) valida expectedVersion, detecta conflito e bloqueia DELETE+INSERT não atômico', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Local', classe: 'Combatente', nex: 5 });
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      const supa = createSupabaseAdapter(cloud);
+      cloud.store.agentes.push({
+        id: '50000000-0000-4000-8000-000000000999',
+        user_id: USER_A,
+        source_local_id: ag.id,
+        nome: 'Remoto v3',
+        classe: 'Combatente',
+        nex: 25,
+        version: 3,
+      });
+
+      // A) Sem expectedVersion -> VALIDATION_ERROR
+      const noVer = await reconcileRemoteAgente({
+        userId: USER_A,
+        localId: ag.id,
+        strategy: 'replace_with_local',
+        supabaseAdapter: supa,
+      });
+      assert(noVer.ok === false && noVer.code === 'VALIDATION_ERROR', `Esperado VALIDATION_ERROR, obtido ${noVer.code}`);
+
+      // B) Versão divergente -> SUPABASE_CONFLICT
+      const conflict = await reconcileRemoteAgente({
+        userId: USER_A,
+        localId: ag.id,
+        strategy: 'replace_with_local',
+        expectedVersion: 2,
+        supabaseAdapter: supa,
+      });
+      assert(conflict.ok === false && conflict.code === 'SUPABASE_CONFLICT' && conflict.currentVersion === 3, 'Deveria retornar SUPABASE_CONFLICT');
+
+      // C) Versão compatível -> bloqueado explicitamente (sem RPC atômica nesta etapa) e ZERO escritas destrutivas
+      const blocked = await reconcileRemoteAgente({
+        userId: USER_A,
+        localId: ag.id,
+        strategy: 'replace_with_local',
+        expectedVersion: 3,
+        supabaseAdapter: supa,
+      });
+      assert(blocked.ok === false && blocked.code === 'ATOMIC_REPLACE_NOT_SUPPORTED', `Esperado ATOMIC_REPLACE_NOT_SUPPORTED, obtido ${blocked.code}`);
+      assert(cloud.countOps('delete') === 0 && cloud.countOps('insert') === 0 && cloud.countOps('update') === 0, 'replace_with_local executou escrita indevida!');
+      assert(cloud.store.agentes[0].nome === 'Remoto v3' && cloud.store.agentes[0].version === 3, 'Agente remoto alterado');
+    });
+
+    // 13. Duas chamadas simultâneas para o mesmo usuário são serializadas sem duplicar
+    await runTest(13, 'Concorrência: duas chamadas simultâneas para o mesmo usuário são serializadas sem duplicatas', async () => {
+      await localAdapter.createAgente({ nome: 'Serializado', classe: 'Especialista', nex: 10 });
+      const cloud = createCloudMock({ currentUserId: USER_A, delayMs: 25 });
+      const supa = createSupabaseAdapter(cloud);
+
+      const [r1, r2] = await Promise.all([
+        migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa }),
+        migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: supa }),
+      ]);
+
+      assert(r1.agentes.migrated === 1 && r2.agentes.skipped === 1 && r2.agentes.migrated === 0, '2ª chamada deveria rodar após a 1ª e reconciliar');
+      assert(cloud.store.agentes.length === 1 && cloud.countOps('insert', 'agentes') === 1, 'Inserção concorrente duplicada');
+    });
+
+    // 14. Chamadas simultâneas para usuários diferentes executam sem bloqueio mútuo
+    await runTest(14, 'Concorrência: chamadas simultâneas para usuários diferentes executam independentemente', async () => {
+      await localAdapter.createAgente({ nome: 'MultiUser', classe: 'Combatente', nex: 5 });
+      const cloudA = createCloudMock({ currentUserId: USER_A, delayMs: 20 });
+      const cloudB = createCloudMock({ currentUserId: USER_B, delayMs: 20 });
+
+      const [rA, rB] = await Promise.all([
+        migrateLocalToSupabase({ userId: USER_A, localAdapter, supabaseAdapter: createSupabaseAdapter(cloudA) }),
+        migrateLocalToSupabase({ userId: USER_B, localAdapter, supabaseAdapter: createSupabaseAdapter(cloudB) }),
+      ]);
+
+      assert(rA.agentes.migrated === 1 && rB.agentes.migrated === 1, 'Usuários diferentes deveriam migrar independentemente');
+      assert(cloudA.store.agentes.length === 1 && cloudB.store.agentes.length === 1, 'Dados de cada usuário incorretos');
+    });
+
+    // 15. Falha de rede durante reconciliação não apaga nem altera dados remotos
+    await runTest(15, 'Falha de rede durante reconcileRemoteAgente preserva dados remotos e manifesto', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Rede', classe: 'Ocultista', nex: 10 });
+      const cloud = createCloudMock({ currentUserId: USER_A });
+      const supa = createSupabaseAdapter(cloud);
+      cloud.store.agentes.push({
+        id: '50000000-0000-4000-8000-000000001111',
+        user_id: USER_A,
+        source_local_id: ag.id,
+        nome: 'Remoto Intacto',
+        classe: 'Ocultista',
+        nex: 15,
+        version: 2,
+      });
+
+      cloud.setHooks({ failSelectOnce: true });
+      const res = await reconcileRemoteAgente({
+        userId: USER_A,
+        localId: ag.id,
+        strategy: 'keep_remote',
+        supabaseAdapter: supa,
+      });
+
+      assert(res.ok === false && res.code === 'SUPABASE_NETWORK', `Esperado SUPABASE_NETWORK, obtido ${res.code}`);
+      assert(cloud.countOps('delete') === 0 && cloud.countOps('insert') === 0 && cloud.countOps('update') === 0, 'Nenhuma escrita deveria ocorrer na falha de rede');
+      assert(cloud.store.agentes[0].nome === 'Remoto Intacto', 'Agente remoto alterado');
+    });
+
+    clearTestStorage();
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    if (backupCustom !== null) localStorage.setItem(CUSTOM_ITENS_KEY, backupCustom);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

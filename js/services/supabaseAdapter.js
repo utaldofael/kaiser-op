@@ -174,6 +174,7 @@ export const TABLE_COLUMN_WHITELISTS = Object.freeze({
     'pericias',
     'descricao',
     'portrait_url',
+    'source_local_id',
   ]),
   agente_itens: Object.freeze([
     'nome',
@@ -242,6 +243,7 @@ export const TABLE_COLUMN_WHITELISTS = Object.freeze({
     'detalhes',
     'descricao',
     'imagem_url',
+    'source_local_id',
   ]),
 });
 
@@ -250,6 +252,21 @@ export const OPTIONAL_UUID_FIELDS = Object.freeze({
 });
 
 const IMAGE_URL_FIELDS = new Set(['portrait_url', 'imagem_url']);
+const SOURCE_LOCAL_ID_FIELD = 'source_local_id';
+const MAX_SOURCE_LOCAL_ID_LENGTH = 128;
+
+function normalizeSourceLocalId(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') {
+    throw new TypeError('[supabaseAdapter] Campo "source_local_id" deve ser uma string ou vazio.');
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > MAX_SOURCE_LOCAL_ID_LENGTH) {
+    throw new TypeError('[supabaseAdapter] Campo "source_local_id" excede o limite permitido.');
+  }
+  return trimmed;
+}
 const ALLOWED_SUBTABLES = new Set([
   'agente_itens',
   'agente_ataques',
@@ -300,6 +317,8 @@ export function prepareTablePayload(table, rawPayload) {
 
     if (optionalUuidSet.has(col)) {
       clean[col] = normalizeOptionalUuid(val, col);
+    } else if (col === SOURCE_LOCAL_ID_FIELD) {
+      clean[col] = normalizeSourceLocalId(val);
     } else if (IMAGE_URL_FIELDS.has(col)) {
       clean[col] = sanitizeImageUrl(val);
     } else {
@@ -378,6 +397,20 @@ export function createSupabaseAdapter(supabaseClient) {
     async getAgente(id) {
       const { data } = await runQuery('getAgente', () =>
         executeMaybeSingle(supabaseClient.from('agentes').select('*').eq('id', id))
+      );
+      return data || null;
+    },
+
+    async findAgenteBySourceLocalId(sourceLocalId) {
+      const normalized = normalizeSourceLocalId(sourceLocalId);
+      if (!normalized) return null;
+      const { data } = await runQuery('findAgenteBySourceLocalId', () =>
+        executeMaybeSingle(
+          supabaseClient
+            .from('agentes')
+            .select('*')
+            .eq('source_local_id', normalized)
+        )
       );
       return data || null;
     },
@@ -473,9 +506,13 @@ export function createSupabaseAdapter(supabaseClient) {
      *    `deleteAgente(created.id)` (que remove subtabelas por ON DELETE CASCADE)
      *    e propaga o erro original, registrando falha de compensação caso ocorra.
      */
-    async importAgenteBundle(bundle) {
+    async importAgenteBundle(bundle, options = {}) {
       const normalized = validateAndNormalizeBundle(bundle);
-      const created = await this.createAgente(normalized.agente);
+      const sourceLocalId = normalizeSourceLocalId(options?.sourceLocalId);
+      const agentePayload = sourceLocalId
+        ? { ...normalized.agente, source_local_id: sourceLocalId }
+        : normalized.agente;
+      const created = await this.createAgente(agentePayload);
 
       try {
         const itemIdMap = new Map();
@@ -632,6 +669,20 @@ export function createSupabaseAdapter(supabaseClient) {
           .order('created_at', { ascending: false })
       );
       return data || [];
+    },
+
+    async findCustomItemBySourceLocalId(sourceLocalId) {
+      const normalized = normalizeSourceLocalId(sourceLocalId);
+      if (!normalized) return null;
+      const { data } = await runQuery('findCustomItemBySourceLocalId', () =>
+        executeMaybeSingle(
+          supabaseClient
+            .from('usuario_itens_custom')
+            .select('*')
+            .eq('source_local_id', normalized)
+        )
+      );
+      return data || null;
     },
 
     async createCustomItem(payload) {

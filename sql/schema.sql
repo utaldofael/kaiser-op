@@ -92,6 +92,7 @@ create table if not exists public.agentes (
   descricao jsonb not null default '{"anotacoes":"","aparencia":"","personalidade":"","historico":"","objetivo":""}'::jsonb
     check (jsonb_typeof(descricao) = 'object'),
   portrait_url text not null default '',
+  source_local_id text default null,
   share_token uuid unique default gen_random_uuid(),
   -- Contador automático de atualizações (não garante concorrência otimista sozinho)
   version int not null default 1 check (version >= 1),
@@ -232,6 +233,7 @@ create table if not exists public.usuario_itens_custom (
     check (jsonb_typeof(detalhes) = 'object'),
   descricao text not null default '',
   imagem_url text not null default '',
+  source_local_id text default null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -248,6 +250,10 @@ create trigger trg_usuario_itens_custom_updated_at
 
 create index if not exists idx_agentes_user_updated
   on public.agentes (user_id, updated_at desc);
+
+create unique index if not exists uq_agentes_user_source_local_id
+  on public.agentes (user_id, source_local_id)
+  where source_local_id is not null;
 
 create index if not exists idx_agente_itens_agente_id
   on public.agente_itens (agente_id);
@@ -275,6 +281,10 @@ create index if not exists idx_agente_rituais_agente_id
 
 create index if not exists idx_usuario_itens_custom_user_created
   on public.usuario_itens_custom (user_id, created_at desc);
+
+create unique index if not exists uq_usuario_itens_custom_user_source_local_id
+  on public.usuario_itens_custom (user_id, source_local_id)
+  where source_local_id is not null;
 
 -- ============================================================================
 -- ROW LEVEL SECURITY (RLS) — ISOLAMENTO ESTRITO POR USUÁRIO AUTENTICADO
