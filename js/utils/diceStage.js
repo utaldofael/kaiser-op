@@ -9,7 +9,21 @@
 
 import { classifyRollEntry } from './diceCinematics.js';
 import { getActiveAnimationCount, mountDiceCanvasScene } from './dice3dRenderer.js';
-import { escapeHtml } from './modal.js';
+import {
+  playCritical,
+  playDiceRoll,
+  playFumble,
+  playResult,
+  stopAllDiceSounds,
+} from './diceAudio.js';
+import { ELEMENT_LABELS, detectElementKey, mountElementVfxLayer } from './diceElementVfx.js';
+import {
+  canCopyImageToClipboard,
+  copyRollCardToClipboard,
+  exportRollCardPng,
+} from './diceShareCard.js';
+import { showNoticeToast } from './image.js';
+import { escapeHtml, showErrorToast } from './modal.js';
 
 const MAX_VISIBLE_DICE_PER_ENTRY = 16;
 const STAGE_PAUSE_MS = 420;
@@ -30,8 +44,43 @@ let currentState = 'closed'; // 'closed' | 'rolling' | 'revealed'
 let currentEntries = [];
 let sameTickBatchOpen = false;
 let activeScenes = [];
+let activeVfxLayers = [];
 let mountedSceneByIdx = new Map();
 let pendingStageTimers = [];
+let activeRollAgent = { nome: 'Agente', jogador: '', portrait_url: '' };
+
+/**
+ * Registra o agente atualmente aberto na ficha para aparecer no cabeçalho do PNG de recordação.
+ */
+export function setActiveRollAgent(agente) {
+  if (!agente || typeof agente !== 'object') {
+    activeRollAgent = { nome: '', jogador: '', portrait_url: '' };
+    return;
+  }
+  activeRollAgent = {
+    nome: String(agente.nome || agente.personagem || '').trim(),
+    jogador: String(agente.jogador || '').trim(),
+    portrait_url: String(
+      agente.portrait_url || agente.portrait || agente.avatar || agente.foto || ''
+    ).trim(),
+  };
+}
+
+function resolveCurrentRollAgent() {
+  const nomeInput = document.getElementById('sheet-field-nome');
+  const jogadorInput = document.getElementById('sheet-field-jogador');
+  const portraitImg = document.querySelector('#btn-edit-portrait img');
+
+  const domNome = nomeInput ? String(nomeInput.value || '').trim() : '';
+  const domJogador = jogadorInput ? String(jogadorInput.value || '').trim() : '';
+  const domPortrait = portraitImg ? String(portraitImg.getAttribute('src') || '').trim() : '';
+
+  return {
+    nome: domNome || activeRollAgent.nome || 'Agente',
+    jogador: domJogador || activeRollAgent.jogador || '',
+    portrait_url: domPortrait || activeRollAgent.portrait_url || '',
+  };
+}
 
 function clearStageTimers() {
   for (const id of pendingStageTimers) {
@@ -80,6 +129,7 @@ function getFocusable(container) {
 
 function destroyActiveScenes() {
   clearStageTimers();
+  stopAllDiceSounds();
   for (const scene of activeScenes) {
     try {
       scene.destroy();
@@ -88,6 +138,14 @@ function destroyActiveScenes() {
     }
   }
   activeScenes = [];
+  for (const vfx of activeVfxLayers) {
+    try {
+      vfx.destroy();
+    } catch {
+      // Ignora erro ao encerrar VFX
+    }
+  }
+  activeVfxLayers = [];
   mountedSceneByIdx.clear();
 }
 
@@ -150,6 +208,10 @@ function renderEntryHtml(entry, entryIdx) {
   const isStagedPending = currentState === 'rolling' && currentEntries.length > 1 && entryIdx > 0;
   const entryState = currentState === 'revealed' ? 'revealed' : isStagedPending ? 'pending' : 'rolling';
   const activeEntryTheme = entryState === 'revealed' ? meta.theme : 'default';
+  const elementKey = detectElementKey(entry.element, entry.label);
+  const elemBadgeHtml = elementKey
+    ? `<span class="dice-elem-pill elem-${elementKey}">${escapeHtml(ELEMENT_LABELS[elementKey] || elementKey)}</span>`
+    : '';
 
   return `
     <section
@@ -159,6 +221,7 @@ function renderEntryHtml(entry, entryIdx) {
       data-roll-kind="${meta.kind}"
       data-roll-theme="${meta.theme}"
       data-active-theme="${activeEntryTheme}"
+      ${elementKey ? `data-roll-element="${elementKey}"` : ''}
     >
       <div class="dice-entry-head">
         <div class="dice-entry-heading-group">
@@ -166,6 +229,7 @@ function renderEntryHtml(entry, entryIdx) {
           <span class="dice-entry-label">${escapeHtml(entry.label || 'Rolagem')}</span>
         </div>
         <div class="dice-entry-meta-badges">
+          ${elemBadgeHtml}
           ${dtHtml}
           <span class="dice-entry-badge">${badgeHtml}</span>
         </div>
@@ -237,12 +301,28 @@ function mountSingleEntryScene(entryIdx, { immediate = false, onSettled = null }
     entry.type === 'formula' || /dano|cr[ií]tico|ritual/i.test(entry.label || '');
   const accentMode = isDamageOrRitual ? 'crimson' : 'obsidian';
   const meta = classifyRollEntry(entry);
+  const elementKey = detectElementKey(entry.element, entry.label);
   const durationScale = meta.isSpecial ? 1.0 : 0.88;
+
+  if (elementKey) {
+    const entryEl = root.querySelector(`.dice-entry[data-dice-entry="${entryIdx}"]`);
+    if (entryEl) {
+      const vfx = mountElementVfxLayer(entryEl, elementKey, {
+        reducedMotion: immediate || prefersReducedMotion(),
+      });
+      activeVfxLayers.push(vfx);
+    }
+  }
+
+  if (!immediate) {
+    playDiceRoll({ diceCount: dice.length, durationMs: Math.round(1150 * durationScale) });
+  }
 
   const scene = mountDiceCanvasScene(canvas, dice, {
     immediate,
     accentMode,
     theme: meta.theme,
+    element: elementKey,
     durationScale,
     onAllSettled: () => {
       if (typeof onSettled === 'function') onSettled();
@@ -250,6 +330,19 @@ function mountSingleEntryScene(entryIdx, { immediate = false, onSettled = null }
   });
   activeScenes.push(scene);
   mountedSceneByIdx.set(entryIdx, scene);
+}
+
+function playEntryRevealSound(entry) {
+  if (!entry) return;
+  const meta = classifyRollEntry(entry);
+  if (meta.theme === 'gold') {
+    playCritical();
+  } else if (meta.theme === 'crimson') {
+    playFumble();
+  } else {
+    const elementKey = detectElementKey(entry.element, entry.label);
+    playResult({ element: elementKey });
+  }
 }
 
 function revealSingleEntryDom(entryIdx) {
@@ -260,10 +353,20 @@ function revealSingleEntryDom(entryIdx) {
   entryEl.dataset.entryState = 'revealed';
   entryEl.dataset.activeTheme = entryEl.dataset.rollTheme || 'default';
 
+  playEntryRevealSound(currentEntries[entryIdx]);
+
   // Se a primeira etapa revelou um Crítico ou Desastre, atualiza o clima visual do painel
   const panel = root.querySelector('.dice-modal-panel');
   if (panel && entryEl.dataset.activeTheme !== 'default') {
     panel.dataset.overlayTheme = entryEl.dataset.activeTheme;
+  }
+
+  if (entryIdx > 0) {
+    try {
+      entryEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch {
+      // Ignora
+    }
   }
 }
 
@@ -323,6 +426,38 @@ function mountAllCanvasScenes(immediate) {
   runStage(0);
 }
 
+function extractDamageTag(entry) {
+  if (entry.element) return String(entry.element).trim();
+  const lbl = String(entry.label || '');
+  const bracket = lbl.match(/\[([^\]]+)\]/);
+  if (bracket) return bracket[1].trim();
+  const paren = lbl.match(/Dano Extra \(([^)]+)\)/i);
+  if (paren) return paren[1].split('·')[0].trim();
+  return 'Principal';
+}
+
+function renderDamageSummaryHtml(entries) {
+  const dmgEntries = entries.filter(
+    (e) => e.type === 'formula' && typeof e.total === 'number' && Number.isFinite(e.total)
+  );
+  if (dmgEntries.length < 2) return '';
+
+  const grandTotal = dmgEntries.reduce((sum, e) => sum + e.total, 0);
+  const breakdown = dmgEntries
+    .map((e) => `${e.total} (${extractDamageTag(e)})`)
+    .join(' + ');
+
+  return `
+    <div class="dice-damage-summary ${currentState === 'rolling' ? 'hidden' : ''}" data-damage-summary>
+      <div class="dice-damage-summary-left">
+        <span class="dice-damage-summary-kicker">Dano Total (Soma Geral)</span>
+        <span class="dice-damage-summary-breakdown">${escapeHtml(breakdown)}</span>
+      </div>
+      <strong class="dice-damage-summary-total" data-damage-grand-total>${grandTotal}</strong>
+    </div>
+  `;
+}
+
 function renderOverlayDom() {
   const root = getOverlay();
   const isCombined = currentEntries.length > 1;
@@ -359,6 +494,7 @@ function renderOverlayDom() {
 
       <div class="dice-modal-body" data-dice-skip-area>
         ${currentEntries.map((e, idx) => renderEntryHtml(e, idx)).join('')}
+        ${renderDamageSummaryHtml(currentEntries)}
       </div>
 
       <div class="dice-modal-footer">
@@ -367,6 +503,30 @@ function renderOverlayDom() {
           class="btn btn-outline btn-sm ${currentState === 'rolling' ? '' : 'hidden'}"
           data-dice-skip
         >Pular animação</button>
+        ${
+          canCopyImageToClipboard()
+            ? `<button
+                type="button"
+                class="btn btn-outline btn-sm"
+                data-dice-copy-img
+                title="Copiar imagem da rolagem para colar no Discord/WhatsApp"
+                ${currentState === 'rolling' ? 'disabled' : ''}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                Copiar
+              </button>`
+            : ''
+        }
+        <button
+          type="button"
+          class="btn btn-outline btn-sm"
+          data-dice-save-img
+          title="Baixar imagem PNG de recordação desta rolagem"
+          ${currentState === 'rolling' ? 'disabled' : ''}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          Salvar imagem
+        </button>
         <button
           type="button"
           class="btn btn-primary btn-sm"
@@ -395,6 +555,34 @@ function renderOverlayDom() {
 
   root.querySelector('[data-dice-skip]')?.addEventListener('click', () => {
     revealDiceOverlay();
+  });
+
+  const saveImgBtn = root.querySelector('[data-dice-save-img]');
+  saveImgBtn?.addEventListener('click', async () => {
+    if (currentState !== 'revealed') return;
+    saveImgBtn.disabled = true;
+    try {
+      const filename = await exportRollCardPng(root, currentEntries, resolveCurrentRollAgent());
+      showNoticeToast('Imagem salva', `Recordação baixada como ${filename}.`);
+    } catch (err) {
+      showErrorToast(err?.message || 'Não foi possível exportar a imagem da rolagem.', 'Erro ao Exportar');
+    } finally {
+      if (saveImgBtn.isConnected) saveImgBtn.disabled = false;
+    }
+  });
+
+  const copyImgBtn = root.querySelector('[data-dice-copy-img]');
+  copyImgBtn?.addEventListener('click', async () => {
+    if (currentState !== 'revealed') return;
+    copyImgBtn.disabled = true;
+    try {
+      await copyRollCardToClipboard(root, currentEntries, resolveCurrentRollAgent());
+      showNoticeToast('Imagem copiada', 'Cole direto no Discord ou WhatsApp com Ctrl + V.');
+    } catch (err) {
+      showErrorToast(err?.message || 'Não foi possível copiar a imagem.', 'Erro ao Copiar');
+    } finally {
+      if (copyImgBtn.isConnected) copyImgBtn.disabled = false;
+    }
   });
 
   root.querySelector('[data-dice-skip-area]')?.addEventListener('click', () => {
@@ -510,6 +698,7 @@ export function revealDiceOverlay({ skipEffects = true } = {}) {
   });
 
   if (skipEffects) {
+    stopAllDiceSounds();
     for (const scene of activeScenes) {
       try {
         scene.skipToFinal();
@@ -517,10 +706,28 @@ export function revealDiceOverlay({ skipEffects = true } = {}) {
         // Ignora
       }
     }
+    if (currentEntries.length) {
+      playEntryRevealSound(currentEntries[0]);
+    }
   }
 
   const skipBtn = root.querySelector('[data-dice-skip]');
   if (skipBtn) skipBtn.classList.add('hidden');
+
+  const saveImgBtn = root.querySelector('[data-dice-save-img]');
+  if (saveImgBtn) saveImgBtn.disabled = false;
+  const copyImgBtn = root.querySelector('[data-dice-copy-img]');
+  if (copyImgBtn) copyImgBtn.disabled = false;
+
+  const summaryEl = root.querySelector('[data-damage-summary]');
+  if (summaryEl) {
+    summaryEl.classList.remove('hidden');
+    try {
+      summaryEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch {
+      // Ignora
+    }
+  }
 
   const live = root.querySelector('[data-dice-live]');
   if (live) live.textContent = buildAnnouncementText(currentEntries);
@@ -586,6 +793,9 @@ export function getDiceOverlayState() {
  * automaticamente na mesma apresentação sem sobrescrever a primeira.
  */
 export function presentDiceRoll(entry) {
+  if (entry?.agent) {
+    setActiveRollAgent(entry.agent);
+  }
   const root = getOverlay();
   const isAlreadyOpen = currentState !== 'closed' && !root.classList.contains('hidden');
   const shouldBatch = isAlreadyOpen && sameTickBatchOpen;

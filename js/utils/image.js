@@ -176,13 +176,27 @@ export function exportSafeCroppedDataUrl(loadedImg, sx, sy, sSize, outputSize = 
   ctx.clearRect(0, 0, outputSize, outputSize);
   ctx.drawImage(loadedImg, sx, sy, sSize, sSize, 0, 0, outputSize, outputSize);
 
-  const qualities = [0.85, 0.72, 0.58];
+  const qualities = [0.88, 0.76, 0.62];
   for (const q of qualities) {
-    let candidate = canvas.toDataURL('image/webp', q);
-    if (!candidate.startsWith('data:image/webp;base64,')) {
-      candidate = canvas.toDataURL('image/jpeg', q);
+    const webp = canvas.toDataURL('image/webp', q);
+    if (webp.startsWith('data:image/webp;base64,')) {
+      const safe = sanitizeImageUrl(webp);
+      if (safe && safe.length <= MAX_DATA_URL_LENGTH) {
+        return safe;
+      }
     }
-    const safe = sanitizeImageUrl(candidate);
+  }
+
+  // Fallback que preserva transparência (PNG) antes de recorrer a JPEG
+  const pngCandidate = canvas.toDataURL('image/png');
+  const safePng = sanitizeImageUrl(pngCandidate);
+  if (safePng && safePng.length <= MAX_DATA_URL_LENGTH) {
+    return safePng;
+  }
+
+  for (const q of qualities) {
+    const jpeg = canvas.toDataURL('image/jpeg', q);
+    const safe = sanitizeImageUrl(jpeg);
     if (safe && safe.length <= MAX_DATA_URL_LENGTH) {
       return safe;
     }
@@ -198,7 +212,7 @@ export function exportSafeCroppedDataUrl(loadedImg, sx, sy, sSize, outputSize = 
  */
 export async function openImageCropModal(
   file,
-  { onConfirm, onCancel = null, isStale = () => false } = {}
+  { onConfirm, onCancel = null, isStale = () => false, stacked = false } = {}
 ) {
   let srcUrl;
   let loadedImg;
@@ -215,10 +229,7 @@ export async function openImageCropModal(
   const OUTPUT_SIZE = 300;
   const MIN_BOX = 48;
 
-  openModal({
-    title: 'Imagem',
-    size: 'lg',
-    bodyHtml: `
+  const bodyHtml = `
       <div class="crop-stage" id="crop-stage">
         <div class="crop-img-wrap" id="crop-img-wrap">
           <img id="crop-source-img" alt="Pré-visualização para recorte" draggable="false" />
@@ -235,14 +246,25 @@ export async function openImageCropModal(
         </div>
       </div>
       <input type="file" id="crop-rechoose-input" accept="${ACCEPTED_ATTR}" class="hidden" />
-    `,
-    footerHtml: `
+    `;
+  const footerHtml = `
       <div style="display:flex; align-items:center; justify-content:center; gap:14px; width:100%; flex-wrap:wrap">
         <button type="button" class="btn btn-ghost" id="btn-crop-rechoose" style="color:var(--color-text)">Escolher outra imagem</button>
         <button type="button" class="btn btn-primary" id="btn-crop-confirm">Confirmar</button>
       </div>
-    `,
-    onMount: (el) => {
+    `;
+
+  let stackedBackdrop = null;
+  const closeSelf = () => {
+    if (stackedBackdrop) {
+      stackedBackdrop.remove();
+      stackedBackdrop = null;
+    } else {
+      closeModal();
+    }
+  };
+
+  const mountCrop = (el) => {
       const wrap = el.querySelector('#crop-img-wrap');
       const imgEl = el.querySelector('#crop-source-img');
       const box = el.querySelector('#crop-selection');
@@ -363,14 +385,15 @@ export async function openImageCropModal(
       rechooseInput.addEventListener('change', (e) => {
         const nextFile = e.target.files?.[0];
         if (!nextFile) return;
-        void openImageCropModal(nextFile, { onConfirm, onCancel, isStale });
+        if (stacked) closeSelf();
+        void openImageCropModal(nextFile, { onConfirm, onCancel, isStale, stacked });
       });
 
       confirmBtn.addEventListener('click', async () => {
         await runWithButtonLock(confirmBtn, () =>
           runWithKeyLock('portrait:save', async () => {
             if (isStale()) {
-              closeModal();
+              closeSelf();
               return;
             }
             try {
@@ -385,7 +408,7 @@ export async function openImageCropModal(
 
               const safeDataUrl = exportSafeCroppedDataUrl(loadedImg, sx, sy, sSize, OUTPUT_SIZE);
               if (isStale()) {
-                closeModal();
+                closeSelf();
                 return;
               }
 
@@ -393,7 +416,7 @@ export async function openImageCropModal(
                 const ok = await onConfirm(safeDataUrl);
                 if (ok === false) return;
               }
-              closeModal();
+              closeSelf();
             } catch (err) {
               showErrorToast(err.message || 'Não foi possível salvar a imagem recortada.', 'Erro ao Salvar Imagem');
             }
@@ -402,8 +425,46 @@ export async function openImageCropModal(
       });
 
       wrap.addEventListener('dragstart', (e) => e.preventDefault());
-    },
-  });
+  };
+
+  if (stacked) {
+    stackedBackdrop = document.createElement('div');
+    stackedBackdrop.className = 'modal-backdrop';
+    stackedBackdrop.style.zIndex = '1200';
+    stackedBackdrop.innerHTML = `
+      <div class="modal-container modal-lg" role="dialog" aria-modal="true" tabindex="-1">
+        <div class="modal-header">
+          <h2 class="modal-title">Imagem</h2>
+          <button type="button" class="btn-icon" data-close-stacked aria-label="Fechar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="modal-body">${bodyHtml}</div>
+        <div class="modal-footer">${footerHtml}</div>
+      </div>
+    `;
+    document.body.appendChild(stackedBackdrop);
+    const modalEl = stackedBackdrop.querySelector('.modal-container');
+    stackedBackdrop.querySelector('[data-close-stacked]')?.addEventListener('click', () => {
+      closeSelf();
+      if (typeof onCancel === 'function') onCancel();
+    });
+    stackedBackdrop.addEventListener('click', (e) => {
+      if (e.target === stackedBackdrop) {
+        closeSelf();
+        if (typeof onCancel === 'function') onCancel();
+      }
+    });
+    mountCrop(modalEl);
+  } else {
+    openModal({
+      title: 'Imagem',
+      size: 'lg',
+      bodyHtml,
+      footerHtml,
+      onMount: mountCrop,
+    });
+  }
 
   return true;
 }

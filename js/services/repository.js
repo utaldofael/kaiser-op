@@ -46,4 +46,9 @@ export const repository = {
   createItem: (agenteId, data) => activeAdapter.createSubItem('agente_itens', agenteId, data),
   updateItem: (id, patch) => activeAdapter.updateSubItem('agente_itens', id, patch),
   deleteItem: (id) => activeAdapter.deleteSubItem('agente_itens', id),
+
+  // Biblioteca pessoal (Meus Itens)
+  listCustomItens: () => (activeAdapter.listCustomItens ? activeAdapter.listCustomItens() : Promise.resolve([])),
+  createCustomItem: (data) => (activeAdapter.createCustomItem ? activeAdapter.createCustomItem(data) : Promise.resolve(null)),
+  deleteCustomItem: (id) => (activeAdapter.deleteCustomItem ? activeAdapter.deleteCustomItem(id) : Promise.resolve(false)),
 };

@@ -127,15 +127,21 @@
 .theme-toggle-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 12px;
   border-radius: 999px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border-strong);
   color: var(--color-text);
   font-size: 12px;
   font-weight: 600;
-  transition: border-color var(--transition-fast), color var(--transition-fast);
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.theme-toggle-btn svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .theme-toggle-btn:hover {

@@ -1,0 +1,526 @@
+[
+  {
+    "id": "certeira",
+    "nome": "Certeira",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_cac", "arma_disparo"],
+    "resumo": "+2 em testes de ataque.",
+    "descricao": "Fabricada para ser mais precisa e balanceada, a arma fornece +2 nos testes de ataque."
+  },
+  {
+    "id": "cruel",
+    "nome": "Cruel",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_cac", "arma_disparo"],
+    "resumo": "+2 em rolagens de dano.",
+    "descricao": "A arma possui a lâmina especialmente afiada ou foi fabricada com materiais mais densos. Fornece +2 nas rolagens de dano."
+  },
+  {
+    "id": "discreta_arma",
+    "nome": "Discreta",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "+5 em testes para ser ocultada e reduz o espaço em –1.",
+    "descricao": "A arma possui modificações para chamar menos atenção e ocupar menos espaço. Fornece +5 em testes de Crime para ser ocultada (mesmo sem treinamento) e reduz o número de espaços ocupados em 1."
+  },
+  {
+    "id": "perigosa",
+    "nome": "Perigosa",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_cac", "arma_disparo"],
+    "resumo": "+2 em margem de ameaça.",
+    "descricao": "A arma possui a lâmina afiada como uma navalha ou foi fabricada com materiais maciços. Aumenta a margem de ameaça em +2."
+  },
+  {
+    "id": "tatica",
+    "nome": "Tática",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "Pode sacar como ação livre.",
+    "descricao": "A arma possui cabo texturizado, bandoleira e outros acessórios que facilitam seu manuseio. Você pode sacar a arma como uma ação livre."
+  },
+  {
+    "id": "alongada",
+    "nome": "Alongada",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_fogo"],
+    "resumo": "+2 em testes de ataque.",
+    "descricao": "Com um cano mais longo, que aumenta a precisão dos disparos, a arma fornece +2 nos testes de ataque."
+  },
+  {
+    "id": "calibre_grosso",
+    "nome": "Calibre Grosso",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_fogo"],
+    "resumo": "Aumenta o dano em +1 dado do mesmo tipo.",
+    "descricao": "A arma é modificada para disparar munição de maior calibre, aumentando seu dano em mais um dado do mesmo tipo (ex.: 2d6 vira 3d6). Armas com esta modificação precisam usar munição específica de calibre grosso."
+  },
+  {
+    "id": "compensador",
+    "nome": "Compensador",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_fogo"],
+    "resumo": "Anula penalidade por rajadas (apenas armas automáticas).",
+    "descricao": "Apenas para armas automáticas. Um sistema de amortecimento reduz o coice da arma, anulando a penalidade em testes de ataque por disparar rajadas."
+  },
+  {
+    "id": "ferrolho_automatico",
+    "nome": "Ferrolho Automático",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_fogo"],
+    "resumo": "A arma se torna automática.",
+    "descricao": "O mecanismo de ação da arma é modificado para disparar várias vezes em sequência. A arma se torna automática."
+  },
+  {
+    "id": "mira_laser",
+    "nome": "Mira Laser",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_fogo"],
+    "resumo": "+2 em margem de ameaça.",
+    "descricao": "Um laser interno cria um reflexo vermelho num retículo luminoso, ajudando a realizar disparos mais letais. Aumenta a margem de ameaça em +2."
+  },
+  {
+    "id": "mira_telescopica",
+    "nome": "Mira Telescópica",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_fogo"],
+    "resumo": "Aumenta alcance em 1 categoria e Ataque Furtivo em qualquer alcance.",
+    "descricao": "A arma possui uma luneta ideal para disparos precisos de longa distância. Aumenta o alcance da arma em uma categoria (Curto → Médio → Longo → Extremo) e permite usar Ataque Furtivo em qualquer alcance."
+  },
+  {
+    "id": "silenciador",
+    "nome": "Silenciador",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_fogo"],
+    "resumo": "Reduz penalidade em Furtividade após atacar.",
+    "descricao": "Um silenciador reduz em –2 dados a penalidade em Furtividade para se esconder no mesmo turno em que atacou com a arma de fogo."
+  },
+  {
+    "id": "visao_de_calor",
+    "nome": "Visão de Calor",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["arma_fogo"],
+    "resumo": "Ignora camuflagem.",
+    "descricao": "A mira sobrepõe imagens visíveis e infravermelho. Ao disparar com a arma, você ignora qualquer camuflagem do alvo."
+  },
+  {
+    "id": "dum_dum",
+    "nome": "Dum Dum",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["municao_balas"],
+    "resumo": "+1 em multiplicador de crítico.",
+    "descricao": "Estas balas são feitas para se expandir durante o impacto, produzindo ferimentos terríveis. Só pode ser aplicada em balas curtas e longas e aumenta o multiplicador de crítico em +1."
+  },
+  {
+    "id": "explosiva",
+    "nome": "Explosiva",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["municao_balas"],
+    "resumo": "Aumenta o dano em +2d6.",
+    "descricao": "Estas munições possuem uma gota de mercúrio ou glicerina que fazem a bala explodir ao atingir o alvo. Só pode ser aplicada em balas curtas e longas e aumenta o dano causado em +2d6."
+  },
+  {
+    "id": "antibombas",
+    "nome": "Antibombas",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["protecao_pesada"],
+    "resumo": "+5 em testes de resistência contra efeitos de área.",
+    "descricao": "Quimicamente tratada para resistir ao calor e revestida para amortecer estilhaços. Fornece +5 em testes de resistência contra efeitos de área. Só pode ser aplicada em proteções pesadas."
+  },
+  {
+    "id": "blindada",
+    "nome": "Blindada",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["protecao_pesada"],
+    "resumo": "Aumenta RD para 5 e o espaço em +1.",
+    "descricao": "Reforçada com placas de aço e cerâmica costuradas nas camadas de kevlar. Aumenta a resistência a dano para 5 e o espaço ocupado em +1. Só pode ser aplicada em proteções pesadas."
+  },
+  {
+    "id": "discreta_protecao",
+    "nome": "Discreta",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["protecao_leve"],
+    "incompatibleWith": ["reforcada"],
+    "resumo": "+5 em Crime para ocultar e reduz o espaço em –1.",
+    "descricao": "Colete compacto feito com kevlar denso para reduzir o volume. Reduz o número de espaços ocupados em 1, fornece +5 em testes de Crime para ser ocultada (mesmo sem treinamento). Só pode ser aplicada em proteções leves. Incompatível com Reforçada."
+  },
+  {
+    "id": "reforcada",
+    "nome": "Reforçada",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "incompatibleWith": ["discreta_protecao"],
+    "resumo": "Aumenta a Defesa em +2 e o espaço em +1.",
+    "descricao": "Aumenta a Defesa fornecida em +2 e o espaço ocupado em +1. Uma proteção não pode ser reforçada e discreta ao mesmo tempo."
+  },
+  {
+    "id": "aprimorado",
+    "nome": "Aprimorado",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["acessorio"],
+    "resumo": "Aumenta um dos bônus em perícia para +5.",
+    "descricao": "O bônus em perícia concedido pelo acessório aumenta para +5."
+  },
+  {
+    "id": "discreto_acessorio",
+    "nome": "Discreto",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["acessorio"],
+    "resumo": "+5 em Crime para ocultar e reduz o espaço em –1.",
+    "descricao": "O item é miniaturizado ou disfarçado como outro item inócuo. Reduz o número de espaços ocupados em 1 e fornece +5 em testes de Crime para ser ocultado (mesmo sem treinamento)."
+  },
+  {
+    "id": "funcao_adicional",
+    "nome": "Função Adicional",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["acessorio"],
+    "resumo": "Concede +2 a uma perícia adicional.",
+    "descricao": "O acessório fornece +2 em uma perícia adicional à sua escolha, sujeita à aprovação do mestre."
+  },
+  {
+    "id": "instrumental",
+    "nome": "Instrumental",
+    "kind": "modificacao",
+    "elemento": null,
+    "appliesTo": ["acessorio"],
+    "resumo": "O acessório funciona como um kit de perícia.",
+    "descricao": "O acessório pode ser usado como um kit de perícia específico (escolhido ao aplicar esta modificação)."
+  },
+  {
+    "id": "antielemento",
+    "nome": "Antielemento",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "Gaste 2 PE contra criatura do elemento escolhido para +4d8 de dano.",
+    "descricao": "A arma é letal contra criaturas de um elemento. Quando ataca uma criatura desse elemento, você pode gastar 2 PE. Se fizer isso e acertar o ataque, causa +4d8 pontos de dano. Para determinar o elemento aleatoriamente, role 1d4: 1) Conhecimento; 2) Energia; 3) Morte; 4) Sangue."
+  },
+  {
+    "id": "ritualistica",
+    "nome": "Ritualística",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "Armazena um ritual na arma para descarregar ao acertar.",
+    "descricao": "Você pode armazenar na arma um ritual que tenha como alvo um ser ou que afete uma área, gastando os PE normalmente. Quando acerta um ataque com a arma, pode descarregar o ritual armazenado como ação livre."
+  },
+  {
+    "id": "senciente",
+    "nome": "Senciente",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "A arma flutua e ataca sozinha (2 PE + 1 PE/turno).",
+    "descricao": "Você pode gastar uma ação de movimento e 2 PE para imbuir a arma com uma fagulha de sua consciência. Ela flutua ao seu lado e ataca uma vez por rodada (1 PE no início de cada turno para manter)."
+  },
+  {
+    "id": "empuxo",
+    "nome": "Empuxo",
+    "kind": "maldicao",
+    "elemento": "Energia",
+    "appliesTo": ["arma_cac"],
+    "resumo": "Permite arremessar a arma (+1 dado de dano) e ela retorna à mão.",
+    "descricao": "Somente armas corpo a corpo. A arma ganha a capacidade de ser arremessada em alcance curto (ou +1 categoria se já era arremessável), causa +1 dado de dano do mesmo tipo quando arremessada e volta voando para você no mesmo turno."
+  },
+  {
+    "id": "energetica",
+    "nome": "Energética",
+    "kind": "maldicao",
+    "elemento": "Energia",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "Gaste 2 PE: +5 no ataque, ignora RD e converte dano para Energia.",
+    "descricao": "Você pode gastar 2 PE por ataque para transformar a arma ou munição em Energia pura. Durante este ataque, fornece +5 em testes de ataque, ignora resistência a dano e converte todo o dano causado para Energia."
+  },
+  {
+    "id": "vibrante",
+    "nome": "Vibrante",
+    "kind": "maldicao",
+    "elemento": "Energia",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "Concede Ataque Extra (ou reduz custo em –1 PE).",
+    "descricao": "A arma vibra constantemente com um fluxo de Energia. Você recebe a habilidade Ataque Extra da trilha Operações Especiais. Se já a possui, o custo diminui em –1 PE."
+  },
+  {
+    "id": "consumidora",
+    "nome": "Consumidora",
+    "kind": "maldicao",
+    "elemento": "Morte",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "Deixa alvos lentos; gaste 2 PE para deixar imóvel por 1 rodada.",
+    "descricao": "A arma drena a entropia de seres, deixando alvos atingidos lentos até o final da cena. Quando ataca, você pode gastar 2 PE para deixar o alvo imóvel por uma rodada ao acertar."
+  },
+  {
+    "id": "erosiva",
+    "nome": "Erosiva",
+    "kind": "maldicao",
+    "elemento": "Morte",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "+1d8 de dano de Morte (+2d4/rodada por 2 PE).",
+    "descricao": "A arma acelera o envelhecimento dos alvos, causando +1d8 pontos de dano de Morte. Quando ataca, pode gastar 2 PE para a vítima sofrer 2d4 de dano de Morte no início dos turnos pelas próximas 2 rodadas."
+  },
+  {
+    "id": "repulsora",
+    "nome": "Repulsora",
+    "kind": "maldicao",
+    "elemento": "Morte",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "+2 de Defesa enquanto empunhada (+5 ao bloquear por 2 PE).",
+    "descricao": "A arma gera uma aura espiralada que desacelera ataques, fornecendo +2 de Defesa enquanto empunhada. Ao fazer um bloqueio, pode gastar 2 PE para receber +5 adicional na Defesa."
+  },
+  {
+    "id": "lancinante",
+    "nome": "Lancinante",
+    "kind": "maldicao",
+    "elemento": "Sangue",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "+1d8 de dano de Sangue (multiplicado no crítico!).",
+    "descricao": "A arma inflige ferimentos terríveis, causando +1d8 de dano de Sangue. Este dado é multiplicado em acertos críticos (ex.: crítico x3 causa +3d8 de Sangue)."
+  },
+  {
+    "id": "predadora",
+    "nome": "Predadora",
+    "kind": "maldicao",
+    "elemento": "Sangue",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "Duplica a margem de ameaça, anula camuflagem/cobertura leve e +1 alcance à distância.",
+    "descricao": "A arma anula penalidades por camuflagem e cobertura leves. Caso seja arma à distância, seu alcance aumenta em uma categoria. Além disso, a margem de ameaça da arma duplica (aplicado antes de efeitos que a aumentam)."
+  },
+  {
+    "id": "sanguinaria",
+    "nome": "Sanguinária",
+    "kind": "maldicao",
+    "elemento": "Sangue",
+    "appliesTo": ["arma_cac", "arma_disparo", "arma_fogo"],
+    "resumo": "Causa sangramento cumulativo; crítico deixa fraco e dá 2d10 PV temp.",
+    "descricao": "Um ser atingido fica sangrando (cumulativo). Além disso, em acertos críticos o alvo fica fraco e você ganha 2d10 pontos de vida temporários."
+  },
+  {
+    "id": "abascanta",
+    "nome": "Abascanta",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "resumo": "+5 em resistência contra rituais; 1x/cena pode refletir ritual.",
+    "descricao": "Você recebe +5 em testes de resistência contra rituais. Uma vez por cena, quando alvo de um ritual, pode gastar reação e PE igual ao custo dele para refleti-lo ao conjurador."
+  },
+  {
+    "id": "profetica",
+    "nome": "Profética",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "resumo": "RD Conhecimento 10; gaste 2 PE para rerrolar teste de resistência.",
+    "descricao": "Você recebe resistência a Conhecimento 10 e, quando faz um teste de resistência, pode gastar 2 PE para rolá-lo novamente."
+  },
+  {
+    "id": "sombria",
+    "nome": "Sombria",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "resumo": "+5 em Furtividade e ignora penalidade de carga nessa perícia.",
+    "descricao": "Você recebe +5 em Furtividade e ignora a penalidade de carga em testes dessa perícia. Pode gastar ação de movimento e 1 PE para disfarçar a proteção como roupa comum."
+  },
+  {
+    "id": "cinetica",
+    "nome": "Cinética",
+    "kind": "maldicao",
+    "elemento": "Energia",
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "resumo": "+2 em Defesa e RD 2 (leve/escudo) ou RD 5 (pesada).",
+    "descricao": "A proteção produz uma barreira invisível que desvia ataques, concedendo +2 em Defesa e resistência a dano 2 (proteção leve ou escudo) ou 5 (proteção pesada)."
+  },
+  {
+    "id": "lepida",
+    "nome": "Lépida",
+    "kind": "maldicao",
+    "elemento": "Energia",
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "resumo": "+10 em Atletismo e +3m de deslocamento.",
+    "descricao": "A proteção amplifica sua mobilidade, concedendo +10 em testes de Atletismo e +3m de deslocamento. Pode gastar 2 PE para ignorar terreno difícil, ganhar escalada e imunidade a quedas de até 9m no turno."
+  },
+  {
+    "id": "voltaica",
+    "nome": "Voltaica",
+    "kind": "maldicao",
+    "elemento": "Energia",
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "resumo": "RD Energia 10; 2 PE emite arcos (2d6 Energia adjacentes).",
+    "descricao": "Você recebe resistência a Energia 10 e pode gastar uma ação de movimento e 2 PE para emitir arcos de Energia até o fim da cena (2d6 de dano de Energia em seres adjacentes no fim do turno)."
+  },
+  {
+    "id": "letargica",
+    "nome": "Letárgica",
+    "kind": "maldicao",
+    "elemento": "Morte",
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "resumo": "+2 em Defesa e chance de ignorar críticos/furtivos (25% / 50%).",
+    "descricao": "A proteção desacelera ataques perigosos, concedendo +2 em Defesa e 25% (leve/escudo) ou 50% (pesada) de chance de ignorar dano extra de críticos e ataques furtivos."
+  },
+  {
+    "id": "repulsiva",
+    "nome": "Repulsiva",
+    "kind": "maldicao",
+    "elemento": "Morte",
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "resumo": "RD Morte 10; 2 PE cobre corpo de Lodo (2d8 Morte em atacantes CaC).",
+    "descricao": "Você recebe resistência a Morte 10 e pode gastar ação de movimento e 2 PE para cobrir o corpo de Lodo preto até o fim da cena (quem atacar em corpo a corpo sofre 2d8 de dano de Morte)."
+  },
+  {
+    "id": "regenerativa",
+    "nome": "Regenerativa",
+    "kind": "maldicao",
+    "elemento": "Sangue",
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "resumo": "RD Sangue 10; ação de movimento e 1 PE recupera 1d12 PV.",
+    "descricao": "Você recebe resistência a Sangue 10 e pode gastar uma ação de movimento e 1 PE para recuperar 1d12 pontos de vida."
+  },
+  {
+    "id": "sadica",
+    "nome": "Sádica",
+    "kind": "maldicao",
+    "elemento": "Sangue",
+    "appliesTo": ["protecao_leve", "protecao_pesada", "protecao_escudo"],
+    "resumo": "+1 em ataque e dano para cada 10 de dano sofrido desde o último turno.",
+    "descricao": "No início de seu turno, você recebe +1 em testes de ataque e rolagens de dano para cada 10 pontos de dano sofridos desde o fim de seu último turno."
+  },
+  {
+    "id": "carisma",
+    "nome": "Carisma",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["acessorio"],
+    "resumo": "+1 em Presença (não fornece PE adicionais).",
+    "descricao": "O acessório gera uma aura que torna você mais carismático e autoconfiante. Você recebe +1 em Presença (este aumento não fornece PE adicionais)."
+  },
+  {
+    "id": "conjuracao",
+    "nome": "Conjuração",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["acessorio"],
+    "resumo": "Contém 1 ritual de 1º círculo (ou –1 PE se já conhecer).",
+    "descricao": "O acessório tem um ritual de 1º círculo. Se estiver empunhando o item, pode conjurar o ritual como se o conhecesse (ou reduz custo em –1 PE caso já conheça)."
+  },
+  {
+    "id": "escudo_mental",
+    "nome": "Escudo Mental",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["acessorio"],
+    "resumo": "Resistência mental 10.",
+    "descricao": "O acessório gera uma barreira psíquica. Você recebe resistência mental 10."
+  },
+  {
+    "id": "reflexao",
+    "nome": "Reflexão",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["acessorio"],
+    "resumo": "1x/rodada pode refletir um ritual pagando o custo em PE.",
+    "descricao": "Uma vez por rodada, quando você é alvo de um ritual, pode gastar PE igual ao custo dele para refleti-lo de volta ao conjurador."
+  },
+  {
+    "id": "sagacidade",
+    "nome": "Sagacidade",
+    "kind": "maldicao",
+    "elemento": "Conhecimento",
+    "appliesTo": ["acessorio"],
+    "resumo": "+1 em Intelecto (não fornece perícias adicionais).",
+    "descricao": "Sua mente é acelerada pelo Conhecimento, fornecendo +1 em Intelecto (este aumento não fornece perícias nem graus de treinamento)."
+  },
+  {
+    "id": "defesa_acessorio",
+    "nome": "Defesa",
+    "kind": "maldicao",
+    "elemento": "Energia",
+    "appliesTo": ["acessorio"],
+    "resumo": "+5 de Defesa.",
+    "descricao": "Uma barreira de energia invisível gerada por este acessório fornece +5 de Defesa."
+  },
+  {
+    "id": "destreza",
+    "nome": "Destreza",
+    "kind": "maldicao",
+    "elemento": "Energia",
+    "appliesTo": ["acessorio"],
+    "resumo": "+1 em Agilidade.",
+    "descricao": "Este acessório aprimora sua coordenação e velocidade, fornecendo +1 em Agilidade."
+  },
+  {
+    "id": "potencia",
+    "nome": "Potência",
+    "kind": "maldicao",
+    "elemento": "Energia",
+    "appliesTo": ["acessorio"],
+    "resumo": "+1 na DT contra suas habilidades, poderes e rituais.",
+    "descricao": "Este acessório aumenta a DT contra suas habilidades, poderes e rituais em +1."
+  },
+  {
+    "id": "esforco_adicional",
+    "nome": "Esforço Adicional",
+    "kind": "maldicao",
+    "elemento": "Morte",
+    "appliesTo": ["acessorio"],
+    "resumo": "+5 PE (ativa após um dia de uso).",
+    "descricao": "Este acessório fornece +5 PE. Este efeito só se ativa após um dia de uso."
+  },
+  {
+    "id": "disposicao",
+    "nome": "Disposição",
+    "kind": "maldicao",
+    "elemento": "Sangue",
+    "appliesTo": ["acessorio"],
+    "resumo": "+1 em Vigor.",
+    "descricao": "Valendo-se do poder do Sangue, você recebe +1 em Vigor."
+  },
+  {
+    "id": "pujanca",
+    "nome": "Pujança",
+    "kind": "maldicao",
+    "elemento": "Sangue",
+    "appliesTo": ["acessorio"],
+    "resumo": "+1 em Força.",
+    "descricao": "O acessório aumenta sua potência muscular, fornecendo +1 em Força."
+  },
+  {
+    "id": "vitalidade",
+    "nome": "Vitalidade",
+    "kind": "maldicao",
+    "elemento": "Sangue",
+    "appliesTo": ["acessorio"],
+    "resumo": "+15 PV (ativa após um dia de uso).",
+    "descricao": "Este acessório fornece +15 PV. Este efeito só se ativa após um dia de uso."
+  },
+  {
+    "id": "protecao_elemental",
+    "nome": "Proteção Elemental",
+    "kind": "maldicao",
+    "elemento": "Varia",
+    "appliesTo": ["acessorio"],
+    "resumo": "Resistência 10 contra um elemento escolhido.",
+    "descricao": "Você recebe resistência 10 contra um elemento à escolha. Este acessório conta como um item do elemento contra o qual fornece resistência."
+  }
+]
