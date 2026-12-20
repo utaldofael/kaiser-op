@@ -567,7 +567,7 @@ revoke all on table
   public.agente_habilidades,
   public.agente_rituais,
   public.usuario_itens_custom
-from public, anon;
+from public, anon, authenticated;
 
 grant select, insert, update, delete on table
   public.agentes,
