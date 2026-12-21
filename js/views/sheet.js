@@ -670,6 +670,7 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     const row = root.querySelector(`.skill-row[data-skill-id="${pid}"]`);
     if (!row) return;
     row.classList.toggle('is-trained', calc.treinada);
+    row.dataset.trainTier = getSkillTrainTier(calc.treino);
     const bonusEl = row.querySelector('.skill-bonus');
     if (bonusEl) {
       bonusEl.textContent = calc.total >= 0 ? `+${calc.total}` : `${calc.total}`;
@@ -1361,6 +1362,14 @@ function renderResourceBar(agentId, key, label, atual, max, extra = 0, autoMax =
   `;
 }
 
+function getSkillTrainTier(treino) {
+  const val = Number(treino) || 0;
+  if (val >= 15) return 'expert';
+  if (val >= 10) return 'veteran';
+  if (val >= 5) return 'trained';
+  return 'untrained';
+}
+
 function renderSkillRow(agente, pericia, sobrecarregado, comProtecaoPesada = false, habilidades = [], itens = []) {
   const calc = calcPericiaTotal(agente, pericia.id, sobrecarregado, comProtecaoPesada, habilidades, itens);
   const flags = `${pericia.somenteTreinada ? '*' : ''}${pericia.carga ? '+' : ''}`;
@@ -1372,7 +1381,7 @@ function renderSkillRow(agente, pericia, sobrecarregado, comProtecaoPesada = fal
   if (calc.penalidadeArmadura) bonusTips.push('-5 de Proteção Pesada');
 
   return `
-    <div class="skill-row ${calc.treinada ? 'is-trained' : ''}" data-skill-id="${pericia.id}">
+    <div class="skill-row ${calc.treinada ? 'is-trained' : ''}" data-skill-id="${pericia.id}" data-train-tier="${getSkillTrainTier(calc.treino)}">
       <button
         type="button"
         class="skill-name-btn"
