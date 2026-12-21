@@ -17,7 +17,7 @@ import {
   renderTipoDanoOptions,
 } from '../rules/ordem-v13.js';
 import { rollFormula, rollOrdemTest } from '../services/dice.js';
-import { repository } from '../services/repository.js';
+import { captureRepositoryContext, repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { openImageCropModal, showNoticeToast } from '../utils/image.js';
 import { bindFormGroupLabels, closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
@@ -426,10 +426,13 @@ export function renderCombateTab(container, ctx) {
 
       card.querySelector('[data-ammo-select]')?.addEventListener('change', async (e) => {
         const nextAmmoId = String(e.target.value || '').trim();
+        const repoCtx = captureRepositoryContext();
         try {
           await repository.updateAtaque(atk.id, { selected_ammo_id: nextAmmoId });
+          if (!repoCtx.isValid()) return;
           await refresh();
         } catch (err) {
+          if (!repoCtx.isValid()) return;
           showErrorToast(err.message || 'Não foi possível alterar a munição.', 'Erro ao Salvar');
         }
       });
@@ -532,10 +535,13 @@ export function renderCombateTab(container, ctx) {
         await runWithButtonLock(delAtkBtn, () =>
           runWithKeyLock(`atk:delete:${atk.id}`, async () => {
             if (confirm(`Remover ataque "${atk.nome}"?`)) {
+              const repoCtx = captureRepositoryContext();
               try {
                 await repository.deleteAtaque(atk.id);
+                if (!repoCtx.isValid()) return;
                 await refresh();
               } catch (err) {
+                if (!repoCtx.isValid()) return;
                 showErrorToast(err.message || 'Não foi possível remover o ataque.', 'Erro ao Salvar');
               }
             }
@@ -562,30 +568,68 @@ export function renderCombateTab(container, ctx) {
   });
 
   spendAeBtn?.addEventListener('click', async () => {
-    const latest = getState();
-    const ag = latest.agente || agente;
-    const tier = getAtaqueEspecialTier(ag.nex);
-    if (!tier) return;
-    const peMax = latest.max?.peMax ?? Math.max(1, Number(ag.pe_atual) || 1);
-    const peAtual = toSafeNumber(ag.pe_atual, peMax, { min: 0, integer: true });
-    const peTurnoMax = calcPePorTurno(ag.nex) + (latest.combate?.passivos?.peTurnoExtra || 0);
+    let insufficient = null;
+    let applied = null;
 
-    if (peAtual < tier.pe) {
-      showErrorToast(`PE insuficiente (${peAtual} atual para gastar ${tier.pe} PE).`, 'Esforço Insuficiente');
-      return;
-    }
+    const buildPatch = (latest) => {
+      const ag = latest.agente || agente;
+      const tier = getAtaqueEspecialTier(ag.nex);
+      if (!tier) return null;
+      const peMax = latest.max?.peMax ?? Math.max(1, Number(ag.pe_atual) || 1);
+      const peAtual = toSafeNumber(ag.pe_atual, peMax, { min: 0, integer: true });
+      const peTurnoMax = calcPePorTurno(ag.nex) + (latest.combate?.passivos?.peTurnoExtra || 0);
 
-    const novoPe = Math.max(0, peAtual - tier.pe);
+      if (peAtual < tier.pe) {
+        insufficient = { peAtual, cost: tier.pe };
+        return null;
+      }
+
+      const novoPe = Math.max(0, peAtual - tier.pe);
+      applied = { cost: tier.pe, novoPe, peMax, peTurnoMax };
+      return { pe_atual: novoPe };
+    };
+
     if (typeof saveAgentPatch === 'function') {
-      await saveAgentPatch({ pe_atual: novoPe }, false);
+      const ok = await saveAgentPatch(buildPatch, false);
+      if (insufficient) {
+        showErrorToast(
+          `PE insuficiente (${insufficient.peAtual} atual para gastar ${insufficient.cost} PE).`,
+          'Esforço Insuficiente'
+        );
+        return;
+      }
+      if (!ok || !applied) return;
       if (typeof updateResourceBarDom === 'function') updateResourceBarDom('pe');
     } else {
-      await repository.updateAgente(ag.id, { pe_atual: novoPe });
-      await refresh();
+      const latest = getState();
+      const ag = latest.agente || agente;
+      const patch = buildPatch(latest);
+      if (insufficient) {
+        showErrorToast(
+          `PE insuficiente (${insufficient.peAtual} atual para gastar ${insufficient.cost} PE).`,
+          'Esforço Insuficiente'
+        );
+        return;
+      }
+      if (!patch || !applied) return;
+      try {
+        const updated = await repository.updateAgente(ag.id, patch);
+        if (!updated) {
+          showErrorToast('Esta ficha não foi encontrada ou foi excluída.', 'Ficha Não Encontrada');
+          return;
+        }
+        await refresh();
+      } catch (err) {
+        showErrorToast(err.message || 'Não foi possível gastar PE.', 'Erro ao Salvar');
+        return;
+      }
     }
 
-    const warnTurno = tier.pe > peTurnoMax ? ` (⚠ acima do limite de ${peTurnoMax} PE/turno)` : '';
-    showNoticeToast(`-${tier.pe} PE gastos (Ataque Especial)`, `Esforço atual: ${novoPe} / ${peMax}${warnTurno}`);
+    const warnTurno = applied.cost > applied.peTurnoMax ? ` (⚠ acima do limite de ${applied.peTurnoMax} PE/turno)` : '';
+    showNoticeToast(
+      `-${applied.cost} PE gastos (Ataque Especial)`,
+      `Esforço atual: ${applied.novoPe} / ${applied.peMax}${warnTurno}`
+    );
   });
 
   container.querySelector('#combate-filter').addEventListener('input', (e) => {

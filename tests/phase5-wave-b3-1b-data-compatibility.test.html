@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Onda B3.1-B — Compatibilidade e Integridade dos Dados</title>
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #sandbox { position: fixed; left: -9999px; top: 0; width: 1100px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Onda B3.1-B — Compatibilidade e Integridade dos Dados</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+  <div id="sandbox"></div>
+  <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+    <div id="modal-container" class="modal-container" role="dialog" aria-modal="true" tabindex="-1"></div>
+  </div>
+  <div id="dice-overlay" class="dice-overlay hidden" aria-hidden="true"></div>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module">
+    const origFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (typeof input === 'string' && input.startsWith('./data/')) {
+        return origFetch('../data/' + input.slice('./data/'.length), init);
+      }
+      return origFetch(input, init);
+    };
+
+    import { repository, setRepositoryAdapter } from '../js/services/repository.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+    import {
+      createSupabaseAdapter,
+      prepareTablePayload,
+      TABLE_COLUMN_WHITELISTS,
+    } from '../js/services/supabaseAdapter.js';
+    import {
+      normalizeAgente,
+      normalizeHabilidade,
+      validateAndNormalizeBundle,
+    } from '../js/utils/sanitize.js';
+    import { renderHabilidadesTab } from '../js/tabs/habilidades.js';
+    import { renderInventarioTab } from '../js/tabs/inventario.js';
+    import { closeModal } from '../js/utils/modal.js';
+
+    const CUSTOM_ITENS_KEY = 'kaiser_op_custom_itens_v1';
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const sandbox = document.getElementById('sandbox');
+    const toastRoot = document.getElementById('toast-stack');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const backupCustom = localStorage.getItem(CUSTOM_ITENS_KEY);
+    const results = [];
+    const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function createMockSupabase({ failUpdate = false } = {}) {
+      const log = [];
+      const store = {
+        agentes: [],
+        agente_itens: [],
+        agente_ataques: [],
+        agente_habilidades: [],
+        agente_rituais: [],
+        usuario_itens_custom: [],
+      };
+      let seq = 1;
+
+      return {
+        log,
+        store,
+        from(table) {
+          return {
+            select() {
+              const filters = [];
+              const exec = async () => {
+                let rows = [...(store[table] || [])];
+                for (const f of filters) rows = rows.filter((r) => r[f.col] === f.val);
+                return { data: rows, error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                order() { return builder; },
+                maybeSingle: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                single: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                then: (res, rej) => exec().then(res, rej),
+              };
+              return builder;
+            },
+            insert(payload) {
+              const rowsIn = Array.isArray(payload) ? payload : [payload];
+              log.push({ op: 'insert', table, payload: structuredClone(payload) });
+              const inserted = rowsIn.map((r) => {
+                const row = {
+                  id: `30000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`,
+                  user_id: '90000000-0000-4000-8000-000000000001',
+                  version: 1,
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                  ...structuredClone(r),
+                };
+                store[table].push(row);
+                return structuredClone(row);
+              });
+              const result = { data: Array.isArray(payload) ? inserted : inserted[0], error: null };
+              return {
+                select: () => ({
+                  single: async () => ({ data: inserted[0], error: null }),
+                  maybeSingle: async () => ({ data: inserted[0] || null, error: null }),
+                  then: (res, rej) => Promise.resolve({ data: inserted, error: null }).then(res, rej),
+                }),
+                then: (res, rej) => Promise.resolve(result).then(res, rej),
+              };
+            },
+            update(patch) {
+              const filters = [];
+              log.push({ op: 'update', table, patch: structuredClone(patch), filters });
+              const execUpdate = async () => {
+                if (failUpdate) return { data: null, error: new TypeError('Failed to fetch') };
+                const idx = (store[table] || []).findIndex((r) => filters.every((f) => r[f.col] === f.val));
+                if (idx === -1) return { data: null, error: null };
+                store[table][idx] = {
+                  ...store[table][idx],
+                  ...structuredClone(patch),
+                  version: (store[table][idx].version || 1) + 1,
+                  updated_at: new Date().toISOString(),
+                };
+                return { data: structuredClone(store[table][idx]), error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                select: () => ({ maybeSingle: execUpdate, single: execUpdate }),
+              };
+              return builder;
+            },
+            delete() {
+              return {
+                eq: async (col, val) => {
+                  store[table] = (store[table] || []).filter((r) => r[col] !== val);
+                  return { error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    }
+
+    async function runTest(num, name, fn) {
+      closeModal();
+      setRepositoryAdapter(localAdapter);
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(CUSTOM_ITENS_KEY);
+      sandbox.innerHTML = '';
+      toastRoot.innerHTML = '';
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      } finally {
+        closeModal();
+        setRepositoryAdapter(localAdapter);
+      }
+    }
+
+    // 1. Preservação de pericias[pid].atributo
+    await runTest(1, 'sanitize.js preserva pericias[pid].atributo válido em normalizeAgente e export/import', async () => {
+      const normalized = normalizeAgente({
+        nome: 'Especialista Ágil',
+        classe: 'Especialista',
+        pericias: {
+          luta: { treino: 5, outros: 2, atributo: 'agi' },
+          ocultismo: { treino: 10, outros: 0, atributo: ' PRE ' },
+        },
+      });
+      assert(normalized.pericias.luta.atributo === 'agi', `Esperado agi, obtido ${normalized.pericias.luta.atributo}`);
+      assert(normalized.pericias.ocultismo.atributo === 'pre', `Esperado pre, obtido ${normalized.pericias.ocultismo.atributo}`);
+
+      const ag = await localAdapter.createAgente(normalized);
+      const bundle = await localAdapter.exportAgenteBundle(ag.id);
+      const imported = await localAdapter.importAgenteBundle(bundle);
+      assert(imported.pericias.luta.atributo === 'agi', 'Importação no localAdapter perdeu pericias.luta.atributo');
+      assert(imported.pericias.ocultismo.atributo === 'pre', 'Importação no localAdapter perdeu pericias.ocultismo.atributo');
+    });
+
+    // 2. Compatibilidade com fichas antigas sem atributo
+    await runTest(2, 'sanitize.js mantém compatibilidade com fichas antigas sem pericias[pid].atributo', () => {
+      const legacy = normalizeAgente({
+        nome: 'Agente Legado',
+        classe: 'Combatente',
+        pericias: { luta: { treino: 5, outros: 1 } },
+      });
+      assert(legacy.pericias.luta.treino === 5 && legacy.pericias.luta.outros === 1, 'Treino/outros perdidos');
+      assert(!('atributo' in legacy.pericias.luta), 'Ficha antiga sem atributo não deveria ganhar chave atributo');
+    });
+
+    // 3. Rejeição de propriedades não permitidas na sanitização
+    await runTest(3, 'sanitize.js rejeita atributo inválido e propriedades arbitrárias em perícias e habilidades', () => {
+      const ag = normalizeAgente({
+        nome: 'Teste Segurança',
+        classe: 'Combatente',
+        evilField: 'nope',
+        pericias: {
+          luta: { treino: 5, outros: 0, atributo: 'invalido', injected: '<script>' },
+          pericia_falsa: { treino: 15, outros: 99, atributo: 'agi' },
+        },
+      });
+      assert(!('evilField' in ag), 'Propriedade arbitrária no agente vazou');
+      assert(!('pericia_falsa' in ag.pericias), 'Perícia fora da lista oficial vazou');
+      assert(!('atributo' in ag.pericias.luta), 'Atributo inválido não foi rejeitado');
+      assert(!('injected' in ag.pericias.luta), 'Propriedade injetada na perícia vazou');
+
+      const hab = normalizeHabilidade({
+        nome: 'Golpe',
+        elemento: 'Sangue',
+        trilha: 'Aniquilador',
+        hack: 'x',
+      });
+      assert(!('hack' in hab), 'Propriedade arbitrária em habilidade vazou');
+    });
+
+    // 4. Remapeamento de selected_ammo_id e source_item_id com referências cruzadas na duplicação (localAdapter)
+    await runTest(4, 'localAdapter.duplicateAgente remapeia 2 armas e munição compartilhada sem alterar o original', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Atirador', classe: 'Combatente', nex: 10 });
+      const arma1 = await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Pistola', tipo: 'arma', equipado: true });
+      const arma2 = await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Submetralhadora', tipo: 'arma', equipado: true });
+      const ammo = await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Balas Curtas', tipo: 'municao', equipado: false });
+      const atk1 = await localAdapter.createSubItem('agente_ataques', ag.id, {
+        nome: 'Pistola',
+        dano: '1d12',
+        source_item_id: arma1.id,
+        selected_ammo_id: ammo.id,
+      });
+      const atk2 = await localAdapter.createSubItem('agente_ataques', ag.id, {
+        nome: 'Submetralhadora',
+        dano: '2d6',
+        source_item_id: arma2.id,
+        selected_ammo_id: ammo.id,
+      });
+
+      const clone = await localAdapter.duplicateAgente(ag.id);
+      const cloneItens = await localAdapter.listSubItems('agente_itens', clone.id);
+      const cloneAtaques = await localAdapter.listSubItems('agente_ataques', clone.id);
+      const clonedArma1 = cloneItens.find((i) => i.nome === 'Pistola');
+      const clonedArma2 = cloneItens.find((i) => i.nome === 'Submetralhadora');
+      const clonedAmmo = cloneItens.find((i) => i.nome === 'Balas Curtas');
+      const clonedAtk1 = cloneAtaques.find((a) => a.nome === 'Pistola');
+      const clonedAtk2 = cloneAtaques.find((a) => a.nome === 'Submetralhadora');
+
+      assert(clonedArma1.id !== arma1.id && clonedArma2.id !== arma2.id && clonedAmmo.id !== ammo.id, 'Itens clonados devem possuir novos IDs');
+      assert(clonedAtk1.source_item_id === clonedArma1.id, 'source_item_id da arma 1 incorreto na duplicação');
+      assert(clonedAtk2.source_item_id === clonedArma2.id, 'source_item_id da arma 2 incorreto na duplicação');
+      assert(
+        clonedAtk1.selected_ammo_id === clonedAmmo.id && clonedAtk2.selected_ammo_id === clonedAmmo.id,
+        'Os dois ataques clonados devem apontar para o mesmo novo ID da munição compartilhada'
+      );
+
+      // Dados originais intactos
+      const origAtaques = await localAdapter.listSubItems('agente_ataques', ag.id);
+      assert(origAtaques.find((a) => a.id === atk1.id).selected_ammo_id === ammo.id, 'Ataque original 1 foi alterado');
+      assert(origAtaques.find((a) => a.id === atk2.id).source_item_id === arma2.id, 'Ataque original 2 foi alterado');
+    });
+
+    // 5. Remapeamento de selected_ammo_id e source_item_id com referências cruzadas na importação (localAdapter)
+    await runTest(5, 'localAdapter.importAgenteBundle remapeia 2 armas e munição compartilhada sem alterar o original', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Original', classe: 'Especialista', nex: 15 });
+      const arma1 = await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Fuzil', tipo: 'arma', equipado: true });
+      const arma2 = await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Carabina', tipo: 'arma', equipado: true });
+      const ammo = await localAdapter.createSubItem('agente_itens', ag.id, { nome: 'Balas Longas', tipo: 'municao', equipado: false });
+      await localAdapter.createSubItem('agente_ataques', ag.id, {
+        nome: 'Fuzil',
+        dano: '2d10',
+        source_item_id: arma1.id,
+        selected_ammo_id: ammo.id,
+      });
+      await localAdapter.createSubItem('agente_ataques', ag.id, {
+        nome: 'Carabina',
+        dano: '2d8',
+        source_item_id: arma2.id,
+        selected_ammo_id: ammo.id,
+      });
+
+      const bundle = await localAdapter.exportAgenteBundle(ag.id);
+      const imported = await localAdapter.importAgenteBundle(bundle);
+      const impItens = await localAdapter.listSubItems('agente_itens', imported.id);
+      const impAtaques = await localAdapter.listSubItems('agente_ataques', imported.id);
+      const impArma1 = impItens.find((i) => i.nome === 'Fuzil');
+      const impArma2 = impItens.find((i) => i.nome === 'Carabina');
+      const impAmmo = impItens.find((i) => i.nome === 'Balas Longas');
+      const impAtk1 = impAtaques.find((a) => a.nome === 'Fuzil');
+      const impAtk2 = impAtaques.find((a) => a.nome === 'Carabina');
+
+      assert(impArma1.id !== arma1.id && impArma2.id !== arma2.id && impAmmo.id !== ammo.id, 'Itens importados devem possuir novos IDs');
+      assert(impAtk1.source_item_id === impArma1.id, 'source_item_id da arma 1 incorreto na importação');
+      assert(impAtk2.source_item_id === impArma2.id, 'source_item_id da arma 2 incorreto na importação');
+      assert(
+        impAtk1.selected_ammo_id === impAmmo.id && impAtk2.selected_ammo_id === impAmmo.id,
+        'Os dois ataques importados devem apontar para o mesmo novo ID da munição compartilhada'
+      );
+
+      // Dados originais intactos
+      const origAtaques = await localAdapter.listSubItems('agente_ataques', ag.id);
+      assert(origAtaques.every((a) => a.selected_ammo_id === ammo.id), 'Ataques originais foram modificados pela importação');
+    });
+
+    // 6. Tratamento de referências inválidas ou inexistentes (órfãs -> null)
+    await runTest(6, 'localAdapter limpa referências órfãs/inexistentes de source_item_id e selected_ammo_id para null', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Órfão', classe: 'Combatente', nex: 5 });
+      await localAdapter.createSubItem('agente_ataques', ag.id, {
+        nome: 'Ataque Órfão',
+        dano: '1d6',
+        source_item_id: 'id-inexistente-arma',
+        selected_ammo_id: 'id-inexistente-ammo',
+      });
+
+      const dup = await localAdapter.duplicateAgente(ag.id);
+      const dupAtaques = await localAdapter.listSubItems('agente_ataques', dup.id);
+      assert(dupAtaques[0].source_item_id === null, `Esperado source_item_id=null na duplicação, obtido ${dupAtaques[0].source_item_id}`);
+      assert(dupAtaques[0].selected_ammo_id === null, `Esperado selected_ammo_id=null na duplicação, obtido ${dupAtaques[0].selected_ammo_id}`);
+
+      const bundle = await localAdapter.exportAgenteBundle(ag.id);
+      const imp = await localAdapter.importAgenteBundle(bundle);
+      const impAtaques = await localAdapter.listSubItems('agente_ataques', imp.id);
+      assert(impAtaques[0].source_item_id === null, `Esperado source_item_id=null na importação, obtido ${impAtaques[0].source_item_id}`);
+      assert(impAtaques[0].selected_ammo_id === null, `Esperado selected_ammo_id=null na importação, obtido ${impAtaques[0].selected_ammo_id}`);
+    });
+
+    // 7. Preservação do campo equipado no inventário do agente e remoção em Meus Itens
+    await runTest(7, 'inventario.js preserva equipado em agente_itens e omite equipado ao salvar em Meus Itens', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Inv Local', classe: 'Combatente', nex: 10 });
+      const itemEquipado = await localAdapter.createSubItem('agente_itens', ag.id, {
+        nome: 'Colete Leve',
+        tipo: 'protecao',
+        equipado: true,
+        espacos: 2,
+      });
+      assert((await localAdapter.listSubItems('agente_itens', ag.id))[0].equipado === true, 'equipado deveria ser preservado em agente_itens');
+
+      // Abre catálogo -> Meus Itens -> Criar Item Customizado via UI real
+      renderInventarioTab(sandbox, {
+        agente: ag,
+        itens: [itemEquipado],
+        combate: { carga: { atual: 2, max: 10, sobrecarregado: false, excedeuLimite: false } },
+        saveAgentPatch: async () => true,
+        refresh: async () => {},
+      });
+      sandbox.querySelector('#btn-inv-catalog').click();
+      for (let i = 0; i < 30 && !document.querySelector('[data-seg="meus"]'); i++) await wait(20);
+      document.querySelector('[data-seg="meus"]').click();
+      await wait(30);
+      document.querySelector('#btn-create-custom-item').click();
+      await wait(30);
+
+      const form = document.querySelector('#item-form');
+      form.querySelector('input[name="nome"]').value = 'Lanterna Custom';
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait(40);
+
+      const customs = await localAdapter.listCustomItens();
+      assert(customs.length === 1 && customs[0].nome === 'Lanterna Custom', 'Item customizado não salvo');
+      assert(!('equipado' in customs[0]), `equipado não deveria ser enviado para Meus Itens: ${JSON.stringify(customs[0])}`);
+    });
+
+    // 8. Comportamento seguro do inventário diante da persistência remota (user_id / updated_at limpos)
+    await runTest(8, 'inventario.js limpa user_id e updated_at ao copiar item de Meus Itens (Supabase) para agente_itens', async () => {
+      const mock = createMockSupabase();
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+
+      const ag = await repository.createAgente({ nome: 'Inv Remoto', classe: 'Especialista', nex: 10 });
+      await repository.createCustomItem({
+        nome: 'Kit Médico Custom',
+        tipo: 'geral',
+        categoria: 1,
+        espacos: 1,
+        descricao: 'Cura +2d4',
+      });
+
+      renderInventarioTab(sandbox, {
+        agente: ag,
+        itens: [],
+        combate: { carga: { atual: 0, max: 10, sobrecarregado: false, excedeuLimite: false } },
+        saveAgentPatch: async () => true,
+        refresh: async () => {},
+      });
+      sandbox.querySelector('#btn-inv-catalog').click();
+      for (let i = 0; i < 30 && !document.querySelector('[data-seg="meus"]'); i++) await wait(20);
+      document.querySelector('[data-seg="meus"]').click();
+      for (let i = 0; i < 20 && !document.querySelector('[data-cat-tab="geral"]'); i++) await wait(20);
+      document.querySelector('[data-cat-tab="geral"]').click();
+      for (let i = 0; i < 20 && !document.querySelector('[data-add-idx="0"]'); i++) await wait(20);
+      document.querySelector('[data-add-idx="0"]').click();
+      await wait(40);
+
+      const itemInsert = mock.log.find((e) => e.op === 'insert' && e.table === 'agente_itens');
+      assert(itemInsert, 'Insert em agente_itens não executado');
+      assert(!('user_id' in itemInsert.payload) && !('updated_at' in itemInsert.payload), 'user_id/updated_at vazaram no payload de agente_itens');
+      assert(itemInsert.payload.equipado === false, 'Item copiado deveria iniciar com equipado: false');
+    });
+
+    // 9. Preservação de elemento e trilha no fluxo local (habilidades.js + localAdapter)
+    await runTest(9, 'habilidades.js e localAdapter preservam elemento e trilha em edição e export/import', async () => {
+      const ag = await localAdapter.createAgente({ nome: 'Ocultista Local', classe: 'Ocultista', nex: 15 });
+      const hab = await localAdapter.createSubItem('agente_habilidades', ag.id, {
+        nome: 'Sangue de Ferro',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        elemento: 'Sangue',
+        trilha: 'Flagelador',
+        afinidade: true,
+        descricao: 'Original',
+        imagem_url: '',
+      });
+
+      renderHabilidadesTab(sandbox, {
+        agente: ag,
+        habilidades: [hab],
+        refresh: async () => {},
+      });
+      sandbox.querySelector('[data-edit-hab]').click();
+      await wait(20);
+      const form = document.querySelector('#hab-form');
+      form.querySelector('textarea[name="descricao"]').value = 'Descrição atualizada';
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait(40);
+
+      const updatedHabs = await localAdapter.listSubItems('agente_habilidades', ag.id);
+      assert(updatedHabs[0].elemento === 'Sangue', `elemento perdido após edição: ${updatedHabs[0].elemento}`);
+      assert(updatedHabs[0].trilha === 'Flagelador', `trilha perdida após edição: ${updatedHabs[0].trilha}`);
+
+      const bundle = await localAdapter.exportAgenteBundle(ag.id);
+      const imported = await localAdapter.importAgenteBundle(bundle);
+      const impHabs = await localAdapter.listSubItems('agente_habilidades', imported.id);
+      assert(impHabs[0].elemento === 'Sangue' && impHabs[0].trilha === 'Flagelador', 'elemento/trilha perdidos no import local');
+    });
+
+    // 10. Comportamento seguro de habilidades diante da whitelist remota + erro no toggle de afinidade
+    await runTest(10, 'SupabaseAdapter mantém whitelist estrita em agente_habilidades (com elemento/trilha) e toggle de afinidade reverte em erro', async () => {
+      assert(TABLE_COLUMN_WHITELISTS.agente_habilidades.includes('elemento'), 'Whitelist deveria incluir elemento após B3.2');
+      assert(TABLE_COLUMN_WHITELISTS.agente_habilidades.includes('trilha'), 'Whitelist deveria incluir trilha após B3.2');
+
+      const prepared = prepareTablePayload('agente_habilidades', {
+        nome: 'Sangue de Ferro',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        elemento: 'Sangue',
+        trilha: 'Flagelador',
+        afinidade: true,
+        descricao: 'Desc',
+        campo_proibido: 'bloqueado',
+      });
+      assert(prepared.elemento === 'Sangue' && prepared.trilha === 'Flagelador', 'prepareTablePayload deveria preservar elemento/trilha após B3.2');
+      assert(!('campo_proibido' in prepared), 'prepareTablePayload deveria rejeitar campo_proibido');
+      assert(prepared.afinidade === true, 'afinidade deveria ser preservada');
+
+      // Toggle de afinidade com erro de rede deve reverter checkbox e exibir toast
+      const failMock = createMockSupabase({ failUpdate: true });
+      setRepositoryAdapter(createSupabaseAdapter(failMock));
+      const ag = await repository.createAgente({ nome: 'Falha Afinidade', classe: 'Ocultista', nex: 15 });
+      const hab = await repository.createHabilidade(ag.id, {
+        nome: 'Sangue de Ferro',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        afinidade: false,
+        descricao: 'Teste',
+      });
+
+      renderHabilidadesTab(sandbox, {
+        agente: ag,
+        habilidades: [hab],
+        refresh: async () => {},
+      });
+      const checkbox = sandbox.querySelector('[data-toggle-afinidade]');
+      assert(checkbox && checkbox.checked === false, 'Checkbox de afinidade não encontrado');
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(40);
+
+      assert(checkbox.checked === false, 'Checkbox deveria reverter para false após falha de rede');
+      assert(toastRoot.textContent.includes('Erro ao Salvar'), 'Toast de erro não exibido ao falhar toggle de afinidade');
+    });
+
+    // 11. Regressão de CRUD, duplicação e importação no localAdapter
+    await runTest(11, 'Regressão localAdapter: CRUD completo, duplicação e importação funcionam sem perda de dados', async () => {
+      const ag = await localAdapter.createAgente({
+        nome: 'Agente CRUD',
+        classe: 'Especialista',
+        nex: 20,
+        pericias: { investigacao: { treino: 10, outros: 2, atributo: 'pre' } },
+      });
+      const upd = await localAdapter.updateAgente(ag.id, { nome: 'Agente CRUD Editado' }, { expectedVersion: 1 });
+      assert(upd.version === 2 && upd.nome === 'Agente CRUD Editado', 'updateAgente falhou');
+
+      const dup = await localAdapter.duplicateAgente(ag.id);
+      assert(dup.nome === 'Agente CRUD Editado (Cópia)' && dup.version === 1, 'duplicateAgente falhou');
+
+      const bundle = await localAdapter.exportAgenteBundle(ag.id);
+      const imp = await localAdapter.importAgenteBundle(bundle);
+      assert(imp.pericias.investigacao.atributo === 'pre' && imp.version === 1, 'importAgenteBundle falhou');
+
+      await localAdapter.deleteAgente(dup.id);
+      assert((await localAdapter.getAgente(dup.id)) === null, 'deleteAgente falhou');
+    });
+
+    // 12. Paridade comportamental real entre LocalAdapter e SupabaseAdapter
+    await runTest(12, 'Paridade comportamental: LocalAdapter e SupabaseAdapter entregam resultados compatíveis nos contratos', async () => {
+      const mock = createMockSupabase();
+      const supa = createSupabaseAdapter(mock);
+      const adapters = [localAdapter, supa];
+      const missingId = '99999999-0000-4000-8000-000000000099';
+
+      for (const adapter of adapters) {
+        const tag = adapter.mode;
+        assert((await adapter.getAgente(missingId)) === null, `[${tag}] getAgente inexistente deve retornar null`);
+        assert((await adapter.updateAgente(missingId, { nome: 'X' })) === null, `[${tag}] updateAgente inexistente deve retornar null`);
+
+        const bundle = {
+          version: 'kaiser-op-v1',
+          agente: {
+            nome: `Paridade ${tag}`,
+            classe: 'Especialista',
+            nex: 10,
+            pericias: { luta: { treino: 5, outros: 1, atributo: 'agi' } },
+          },
+          itens: [
+            { id: 'old-arma-1', nome: 'Pistola', tipo: 'arma', equipado: true },
+            { id: 'old-ammo-1', nome: 'Balas Curtas', tipo: 'municao', equipado: false },
+          ],
+          ataques: [
+            {
+              nome: 'Tiro',
+              dano: '1d12',
+              source_item_id: 'old-arma-1',
+              selected_ammo_id: 'old-ammo-1',
+            },
+            {
+              nome: 'Órfão',
+              dano: '1d4',
+              source_item_id: 'old-inexistente',
+              selected_ammo_id: 'old-ammo-inexistente',
+            },
+          ],
+          habilidades: [],
+          rituais: [],
+        };
+
+        const imported = await adapter.importAgenteBundle(bundle);
+        assert(imported && typeof imported.id === 'string' && imported.version === 1, `[${tag}] importAgenteBundle retorno inválido`);
+        assert(imported.pericias?.luta?.atributo === 'agi', `[${tag}] pericias.luta.atributo perdido na importação`);
+
+        const impItens = await adapter.listSubItems('agente_itens', imported.id);
+        const impAtaques = await adapter.listSubItems('agente_ataques', imported.id);
+        const newArma = impItens.find((i) => i.nome === 'Pistola');
+        const newAmmo = impItens.find((i) => i.nome === 'Balas Curtas');
+        const tiro = impAtaques.find((a) => a.nome === 'Tiro');
+        const orfao = impAtaques.find((a) => a.nome === 'Órfão');
+
+        assert(tiro.source_item_id === newArma.id && tiro.selected_ammo_id === newAmmo.id, `[${tag}] remapeamento de ataque falhou`);
+        assert(orfao.source_item_id === null && orfao.selected_ammo_id === null, `[${tag}] referências órfãs deveriam ser null`);
+      }
+    });
+
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    else localStorage.removeItem(STORAGE_KEY);
+    if (backupCustom !== null) localStorage.setItem(CUSTOM_ITENS_KEY, backupCustom);
+    else localStorage.removeItem(CUSTOM_ITENS_KEY);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

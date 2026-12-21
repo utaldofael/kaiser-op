@@ -133,5 +133,11 @@ export function renderDescricaoTab(container, ctx) {
     window.removeEventListener('pagehide', onPageHide);
   };
 
-  return { flush, destroy };
+  const getUnsavedDraft = () => (
+    hasPendingChanges()
+      ? { agenteId: agente?.id || null, descricao: { ...draft } }
+      : null
+  );
+
+  return { flush, destroy, getUnsavedDraft };
 }

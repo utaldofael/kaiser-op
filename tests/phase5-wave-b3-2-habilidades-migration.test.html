@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Onda B3.2 — Mini-Migração SQL e Habilidades (elemento / trilha)</title>
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #sandbox { position: fixed; left: -9999px; top: 0; width: 1100px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Onda B3.2 — Mini-Migração SQL e Habilidades (`elemento` e `trilha`)</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+  <div id="sandbox"></div>
+  <div id="modal-backdrop" class="modal-backdrop hidden" aria-hidden="true">
+    <div id="modal-container" class="modal-container" role="dialog" aria-modal="true" tabindex="-1"></div>
+  </div>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module">
+    import { repository, setRepositoryAdapter } from '../js/services/repository.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+    import {
+      createSupabaseAdapter,
+      prepareTablePayload,
+      TABLE_COLUMN_WHITELISTS,
+    } from '../js/services/supabaseAdapter.js';
+    import { normalizeHabilidade } from '../js/utils/sanitize.js';
+    import { renderHabilidadesTab } from '../js/tabs/habilidades.js';
+    import { closeModal } from '../js/utils/modal.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const sandbox = document.getElementById('sandbox');
+    const toastRoot = document.getElementById('toast-stack');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const results = [];
+    const wait = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function createMockSupabase() {
+      const log = [];
+      const store = {
+        agentes: [],
+        agente_itens: [],
+        agente_ataques: [],
+        agente_habilidades: [],
+        agente_rituais: [],
+        usuario_itens_custom: [],
+      };
+      let seq = 1;
+
+      return {
+        log,
+        store,
+        from(table) {
+          return {
+            select() {
+              const filters = [];
+              const exec = async () => {
+                let rows = [...(store[table] || [])];
+                for (const f of filters) rows = rows.filter((r) => r[f.col] === f.val);
+                return { data: rows, error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                order() { return builder; },
+                maybeSingle: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                single: async () => ({ data: (await exec()).data[0] || null, error: null }),
+                then: (res, rej) => exec().then(res, rej),
+              };
+              return builder;
+            },
+            insert(payload) {
+              const rowsIn = Array.isArray(payload) ? payload : [payload];
+              log.push({ op: 'insert', table, payload: structuredClone(payload) });
+              const inserted = rowsIn.map((r) => {
+                const defaults =
+                  table === 'agente_habilidades'
+                    ? { elemento: '', trilha: '', afinidade: false, descricao: '', imagem_url: '' }
+                    : {};
+                const row = {
+                  id: `40000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`,
+                  version: 1,
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                  ...defaults,
+                  ...structuredClone(r),
+                };
+                store[table].push(row);
+                return structuredClone(row);
+              });
+              const result = { data: Array.isArray(payload) ? inserted : inserted[0], error: null };
+              return {
+                select: () => ({
+                  single: async () => ({ data: inserted[0], error: null }),
+                  maybeSingle: async () => ({ data: inserted[0] || null, error: null }),
+                  then: (res, rej) => Promise.resolve({ data: inserted, error: null }).then(res, rej),
+                }),
+                then: (res, rej) => Promise.resolve(result).then(res, rej),
+              };
+            },
+            update(patch) {
+              const filters = [];
+              log.push({ op: 'update', table, patch: structuredClone(patch), filters });
+              const execUpdate = async () => {
+                const idx = (store[table] || []).findIndex((r) => filters.every((f) => r[f.col] === f.val));
+                if (idx === -1) return { data: null, error: null };
+                store[table][idx] = {
+                  ...store[table][idx],
+                  ...structuredClone(patch),
+                  updated_at: new Date().toISOString(),
+                };
+                return { data: structuredClone(store[table][idx]), error: null };
+              };
+              const builder = {
+                eq(col, val) { filters.push({ col, val }); return builder; },
+                select: () => ({ maybeSingle: execUpdate, single: execUpdate }),
+              };
+              return builder;
+            },
+            delete() {
+              return {
+                eq: async (col, val) => {
+                  store[table] = (store[table] || []).filter((r) => r[col] !== val);
+                  return { error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    }
+
+    async function runTest(num, name, fn) {
+      closeModal();
+      setRepositoryAdapter(localAdapter);
+      localStorage.removeItem(STORAGE_KEY);
+      sandbox.innerHTML = '';
+      toastRoot.innerHTML = '';
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      } finally {
+        closeModal();
+        setRepositoryAdapter(localAdapter);
+      }
+    }
+
+    // 1. Normalização de elemento e trilha
+    await runTest(1, 'normalizeHabilidade sanitiza e preserva elemento e trilha válidos', () => {
+      const h = normalizeHabilidade({
+        nome: 'Sangue de Ferro',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        elemento: '  Sangue  ',
+        trilha: '  Aniquilador  ',
+        afinidade: true,
+        descricao: 'Aumenta PV.',
+      });
+      assert(h.elemento === 'Sangue', `Esperado Sangue, obtido "${h.elemento}"`);
+      assert(h.trilha === 'Aniquilador', `Esperado Aniquilador, obtido "${h.trilha}"`);
+      assert(h.afinidade === true, 'afinidade perdida');
+    });
+
+    // 2. Preservação de registros antigos sem elemento e trilha
+    await runTest(2, 'normalizeHabilidade preserva compatibilidade com registros antigos sem elemento/trilha', () => {
+      const legacy = normalizeHabilidade({
+        nome: 'Ataque Especial',
+        fonte: 'oficial',
+        categoria: 'Combatente',
+        descricao: 'Legado.',
+      });
+      assert(legacy.nome === 'Ataque Especial' && legacy.afinidade === false, 'Campos básicos alterados');
+      assert(!('elemento' in legacy) && !('trilha' in legacy), 'Registro legado sem elemento/trilha não deveria receber chaves extras');
+    });
+
+    // 3. Inclusão apenas na whitelist agente_habilidades (outras whitelists inalteradas)
+    await runTest(3, 'TABLE_COLUMN_WHITELISTS inclui elemento e trilha em agente_habilidades sem ampliar outras tabelas', () => {
+      assert(TABLE_COLUMN_WHITELISTS.agente_habilidades.includes('elemento'), 'elemento ausente em agente_habilidades');
+      assert(TABLE_COLUMN_WHITELISTS.agente_habilidades.includes('trilha'), 'trilha ausente em agente_habilidades');
+      assert(!TABLE_COLUMN_WHITELISTS.agente_itens.includes('elemento'), 'agente_itens não deveria ter elemento');
+      assert(!TABLE_COLUMN_WHITELISTS.agente_itens.includes('trilha'), 'agente_itens não deveria ter trilha');
+      assert(!TABLE_COLUMN_WHITELISTS.usuario_itens_custom.includes('equipado'), 'usuario_itens_custom não deveria ter equipado');
+    });
+
+    // 4. Persistência dos dois campos em criação (SupabaseAdapter)
+    await runTest(4, 'SupabaseAdapter.createSubItem persiste elemento e trilha em agente_habilidades', async () => {
+      const mock = createMockSupabase();
+      const adapter = createSupabaseAdapter(mock);
+      const ag = await adapter.createAgente({ nome: 'Ocultista', classe: 'Ocultista', nex: 15 });
+
+      const created = await adapter.createSubItem('agente_habilidades', ag.id, {
+        nome: 'Sangue de Ferro',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        elemento: 'Sangue',
+        trilha: 'Flagelador',
+        afinidade: true,
+        descricao: 'PV extra',
+      });
+
+      const insertCall = mock.log.find((c) => c.op === 'insert' && c.table === 'agente_habilidades');
+      assert(insertCall.payload.elemento === 'Sangue', 'elemento não enviado no INSERT');
+      assert(insertCall.payload.trilha === 'Flagelador', 'trilha não enviada no INSERT');
+      assert(created.elemento === 'Sangue' && created.trilha === 'Flagelador', 'Retorno não preservou elemento/trilha');
+    });
+
+    // 5. Atualização dos campos (SupabaseAdapter)
+    await runTest(5, 'SupabaseAdapter.updateSubItem atualiza elemento e trilha em agente_habilidades', async () => {
+      const mock = createMockSupabase();
+      const adapter = createSupabaseAdapter(mock);
+      const ag = await adapter.createAgente({ nome: 'Especialista', classe: 'Especialista', nex: 10 });
+      const hab = await adapter.createSubItem('agente_habilidades', ag.id, {
+        nome: 'Poder',
+        fonte: 'custom',
+        categoria: 'Paranormal',
+        elemento: 'Conhecimento',
+        trilha: '',
+        descricao: 'Inicial',
+      });
+
+      const updated = await adapter.updateSubItem('agente_habilidades', hab.id, {
+        elemento: 'Energia',
+        trilha: 'Técnico',
+      });
+      assert(updated.elemento === 'Energia' && updated.trilha === 'Técnico', 'updateSubItem não atualizou elemento/trilha');
+    });
+
+    // 6. Importação e exportação de bundles no SupabaseAdapter
+    await runTest(6, 'SupabaseAdapter.importAgenteBundle e exportAgenteBundle preservam elemento e trilha', async () => {
+      const mock = createMockSupabase();
+      const adapter = createSupabaseAdapter(mock);
+
+      const imported = await adapter.importAgenteBundle({
+        version: 'kaiser-op-v1',
+        agente: { nome: 'Agente Bundle', classe: 'Ocultista', nex: 20 },
+        habilidades: [
+          {
+            nome: 'Potencial Aprimorado',
+            fonte: 'oficial',
+            categoria: 'Paranormal',
+            elemento: 'Morte',
+            trilha: 'Graduado',
+            afinidade: true,
+            descricao: 'PE extra',
+          },
+        ],
+        itens: [],
+        ataques: [],
+        rituais: [],
+      });
+
+      const exported = await adapter.exportAgenteBundle(imported.id);
+      assert(exported.habilidades.length === 1, 'Habilidade não encontrada após import');
+      assert(exported.habilidades[0].elemento === 'Morte', `elemento perdido no bundle: ${exported.habilidades[0].elemento}`);
+      assert(exported.habilidades[0].trilha === 'Graduado', `trilha perdida no bundle: ${exported.habilidades[0].trilha}`);
+    });
+
+    // 7. Leitura de registros antigos (sem elemento/trilha -> defaults '')
+    await runTest(7, 'Leitura de registros antigos sem elemento/trilha funciona sem erro e aplica default ""', async () => {
+      const mock = createMockSupabase();
+      const adapter = createSupabaseAdapter(mock);
+      const ag = await adapter.createAgente({ nome: 'Antigo', classe: 'Combatente', nex: 5 });
+      await adapter.createSubItem('agente_habilidades', ag.id, {
+        nome: 'Ataque Especial',
+        fonte: 'oficial',
+        categoria: 'Combatente',
+        descricao: 'Sem elemento nem trilha',
+      });
+
+      const list = await adapter.listSubItems('agente_habilidades', ag.id);
+      assert(list.length === 1, 'Habilidade antiga não listada');
+      assert(list[0].elemento === '' && list[0].trilha === '', 'Defaults de elemento/trilha incorretos');
+    });
+
+    // 8. Rejeição de colunas não autorizadas
+    await runTest(8, 'prepareTablePayload rejeita colunas não autorizadas em agente_habilidades', () => {
+      const clean = prepareTablePayload('agente_habilidades', {
+        id: 'fake-id',
+        user_id: 'fake-user',
+        agente_id: 'fake-ag',
+        nome: 'Golpe',
+        fonte: 'custom',
+        categoria: 'Paranormal',
+        elemento: 'Sangue',
+        trilha: 'Aniquilador',
+        afinidade: false,
+        descricao: 'ok',
+        equipado: true,
+        coluna_inexistente: 'malicious',
+      });
+
+      assert(clean.elemento === 'Sangue' && clean.trilha === 'Aniquilador', 'Campos permitidos removidos');
+      assert(!('id' in clean) && !('user_id' in clean) && !('agente_id' in clean), 'Campos controlados vazaram');
+      assert(!('equipado' in clean) && !('coluna_inexistente' in clean), 'Colunas não autorizadas vazaram');
+    });
+
+    // 9. Regressão dos fluxos de habilidades na UI (renderização e edição preservando elemento/trilha)
+    await runTest(9, 'habilidades.js renderiza elemento e preserva elemento/trilha ao editar via SupabaseAdapter', async () => {
+      const mock = createMockSupabase();
+      setRepositoryAdapter(createSupabaseAdapter(mock));
+      const ag = await repository.createAgente({ nome: 'UI Habilidades', classe: 'Ocultista', nex: 15 });
+      const hab = await repository.createHabilidade(ag.id, {
+        nome: 'Sangue de Ferro',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        elemento: 'Sangue',
+        trilha: 'Flagelador',
+        afinidade: true,
+        descricao: 'Original',
+      });
+
+      renderHabilidadesTab(sandbox, { agente: ag, habilidades: [hab], refresh: async () => {} });
+      assert(sandbox.textContent.includes('Paranormal · Sangue'), 'Subtítulo com elemento não renderizado');
+
+      sandbox.querySelector('[data-edit-hab]').click();
+      await wait(20);
+      const form = document.querySelector('#hab-form');
+      form.querySelector('textarea[name="descricao"]').value = 'Editada no Supabase';
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await wait(30);
+
+      const list = await repository.listHabilidades(ag.id);
+      assert(list[0].descricao === 'Editada no Supabase', 'Descrição não atualizada');
+      assert(list[0].elemento === 'Sangue' && list[0].trilha === 'Flagelador', 'elemento/trilha perdidos na edição remota');
+    });
+
+    // 10. Compatibilidade ponta a ponta entre LocalAdapter, SupabaseAdapter e Repository
+    await runTest(10, 'Repository entrega comportamento compatível entre LocalAdapter e SupabaseAdapter para elemento/trilha', async () => {
+      const supa = createSupabaseAdapter(createMockSupabase());
+      for (const adapter of [localAdapter, supa]) {
+        setRepositoryAdapter(adapter);
+        const ag = await repository.createAgente({ nome: `Compat ${adapter.mode}`, classe: 'Ocultista', nex: 10 });
+        await repository.createHabilidade(ag.id, {
+          nome: 'Visão do Oculto',
+          fonte: 'oficial',
+          categoria: 'Paranormal',
+          elemento: 'Conhecimento',
+          trilha: 'Intuitivo',
+          afinidade: false,
+          descricao: 'Enxerga no escuro.',
+        });
+        const bundle = await repository.exportAgenteBundle(ag.id);
+        const imported = await repository.importAgenteBundle(bundle);
+        const habs = await repository.listHabilidades(imported.id);
+        assert(habs[0].elemento === 'Conhecimento', `[${adapter.mode}] elemento divergente`);
+        assert(habs[0].trilha === 'Intuitivo', `[${adapter.mode}] trilha divergente`);
+      }
+    });
+
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    else localStorage.removeItem(STORAGE_KEY);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

@@ -17,7 +17,7 @@ import {
   supportsMelhorias,
 } from '../rules/melhorias.js';
 import { CREDITO_OPCOES, PATENTES, calcPatente, renderTipoDanoOptions } from '../rules/ordem-v13.js';
-import { repository } from '../services/repository.js';
+import { captureRepositoryContext, repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { openImageCropModal, showNoticeToast } from '../utils/image.js';
 import { bindFormGroupLabels, closeModal, escapeHtml, openModal, showErrorToast } from '../utils/modal.js';
@@ -78,11 +78,19 @@ function buildAlcanceOptions(currentValue) {
  * Sincroniza uma arma ou explosivo do Inventário com a aba Combate de forma idempotente,
  * usando `source_item_id` para evitar duplicação de ataques.
  */
-export async function syncWeaponWithCombate(agenteId, item, equipado) {
+export async function syncWeaponWithCombate(
+  agenteId,
+  item,
+  equipado,
+  repoCtx = captureRepositoryContext()
+) {
   const explosiveProfile = getExplosiveCombatProfile(item);
   const isCombatSyncable = item && (item.tipo === 'arma' || Boolean(explosiveProfile));
   if (!isCombatSyncable) return { action: 'noop' };
+  if (!repoCtx.isValid()) return { action: 'aborted', reason: 'context_changed' };
+
   const ataques = await repository.listAtaques(agenteId);
+  if (!repoCtx.isValid()) return { action: 'aborted', reason: 'context_changed' };
   const linkedList = ataques.filter((a) => a.source_item_id === item.id);
 
   if (equipado) {
@@ -125,19 +133,23 @@ export async function syncWeaponWithCombate(agenteId, item, equipado) {
         };
 
     if (primary) {
+      if (!repoCtx.isValid()) return { action: 'aborted', reason: 'context_changed' };
       await repository.updateAtaque(primary.id, attackPayload);
       for (const extra of linkedList.slice(1)) {
+        if (!repoCtx.isValid()) return { action: 'aborted', reason: 'context_changed' };
         await repository.deleteAtaque(extra.id);
       }
       return { action: 'updated', ataqueId: primary.id };
     }
 
+    if (!repoCtx.isValid()) return { action: 'aborted', reason: 'context_changed' };
     const created = await repository.createAtaque(agenteId, attackPayload);
     return { action: 'created', ataqueId: created?.id || null };
   }
 
   if (linkedList.length > 0) {
     for (const linked of linkedList) {
+      if (!repoCtx.isValid()) return { action: 'aborted', reason: 'context_changed' };
       await repository.deleteAtaque(linked.id);
     }
     return { action: 'removed', count: linkedList.length };
@@ -490,6 +502,7 @@ export function renderInventarioTab(container, ctx) {
         await runWithButtonLock(equipCb, () =>
           runWithKeyLock(`item:sync:${item.id}`, async () => {
             executed = true;
+            const repoCtx = captureRepositoryContext();
             const prevEquipado = Boolean(item.equipado);
             let updated;
             try {
@@ -499,12 +512,19 @@ export function renderInventarioTab(container, ctx) {
               showErrorToast(err.message || 'Não foi possível atualizar o item.', 'Erro ao Salvar');
               return;
             }
+            if (!repoCtx.isValid()) return;
 
             let syncRes = null;
             if (item.tipo === 'arma' || isExplosiveItem(item)) {
               try {
-                syncRes = await syncWeaponWithCombate(agente.id, updated || { ...item, equipado: checked }, checked);
+                syncRes = await syncWeaponWithCombate(
+                  agente.id,
+                  updated || { ...item, equipado: checked },
+                  checked,
+                  repoCtx
+                );
               } catch (syncErr) {
+                if (!repoCtx.isValid()) return;
                 try {
                   await repository.updateItem(item.id, { equipado: prevEquipado });
                   equipCb.checked = prevEquipado;
@@ -523,6 +543,7 @@ export function renderInventarioTab(container, ctx) {
               }
             }
 
+            if (!repoCtx.isValid() || syncRes?.action === 'aborted') return;
             await refresh();
             if (syncRes?.action === 'created') {
               showNoticeToast('Equipado em Combate', `"${item.nome}" adicionada à aba Combate.`);
@@ -540,6 +561,7 @@ export function renderInventarioTab(container, ctx) {
       toAtkBtn?.addEventListener('click', async () => {
         await runWithButtonLock(toAtkBtn, () =>
           runWithKeyLock(`item:sync:${item.id}`, async () => {
+            const repoCtx = captureRepositoryContext();
             const prevEquipado = Boolean(item.equipado);
             let updated;
             try {
@@ -548,11 +570,18 @@ export function renderInventarioTab(container, ctx) {
               showErrorToast(err.message || 'Não foi possível equipar o item.', 'Erro ao Salvar');
               return;
             }
+            if (!repoCtx.isValid()) return;
 
             let syncRes;
             try {
-              syncRes = await syncWeaponWithCombate(agente.id, updated || { ...item, equipado: true }, true);
+              syncRes = await syncWeaponWithCombate(
+                agente.id,
+                updated || { ...item, equipado: true },
+                true,
+                repoCtx
+              );
             } catch (syncErr) {
+              if (!repoCtx.isValid()) return;
               if (!prevEquipado) {
                 try {
                   await repository.updateItem(item.id, { equipado: prevEquipado });
@@ -572,6 +601,7 @@ export function renderInventarioTab(container, ctx) {
               return;
             }
 
+            if (!repoCtx.isValid() || syncRes?.action === 'aborted') return;
             await refresh();
             showNoticeToast(
               'Arma em Combate',
@@ -985,7 +1015,14 @@ async function openItemCatalogModal(agenteId, agentItens, refresh, opts = {}) {
             const chosen = items[Number(btn.dataset.addIdx)];
             if (!chosen) return;
             await runWithButtonLock(btn, async () => {
-              const { id: _id, agente_id: _aid, created_at: _cat, ...clean } = structuredClone(chosen);
+              const {
+                id: _id,
+                agente_id: _aid,
+                user_id: _uid,
+                created_at: _cat,
+                updated_at: _uat,
+                ...clean
+              } = structuredClone(chosen);
               try {
                 const created = await repository.createItem(agenteId, { ...clean, equipado: false });
                 if (created && Array.isArray(agentItens)) {
@@ -1589,11 +1626,12 @@ function openItemModal(agenteId, tipoDefault, existing, refresh, modalOpts = {})
 
             try {
               if (saveToCustomLibrary) {
-                await repository.createCustomItem(payload);
+                const { equipado: _equipado, ...customPayload } = payload;
+                await repository.createCustomItem(customPayload);
                 closeModal();
-                showNoticeToast('Salvo em Meus Itens', `"${payload.nome}" foi adicionado à sua biblioteca pessoal.`);
+                showNoticeToast('Salvo em Meus Itens', `"${customPayload.nome}" foi adicionado à sua biblioteca pessoal.`);
                 if (typeof onCustomSaved === 'function') {
-                  onCustomSaved(payload.tipo);
+                  onCustomSaved(customPayload.tipo);
                 }
                 return;
               }
@@ -1611,18 +1649,23 @@ function openItemModal(agenteId, tipoDefault, existing, refresh, modalOpts = {})
                   detalhes: structuredClone(existing.detalhes || {}),
                   descricao: existing.descricao,
                 };
+                const repoCtx = captureRepositoryContext();
                 const updated = await repository.updateItem(existing.id, payload);
+                if (!repoCtx.isValid()) return;
                 const needsEquipSync = updated?.tipo === 'arma' && updated?.equipado;
                 const needsRemoveSync = existing.tipo === 'arma' && (!updated?.equipado || updated?.tipo !== 'arma');
 
                 if (needsEquipSync || needsRemoveSync) {
                   try {
-                    await syncWeaponWithCombate(
+                    const syncRes = await syncWeaponWithCombate(
                       agenteId,
                       needsEquipSync ? updated : existing,
-                      Boolean(needsEquipSync)
+                      Boolean(needsEquipSync),
+                      repoCtx
                     );
+                    if (!repoCtx.isValid() || syncRes?.action === 'aborted') return;
                   } catch (syncErr) {
+                    if (!repoCtx.isValid()) return;
                     try {
                       await repository.updateItem(existing.id, prevSnapshot);
                       showErrorToast(

@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Etapa 4.2 — Whitelist de Colunas e Normalização de UUIDs (supabaseAdapter)</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+  </style>
+</head>
+<body>
+  <h1>Etapa 4.2 — Whitelist de Colunas e Normalização de UUIDs</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+
+  <script type="module">
+    import {
+      createSupabaseAdapter,
+      normalizeOptionalUuid,
+      prepareTablePayload,
+      TABLE_COLUMN_WHITELISTS,
+    } from '../js/services/supabaseAdapter.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const results = [];
+
+    const VALID_UUID_1 = '11111111-2222-4333-8444-555555555555';
+    const VALID_UUID_2 = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function createMockSupabaseClient() {
+      const calls = [];
+      return {
+        calls,
+        from(table) {
+          return {
+            select() {
+              const chain = {
+                order: async () => ({ data: [], error: null }),
+                eq: () => ({
+                  single: async () => ({ data: { id: VALID_UUID_1, nome: 'Mock' }, error: null }),
+                  then: (res) => res({ data: [], error: null }),
+                }),
+              };
+              return chain;
+            },
+            insert(payload) {
+              calls.push({ op: 'insert', table, payload });
+              return {
+                select: () => ({
+                  single: async () => ({ data: { id: VALID_UUID_1, ...(Array.isArray(payload) ? payload[0] : payload) }, error: null }),
+                }),
+                then: (res) => res({ data: payload, error: null }),
+              };
+            },
+            update(patch) {
+              calls.push({ op: 'update', table, payload: patch });
+              return {
+                eq: () => ({
+                  select: () => ({
+                    single: async () => ({ data: { id: VALID_UUID_1, ...patch }, error: null }),
+                  }),
+                }),
+              };
+            },
+            delete() {
+              return {
+                eq: async (col, val) => {
+                  calls.push({ op: 'delete', table, col, val });
+                  return { error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    }
+
+    async function runTest(num, name, fn) {
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      }
+    }
+
+    // 1. Whitelist de todas as 6 tabelas existe e não permite colunas controladas pelo banco
+    await runTest(1, 'Whitelists das 6 tabelas bloqueiam id, user_id, share_token, version, created_at e updated_at', () => {
+      const expectedTables = [
+        'agentes',
+        'agente_itens',
+        'agente_ataques',
+        'agente_habilidades',
+        'agente_rituais',
+        'usuario_itens_custom',
+      ];
+      for (const tbl of expectedTables) {
+        assert(Array.isArray(TABLE_COLUMN_WHITELISTS[tbl]), `Whitelist ausente para ${tbl}`);
+        for (const forbidden of ['id', 'user_id', 'agente_id', 'share_token', 'version', 'created_at', 'updated_at']) {
+          assert(!TABLE_COLUMN_WHITELISTS[tbl].includes(forbidden), `${tbl} não deveria permitir "${forbidden}"`);
+        }
+      }
+    });
+
+    // 2. createAgente e updateAgente removem campos de controle e desconhecidos e preservam válidos + JSONB
+    await runTest(2, 'agentes: bloqueia injeção de user_id/share_token/version/timestamps e preserva JSONB', async () => {
+      const mock = createMockSupabaseClient();
+      const adapter = createSupabaseAdapter(mock);
+
+      await adapter.createAgente({
+        id: 'forged-id',
+        user_id: 'other-user-uuid',
+        share_token: 'forged-token',
+        version: 99,
+        created_at: '2000-01-01T00:00:00Z',
+        updated_at: '2000-01-01T00:00:00Z',
+        campo_fantasma: 'lixo',
+        nome: 'Arthur Cervero',
+        classe: 'Combatente',
+        nex: 50,
+        atributos: { agi: 3, for: 2, int: 2, pre: 2, vig: 3 },
+        pericias: { pontaria: { treino: 10, outros: 2 } },
+        descricao: { anotacoes: 'Notas', aparencia: '', personalidade: '', historico: '', objetivo: '' },
+        limites_itens_manual: [3, 2, 1, 0],
+        limite_credito_manual: 'Alto',
+        carga_max_manual: 15,
+        portrait_url: 'https://example.com/arthur.png',
+      });
+
+      const sent = mock.calls[0].payload;
+      assert(!('id' in sent) && !('user_id' in sent) && !('share_token' in sent) && !('version' in sent), 'Campos protegidos vazaram no insert');
+      assert(!('created_at' in sent) && !('updated_at' in sent) && !('campo_fantasma' in sent), 'Timestamps ou campo extra vazaram');
+      assert(sent.nome === 'Arthur Cervero' && sent.nex === 50, 'Campos válidos perdidos');
+      assert(sent.atributos.agi === 3 && sent.pericias.pontaria.treino === 10, 'Objetos JSONB corrompidos');
+      assert(Array.isArray(sent.limites_itens_manual) && sent.limites_itens_manual.length === 4, 'Array JSONB perdido');
+      assert(sent.portrait_url === 'https://example.com/arthur.png', 'portrait_url não preservado');
+    });
+
+    // 3. agente_habilidades preserva elemento/trilha/afinidade e rejeita colunas realmente não autorizadas
+    await runTest(3, 'agente_habilidades: preserva elemento/trilha/afinidade e remove colunas não autorizadas', async () => {
+      const mock = createMockSupabaseClient();
+      const adapter = createSupabaseAdapter(mock);
+
+      await adapter.createSubItem('agente_habilidades', VALID_UUID_1, {
+        nome: 'Sangue de Ferro',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        elemento: 'Sangue',
+        trilha: 'Tropa de Choque',
+        afinidade: true,
+        descricao: 'PV extra.',
+        imagem_url: 'javascript:alert(1)',
+        campo_extra_invalido: 'nao-permitido',
+      });
+
+      const sent = mock.calls[0].payload;
+      assert(sent.agente_id === VALID_UUID_1, 'agente_id não injetado');
+      assert(sent.elemento === 'Sangue' && sent.trilha === 'Tropa de Choque', 'elemento/trilha deveriam ser preservados');
+      assert(!('campo_extra_invalido' in sent), 'Coluna não autorizada campo_extra_invalido vazou');
+      assert(sent.afinidade === true, 'afinidade não preservada');
+      assert(sent.imagem_url === '', 'imagem_url maliciosa deveria ser sanitizada para ""');
+    });
+
+    // 4. agente_itens remove user_id/updated_at ao copiar de Meus Itens e preserva detalhes/melhorias JSONB
+    await runTest(4, 'agente_itens: remove user_id/updated_at vindos de Meus Itens e preserva JSONB', async () => {
+      const mock = createMockSupabaseClient();
+      const adapter = createSupabaseAdapter(mock);
+
+      await adapter.createSubItem('agente_itens', VALID_UUID_1, {
+        id: 'old-id',
+        user_id: VALID_UUID_2,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        nome: 'Katana',
+        tipo: 'arma',
+        categoria: 1,
+        espacos: 2,
+        equipado: false,
+        melhorias: ['Certeira', 'Cruel'],
+        detalhes: { dano: '1d10', critico_margem: 19 },
+        descricao: 'Espada longa.',
+        imagem_url: 'https://example.com/katana.png',
+      });
+
+      const sent = mock.calls[0].payload;
+      assert(!('id' in sent) && !('user_id' in sent) && !('created_at' in sent) && !('updated_at' in sent), 'Metadados de Meus Itens vazaram');
+      assert(sent.agente_id === VALID_UUID_1, 'agente_id ausente');
+      assert(sent.melhorias.length === 2 && sent.detalhes.dano === '1d10', 'JSONB de item corrompido');
+    });
+
+    // 5. usuario_itens_custom remove equipado enviado por inventario.js
+    await runTest(5, 'usuario_itens_custom: remove campo equipado da UI e preserva campos válidos', async () => {
+      const mock = createMockSupabaseClient();
+      const adapter = createSupabaseAdapter(mock);
+
+      await adapter.createCustomItem({
+        user_id: 'forged',
+        equipado: true,
+        nome: 'Revólver Custom',
+        tipo: 'arma',
+        categoria: 1,
+        espacos: 1,
+        melhorias: ['Tática'],
+        detalhes: { dano: '2d6' },
+        descricao: 'Arma pessoal.',
+      });
+
+      const sent = mock.calls[0].payload;
+      assert(mock.calls[0].table === 'usuario_itens_custom', 'Tabela incorreta');
+      assert(!('equipado' in sent) && !('user_id' in sent), 'equipado ou user_id vazou para usuario_itens_custom');
+      assert(sent.nome === 'Revólver Custom' && sent.detalhes.dano === '2d6', 'Dados válidos perdidos');
+    });
+
+    // 6. Normalização de UUIDs opcionais: "" -> null, null -> null, válido -> preservado
+    await runTest(6, 'UUIDs opcionais: "" e espaços viram null; null permanece null; UUID válido preservado', async () => {
+      assert(normalizeOptionalUuid('', 'source_item_id') === null, '"" deveria virar null');
+      assert(normalizeOptionalUuid('   ', 'selected_ammo_id') === null, 'espaços deveriam virar null');
+      assert(normalizeOptionalUuid(null, 'source_item_id') === null, 'null deveria permanecer null');
+      assert(normalizeOptionalUuid(undefined, 'source_item_id') === null, 'undefined deveria virar null');
+      assert(normalizeOptionalUuid(` ${VALID_UUID_1} `, 'source_item_id') === VALID_UUID_1, 'UUID válido não preservado');
+
+      const mock = createMockSupabaseClient();
+      const adapter = createSupabaseAdapter(mock);
+      await adapter.updateSubItem('agente_ataques', VALID_UUID_1, {
+        selected_ammo_id: '',
+        source_item_id: VALID_UUID_2,
+        dano_extra: [{ dano: '1d6', tipo: 'Sangue' }],
+      });
+
+      const sent = mock.calls[0].payload;
+      assert(sent.selected_ammo_id === null, 'selected_ammo_id "" deveria chegar como null');
+      assert(sent.source_item_id === VALID_UUID_2, 'source_item_id válido deveria ser preservado');
+      assert(Array.isArray(sent.dano_extra) && sent.dano_extra[0].dano === '1d6', 'dano_extra perdido');
+    });
+
+    // 7. UUID inválido é rejeitado e NUNCA chega ao cliente Supabase
+    await runTest(7, 'UUID inválido é rejeitado antes de chamar o cliente Supabase', async () => {
+      const mock = createMockSupabaseClient();
+      const adapter = createSupabaseAdapter(mock);
+      const invalidValues = ['id-12345', 'not-a-uuid', '123', 42, {}];
+
+      for (const bad of invalidValues) {
+        let threw = false;
+        try {
+          await adapter.updateSubItem('agente_ataques', VALID_UUID_1, { selected_ammo_id: bad });
+        } catch (err) {
+          threw = err instanceof TypeError;
+        }
+        assert(threw, `UUID inválido (${JSON.stringify(bad)}) deveria lançar TypeError`);
+      }
+      assert(mock.calls.length === 0, `Cliente Supabase não deveria ter sido chamado (chamadas=${mock.calls.length})`);
+    });
+
+    // 8. agente_rituais preserva todas as 15 colunas válidas e descarta extras
+    await runTest(8, 'agente_rituais: preserva colunas válidas e descarta campos extras', () => {
+      const clean = prepareTablePayload('agente_rituais', {
+        id: 'x',
+        agente_id: 'y',
+        extra_ui: true,
+        nome: 'Decadência',
+        elemento: 'Morte',
+        circulo: 1,
+        execucao: 'Padrão',
+        alcance: 'Toque',
+        area: '',
+        alvo: '1 ser',
+        duracao: 'Instantânea',
+        efeito: '',
+        resistencia: 'Fortitude reduz à metade',
+        dados_base: '2d8+2',
+        dados_discente: '3d8+3',
+        dados_verdadeiro: '6d8+6',
+        descricao: 'Envelhece o alvo.',
+        imagem_url: '',
+      });
+      assert(!('id' in clean) && !('agente_id' in clean) && !('extra_ui' in clean), 'Extras não removidos');
+      assert(clean.nome === 'Decadência' && clean.dados_verdadeiro === '6d8+6', 'Campos válidos perdidos');
+    });
+
+    // 9. Regressão do localAdapter: CRUD local continua íntegro
+    await runTest(9, 'localAdapter continua operando sem regressões', async () => {
+      localStorage.removeItem(STORAGE_KEY);
+      const ag = await localAdapter.createAgente({ nome: 'Teste Local', classe: 'Especialista', nex: 5 });
+      const fetched = await localAdapter.getAgente(ag.id);
+      assert(fetched && fetched.nome === 'Teste Local', 'localAdapter.getAgente falhou');
+      await localAdapter.deleteAgente(ag.id);
+      const afterDel = await localAdapter.getAgente(ag.id);
+      assert(afterDel === null, 'localAdapter.deleteAgente falhou');
+    });
+
+    // Restaurar ambiente
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    else localStorage.removeItem(STORAGE_KEY);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

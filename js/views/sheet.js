@@ -17,8 +17,22 @@ import {
   calcRecursosMax,
 } from '../rules/ordem-v13.js';
 import { loadMelhoriasCatalog } from '../rules/melhorias.js';
+import { getCurrentUser } from '../services/authService.js';
 import { rollOrdemTest } from '../services/dice.js';
-import { repository } from '../services/repository.js';
+import {
+  applyPendingRecoverySnapshot,
+  discardPendingRecoverySnapshot,
+  getPendingRecoverySnapshot,
+  mergeAgentPatches,
+  savePendingRecoverySnapshot,
+} from '../services/pendingRecoveryService.js';
+import {
+  captureRepositoryContext,
+  describeStorageError,
+  getRepositoryContextEpoch,
+  getStorageMode,
+  repository,
+} from '../services/repository.js';
 import { renderCombateTab } from '../tabs/combate.js';
 import { renderDescricaoTab } from '../tabs/descricao.js';
 import { renderHabilidadesTab } from '../tabs/habilidades.js';
@@ -62,7 +76,13 @@ let currentMobileSection = 'informacoes';
 let mobileFabOpen = false;
 let isEditingAttrs = false;
 let activeTabController = null;
-let sheetRenderSeq = 0;
+let sheetRequestSeq = 0;
+let sheetMountedSeq = 0;
+let activeFlushCount = 0;
+let activeSheetDrain = null;
+let activeSheetCapture = null;
+
+export const UNSAVED_DRAFT_SESSION_KEY = 'kaiser_op_unsaved_draft_v1';
 
 // Contadores clicáveis de 3 rodadas para estados críticos (Morrendo / Enlouquecendo)
 const dyingTurnsByAgent = new Map();
@@ -136,7 +156,12 @@ function renderCriticalStatusHtml(agentId, key, safeAtual, safeMax) {
 
 export async function flushActiveTab() {
   if (!activeTabController?.flush) return true;
-  return Boolean(await activeTabController.flush());
+  activeFlushCount += 1;
+  try {
+    return Boolean(await activeTabController.flush());
+  } finally {
+    activeFlushCount = Math.max(0, activeFlushCount - 1);
+  }
 }
 
 export function destroyActiveTab() {
@@ -144,6 +169,57 @@ export function destroyActiveTab() {
     activeTabController.destroy();
   }
   activeTabController = null;
+}
+
+export async function drainPendingSheetSaves() {
+  if (typeof activeSheetDrain !== 'function') return true;
+  try {
+    return Boolean(await activeSheetDrain());
+  } catch {
+    return false;
+  }
+}
+
+export async function flushBeforeContextSwitch() {
+  const ok = await flushActiveTab();
+  if (!ok) return false;
+  const queueOk = await drainPendingSheetSaves();
+  return Boolean(queueOk);
+}
+
+export function capturePendingUnsavedDraft(userId = null, reason = 'SESSION_EXPIRED') {
+  if (typeof activeSheetCapture === 'function') {
+    const captured = activeSheetCapture(userId, reason);
+    if (captured) return captured;
+  }
+  const pending = activeTabController?.getUnsavedDraft?.();
+  if (!pending) return null;
+  const record = {
+    userId: userId || null,
+    agenteId: pending.agenteId || null,
+    descricao: pending.descricao,
+    savedAt: new Date().toISOString(),
+  };
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(UNSAVED_DRAFT_SESSION_KEY, JSON.stringify(record));
+    }
+  } catch {
+    // sessionStorage pode estar indisponível em modos restritos
+  }
+  return record;
+}
+
+export function invalidateSheetContext({ clearMemory = true } = {}) {
+  sheetRequestSeq += 1;
+  sheetMountedSeq += 1;
+  destroyActiveTab();
+  activeSheetDrain = null;
+  activeSheetCapture = null;
+  if (clearMemory) {
+    dyingTurnsByAgent.clear();
+    insaneTurnsByAgent.clear();
+  }
 }
 
 export async function beforeLeaveSheet({ isStale = () => false } = {}) {
@@ -154,12 +230,32 @@ export async function beforeLeaveSheet({ isStale = () => false } = {}) {
 }
 
 export async function renderSheet(root, agenteId, { isStale = () => false } = {}) {
-  const mySeq = ++sheetRenderSeq;
-  const stale = () => mySeq !== sheetRenderSeq || isStale();
+  const myRequestSeq = ++sheetRequestSeq;
+  const isRequestStale = () => myRequestSeq !== sheetRequestSeq || isStale();
 
+  // Persiste alterações pendentes da ficha anterior ANTES de invalidar seu sheetMountedSeq
   const ok = await flushActiveTab();
-  if (!ok || stale()) return false;
+  if (!ok || isRequestStale()) return false;
   destroyActiveTab();
+
+  const myMountedSeq = ++sheetMountedSeq;
+  const mountedMode = getStorageMode();
+  const mountedRepoEpoch = getRepositoryContextEpoch();
+  const mountedUserId = getCurrentUser()?.id || null;
+  const mountedHash = typeof window !== 'undefined' ? window.location.hash : '';
+  const isNavigatedAway = () =>
+    Boolean(isStale()) && (!mountedHash || window.location.hash !== mountedHash);
+  const stale = () =>
+    myMountedSeq !== sheetMountedSeq ||
+    myRequestSeq !== sheetRequestSeq ||
+    getStorageMode() !== mountedMode ||
+    getRepositoryContextEpoch() !== mountedRepoEpoch ||
+    isNavigatedAway();
+  const isPersistStale = () =>
+    myMountedSeq !== sheetMountedSeq ||
+    getStorageMode() !== mountedMode ||
+    getRepositoryContextEpoch() !== mountedRepoEpoch ||
+    (isNavigatedAway() && activeFlushCount === 0);
 
   // Isolamento de estado visual entre agentes: sempre inicia no estado padrão ao montar uma ficha
   currentActiveTab = 'combate';
@@ -172,16 +268,17 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     agente = await repository.getAgente(agenteId);
   } catch (err) {
     if (stale()) return false;
+    const info = describeStorageError(err, getStorageMode());
     root.innerHTML = `
       <div class="empty-state" style="border-color: var(--color-danger)">
-        <strong style="color: var(--color-danger)">Falha de integridade no armazenamento local</strong>
-        <p>${escapeHtml(err.message || 'Não foi possível carregar esta ficha.')}</p>
+        <strong style="color: var(--color-danger)">${escapeHtml(info.heading)}</strong>
+        <p>${escapeHtml(info.message)}</p>
         <div style="margin-top:16px">
           <a href="#/agentes" class="btn btn-outline">Voltar para Agentes</a>
         </div>
       </div>
     `;
-    showErrorToast(err.message || 'Erro ao carregar ficha.', 'Erro de Armazenamento');
+    showErrorToast(info.message, info.title);
     return;
   }
 
@@ -216,31 +313,233 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     ]);
   };
 
-  const saveAgentPatch = async (patch, rerender = true) => {
-    try {
-      const updated = await repository.updateAgente(agenteId, patch);
-      if (updated) {
-        agente = updated;
-        setActiveRollAgent(agente);
+  let agentSaveQueue = Promise.resolve();
+  let patchEntrySeq = 0;
+  let recoveryBannerDismissed = false;
+  const pendingPatchEntries = new Map();
+
+  const captureSheetPendingState = (overrideUserId = null, reason = 'SESSION_EXPIRED') => {
+    const targetUserId = overrideUserId || mountedUserId || getCurrentUser()?.id || null;
+    let mergedPatch = {};
+    let baseVersion = null;
+    let simAgente = agente ? structuredClone(agente) : null;
+
+    for (const entry of pendingPatchEntries.values()) {
+      let resolved = entry.resolvedPatch;
+      if (!resolved) {
+        try {
+          if (typeof entry.patchOrBuilder === 'function' && simAgente) {
+            const simState = {
+              agente: simAgente,
+              ataques,
+              habilidades,
+              rituais,
+              itens,
+              max: calcRecursosMax(simAgente, habilidades, itens),
+              combate: calcCombateStats(simAgente, itens, habilidades),
+            };
+            resolved = entry.patchOrBuilder(simState);
+          } else if (entry.patchOrBuilder && typeof entry.patchOrBuilder === 'object') {
+            resolved = entry.patchOrBuilder;
+          }
+        } catch {
+          resolved = null;
+        }
       }
-      if (rerender) {
-        draw();
+      if (resolved && typeof resolved === 'object') {
+        mergedPatch = mergeAgentPatches(mergedPatch, resolved);
+        if (simAgente) {
+          simAgente = { ...simAgente, ...structuredClone(resolved) };
+        }
+        if (baseVersion === null && Number.isInteger(entry.baseVersion) && entry.baseVersion >= 1) {
+          baseVersion = entry.baseVersion;
+        }
       }
-      return true;
-    } catch (err) {
-      showErrorToast(err.message || 'Não foi possível salvar a alteração.', 'Erro ao Salvar');
-      if (rerender) {
-        draw();
-      }
-      return false;
     }
+
+    const descPending = activeTabController?.getUnsavedDraft?.();
+    if (descPending?.descricao) {
+      mergedPatch = mergeAgentPatches(mergedPatch, { descricao: descPending.descricao });
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.setItem(
+            UNSAVED_DRAFT_SESSION_KEY,
+            JSON.stringify({
+              userId: targetUserId,
+              agenteId,
+              descricao: descPending.descricao,
+              savedAt: new Date().toISOString(),
+            })
+          );
+        }
+      } catch {
+        // sessionStorage pode estar indisponível
+      }
+    }
+
+    if (Object.keys(mergedPatch).length === 0) {
+      return null;
+    }
+
+    if (baseVersion === null && Number.isInteger(agente?.version) && agente.version >= 1) {
+      baseVersion = agente.version;
+    }
+
+    if (targetUserId) {
+      try {
+        const saved = savePendingRecoverySnapshot({
+          userId: targetUserId,
+          agenteId,
+          agenteNome: agente?.nome || '',
+          baseVersion,
+          patch: mergedPatch,
+          reason,
+        });
+        return saved ? { ...saved, persisted: true, storageFailed: false } : null;
+      } catch (err) {
+        return {
+          userId: targetUserId,
+          agenteId,
+          agenteNome: agente?.nome || '',
+          baseVersion,
+          patch: mergedPatch,
+          reason,
+          persisted: false,
+          storageFailed: true,
+          errorCode: err?.code || 'RECOVERY_STORAGE_FAILED',
+        };
+      }
+    }
+
+    return {
+      userId: null,
+      agenteId,
+      agenteNome: agente?.nome || '',
+      baseVersion,
+      patch: mergedPatch,
+      reason,
+      persisted: false,
+      storageFailed: false,
+    };
+  };
+
+  activeSheetCapture = captureSheetPendingState;
+  activeSheetDrain = async () => {
+    await agentSaveQueue.catch(() => {});
+    return pendingPatchEntries.size === 0;
+  };
+
+  const saveAgentPatchDetailed = (patchOrBuilder, rerender = true) => {
+    const entry = {
+      id: ++patchEntrySeq,
+      patchOrBuilder,
+      resolvedPatch: null,
+      baseVersion: null,
+      status: 'queued',
+      errorCode: null,
+    };
+    pendingPatchEntries.set(entry.id, entry);
+
+    const executeSave = async () => {
+      if (isPersistStale()) {
+        pendingPatchEntries.delete(entry.id);
+        return { ok: false, conflict: false, stale: true };
+      }
+      try {
+        const patch =
+          typeof patchOrBuilder === 'function'
+            ? patchOrBuilder(getLatestState())
+            : patchOrBuilder;
+        if (!patch || typeof patch !== 'object') {
+          pendingPatchEntries.delete(entry.id);
+          return { ok: false, conflict: false, skipped: true };
+        }
+        const expectedVersion =
+          Number.isInteger(agente?.version) && agente.version >= 1
+            ? agente.version
+            : undefined;
+        entry.resolvedPatch = structuredClone(patch);
+        entry.baseVersion = expectedVersion ?? null;
+        entry.status = 'inflight';
+
+        const options = expectedVersion !== undefined ? { expectedVersion } : {};
+        const updated = await repository.updateAgente(agenteId, patch, options);
+        if (isPersistStale()) {
+          pendingPatchEntries.delete(entry.id);
+          return { ok: false, conflict: false, stale: true };
+        }
+        if (!updated) {
+          entry.status = 'failed';
+          entry.errorCode = 'NOT_FOUND';
+          showErrorToast(
+            'Esta ficha não foi encontrada ou foi excluída em outra sessão.',
+            'Ficha Não Encontrada'
+          );
+          return { ok: false, conflict: false, notFound: true };
+        }
+        pendingPatchEntries.delete(entry.id);
+        agente = updated;
+        if (!stale()) {
+          setActiveRollAgent(agente);
+          if (rerender) {
+            draw();
+          }
+        }
+        return { ok: true, conflict: false };
+      } catch (err) {
+        entry.status = 'failed';
+        entry.errorCode = err?.code || 'UNKNOWN';
+        // Preserva imediatamente o patch falho em snapshot dedicado por usuário (nuvem)
+        const targetUid = mountedUserId || getCurrentUser()?.id || null;
+        if (mountedMode === 'supabase' && targetUid && entry.resolvedPatch) {
+          try {
+            savePendingRecoverySnapshot({
+              userId: targetUid,
+              agenteId,
+              agenteNome: agente?.nome || '',
+              baseVersion: entry.baseVersion ?? (Number.isInteger(agente?.version) ? agente.version : null),
+              patch: entry.resolvedPatch,
+              reason: err?.code || 'SAVE_FAILED',
+            });
+          } catch {
+            // Falha de armazenamento local será sinalizada explicitamente em captureSheetPendingState
+          }
+        }
+        if (isPersistStale()) {
+          return { ok: false, conflict: false, stale: true };
+        }
+        const isConflict = err?.code === 'SUPABASE_CONFLICT';
+        const info = describeStorageError(err, getStorageMode());
+        const toastTitle =
+          err?.code === 'SUPABASE_CONFLICT' || err?.code === 'SUPABASE_AUTH' || err?.code === 'SUPABASE_NETWORK'
+            ? info.title
+            : 'Erro ao Salvar';
+        showErrorToast(info.message, toastTitle);
+        if (rerender && !isConflict && !stale()) {
+          draw();
+        }
+        return { ok: false, conflict: isConflict };
+      }
+    };
+
+    const run = agentSaveQueue.then(executeSave, executeSave);
+    agentSaveQueue = run.catch(() => {});
+    return run;
+  };
+
+  const saveAgentPatch = async (patchOrBuilder, rerender = true) => {
+    const res = await saveAgentPatchDetailed(patchOrBuilder, rerender);
+    return res.ok;
   };
 
   const refresh = async () => {
+    if (stale()) return;
     try {
       await loadSubData();
+      if (stale()) return;
       draw();
     } catch (err) {
+      if (stale()) return;
       showErrorToast(err.message || 'Não foi possível recarregar os dados da ficha.', 'Erro de Armazenamento');
     }
   };
@@ -503,8 +802,33 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     const activeMobileLabel =
       MOBILE_SECTIONS.find((s) => s.id === currentMobileSection)?.label || 'Informações';
 
+    const activeCloudUid = getStorageMode() === 'supabase' ? getCurrentUser()?.id || null : null;
+    const recoverySnap =
+      activeCloudUid && !recoveryBannerDismissed
+        ? getPendingRecoverySnapshot(activeCloudUid, agente.id)
+        : null;
+    const recoveryFieldsList = recoverySnap ? Object.keys(recoverySnap.patch || {}).join(', ') : '';
+    const recoveryBannerHtml = recoverySnap
+      ? `
+        <div id="pending-recovery-banner" role="alert" style="margin-bottom:14px; padding:12px 14px; border:1px solid var(--color-accent); border-radius:var(--radius-md); background:var(--color-surface-2); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px">
+          <div style="font-size:13px">
+            <strong>Alterações não sincronizadas encontradas</strong>
+            <div style="font-size:12px; color:var(--color-text-muted); margin-top:2px">
+              Campos pendentes: ${escapeHtml(recoveryFieldsList)}${recoverySnap.baseVersion ? ` · Versão-base v${recoverySnap.baseVersion}` : ''}.
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap">
+            <button type="button" class="btn btn-primary btn-sm" data-recovery-apply>Reaplicar na nuvem</button>
+            <button type="button" class="btn btn-outline btn-sm" data-recovery-later>Manter para depois</button>
+            <button type="button" class="btn btn-danger btn-sm" data-recovery-discard>Descartar rascunho</button>
+          </div>
+        </div>
+      `
+      : '';
+
     root.innerHTML = `
       <section class="sheet-wrapper" data-mobile-section="${currentMobileSection}">
+        ${recoveryBannerHtml}
         <!-- Banner compacto de seção (visível apenas no mobile <= 900px) -->
         <div class="mobile-section-banner">
           <span>${escapeHtml(agente.nome)}</span>
@@ -806,9 +1130,72 @@ export async function renderSheet(root, agenteId, { isStale = () => false } = {}
     `;
 
     destroyActiveTab();
+
+    // Liga controles do banner de recuperação de alterações pendentes (se presente)
+    const recoveryBanner = root.querySelector('#pending-recovery-banner');
+    if (recoveryBanner && activeCloudUid) {
+      const applyBtn = recoveryBanner.querySelector('[data-recovery-apply]');
+      const laterBtn = recoveryBanner.querySelector('[data-recovery-later]');
+      const discardBtn = recoveryBanner.querySelector('[data-recovery-discard]');
+
+      applyBtn?.addEventListener('click', async () => {
+        await runWithButtonLock(applyBtn, async () => {
+          const repoCtx = captureRepositoryContext();
+          const startUserId = getCurrentUser()?.id || null;
+          const isContextStillValid = () =>
+            !stale() &&
+            repoCtx.isValid() &&
+            getStorageMode() === 'supabase' &&
+            Boolean(startUserId) &&
+            startUserId === activeCloudUid &&
+            getCurrentUser()?.id === activeCloudUid;
+
+          if (!isContextStillValid()) return;
+
+          const res = await applyPendingRecoverySnapshot({
+            userId: activeCloudUid,
+            agenteId: agente.id,
+            currentUserId: startUserId,
+            storageMode: getStorageMode(),
+            repo: repository,
+            isContextStillValid,
+          });
+
+          // Revalidação obrigatória após o await: nunca exibir toast ou refresh em outra conta/contexto
+          if (!isContextStillValid() || res.code === 'CONTEXT_CHANGED') {
+            return;
+          }
+
+          if (res.ok) {
+            showNoticeToast('Alterações recuperadas', 'As alterações pendentes foram reaplicadas na nuvem.');
+            await refresh();
+          } else {
+            const info = res.error
+              ? describeStorageError(res.error, getStorageMode())
+              : { title: 'Recuperação Pendente', message: res.message };
+            showErrorToast(info.message || res.message, info.title || 'Recuperação Pendente');
+          }
+        });
+      });
+
+      laterBtn?.addEventListener('click', () => {
+        recoveryBannerDismissed = true;
+        recoveryBanner.remove();
+      });
+
+      discardBtn?.addEventListener('click', () => {
+        if (confirm('Deseja realmente descartar o rascunho de alterações não sincronizadas desta ficha?')) {
+          discardPendingRecoverySnapshot(activeCloudUid, agente.id);
+          recoveryBanner.remove();
+          showNoticeToast('Rascunho descartado', 'As alterações pendentes foram descartadas.');
+        }
+      });
+    }
+
     bindSheetEvents(root, {
       getLatestState,
       saveAgentPatch,
+      saveAgentPatchDetailed,
       refresh,
       redraw: draw,
       isStale: stale,
@@ -1024,6 +1411,7 @@ function bindSheetEvents(
   {
     getLatestState,
     saveAgentPatch,
+    saveAgentPatchDetailed,
     refresh,
     redraw,
     isStale,
@@ -1036,6 +1424,9 @@ function bindSheetEvents(
     renderOnlyActiveTab,
   }
 ) {
+  const shouldRevertLocalized = (res) => !res.ok && !res.conflict && !res.stale && !res.notFound;
+  const shouldSyncResourceBar = (res) => res.ok || (!res.conflict && !res.stale && !res.notFound);
+
   // Contador clicável de 3 rodadas para Morrendo (PV=0) e Enlouquecendo (SAN=0)
   root.querySelector('.bars-stack')?.addEventListener('click', (e) => {
     const btn = e.target.closest?.('[data-critical-turns]');
@@ -1062,52 +1453,54 @@ function bindSheetEvents(
             return;
           }
         }
-        const cls = CLASSES[value];
-        const validTrilha = cls?.trilhas?.includes(agente.trilha) ? agente.trilha : '';
-        await saveAgentPatch({
-          classe: value,
-          trilha: validTrilha,
-          proficiencias: cls ? cls.proficiencias : agente.proficiencias,
+        await saveAgentPatchDetailed(({ agente: latestAgente }) => {
+          const cls = CLASSES[value];
+          const validTrilha = cls?.trilhas?.includes(latestAgente.trilha) ? latestAgente.trilha : '';
+          return {
+            classe: value,
+            trilha: validTrilha,
+            proficiencias: cls ? cls.proficiencias : latestAgente.proficiencias,
+          };
         });
       } else if (field === 'nome') {
-        const ok = await saveAgentPatch({ nome: value }, false);
-        if (ok) {
+        const res = await saveAgentPatchDetailed({ nome: value }, false);
+        if (res.ok) {
           updateNameDom();
-        } else {
-          el.value = agente.nome || '';
+        } else if (shouldRevertLocalized(res)) {
+          el.value = getLatestState().agente.nome || '';
         }
       } else if (field === 'origem') {
-        const { habilidades: curHabs, itens: curItens } = getLatestState();
-        const prevMax = calcRecursosMax(agente, curHabs, curItens);
-        const nextMax = calcRecursosMax({ ...agente, origem: value }, curHabs, curItens);
-        const patch = { origem: value };
+        const res = await saveAgentPatchDetailed(({ agente: latestAgente, habilidades: curHabs, itens: curItens }) => {
+          const prevMax = calcRecursosMax(latestAgente, curHabs, curItens);
+          const nextMax = calcRecursosMax({ ...latestAgente, origem: value }, curHabs, curItens);
+          const patch = { origem: value };
 
-        if (nextMax.sanMax !== prevMax.sanMax) {
-          const curSan = toSafeNumber(agente.san_atual, prevMax.sanMax, { min: 0, integer: true });
-          if (curSan === prevMax.sanMax || curSan > nextMax.sanMax) {
-            patch.san_atual = nextMax.sanMax;
+          if (nextMax.sanMax !== prevMax.sanMax) {
+            const curSan = toSafeNumber(latestAgente.san_atual, prevMax.sanMax, { min: 0, integer: true });
+            if (curSan === prevMax.sanMax || curSan > nextMax.sanMax) {
+              patch.san_atual = nextMax.sanMax;
+            }
           }
-        }
-        if (nextMax.pvMax !== prevMax.pvMax) {
-          const curPv = toSafeNumber(agente.pv_atual, prevMax.pvMax, { min: 0, integer: true });
-          if (curPv === prevMax.pvMax || curPv > nextMax.pvMax) {
-            patch.pv_atual = nextMax.pvMax;
+          if (nextMax.pvMax !== prevMax.pvMax) {
+            const curPv = toSafeNumber(latestAgente.pv_atual, prevMax.pvMax, { min: 0, integer: true });
+            if (curPv === prevMax.pvMax || curPv > nextMax.pvMax) {
+              patch.pv_atual = nextMax.pvMax;
+            }
           }
-        }
-
-        const ok = await saveAgentPatch(patch, false);
-        if (ok) {
+          return patch;
+        }, false);
+        if (res.ok) {
           updateResourceBarDom('pv');
           updateResourceBarDom('san');
           updateResourceBarDom('pe');
           updateDefenseAndReactionsDom();
-        } else {
-          el.value = agente.origem || '';
+        } else if (shouldRevertLocalized(res)) {
+          el.value = getLatestState().agente.origem || '';
         }
       } else {
-        const ok = await saveAgentPatch({ [field]: value }, false);
-        if (!ok) {
-          el.value = agente[field] || '';
+        const res = await saveAgentPatchDetailed({ [field]: value }, false);
+        if (shouldRevertLocalized(res)) {
+          el.value = getLatestState().agente[field] || '';
         }
       }
     });
@@ -1115,27 +1508,30 @@ function bindSheetEvents(
 
   // Campo Equip. sincronizado com itens equipados (salva apenas o delta manual sem re-renderizar a ficha)
   root.querySelector('[data-equip-total]')?.addEventListener('change', async (e) => {
-    const { combate } = getLatestState();
     const desiredTotal = Number(e.target.value) || 0;
-    const manualDelta = desiredTotal - (combate.bonusProtecoesEquipadas || 0);
-    const ok = await saveAgentPatch({ defesa_equip: manualDelta }, false);
-    if (ok) {
+    const res = await saveAgentPatchDetailed(
+      ({ combate: latestCombate }) => ({
+        defesa_equip: desiredTotal - (latestCombate.bonusProtecoesEquipadas || 0),
+      }),
+      false
+    );
+    if (res.ok) {
       updateDefenseAndReactionsDom();
-    } else {
-      e.target.value = String(combate.equipTotal);
+    } else if (shouldRevertLocalized(res)) {
+      e.target.value = String(getLatestState().combate.equipTotal);
     }
   });
 
   // Campos numéricos de defesa (Outros) — atualização localizada preserva foco, abas, filtros e cards
   root.querySelectorAll('[data-num-field]').forEach((el) => {
     el.addEventListener('change', async () => {
-      const { agente } = getLatestState();
       const field = el.dataset.numField;
-      const ok = await saveAgentPatch({ [field]: Number(el.value) || 0 }, false);
-      if (ok) {
+      const nextVal = Number(el.value) || 0;
+      const res = await saveAgentPatchDetailed({ [field]: nextVal }, false);
+      if (res.ok) {
         updateDefenseAndReactionsDom();
-      } else {
-        el.value = String(Number(agente[field]) || 0);
+      } else if (shouldRevertLocalized(res)) {
+        el.value = String(Number(getLatestState().agente[field]) || 0);
       }
     });
   });
@@ -1154,60 +1550,72 @@ function bindSheetEvents(
     await saveAgentPatch({ nex: Number.isNaN(parsed) ? 5 : parsed });
   });
 
-  // Botões de passo das barras PV / SAN / PE (atualização localizada)
+  // Botões de passo das barras PV / SAN / PE (atualização localizada, calculada dentro da fila)
   root.querySelectorAll('[data-res]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const { agente, max } = getLatestState();
       const key = btn.dataset.res;
       const delta = Number(btn.dataset.delta);
       const field = `${key}_atual`;
-      const current = Number(agente[field] ?? max[`${key}Max`]);
-      const next = Math.max(0, current + delta);
-      await saveAgentPatch({ [field]: next }, false);
-      updateResourceBarDom(key);
+      const res = await saveAgentPatchDetailed(({ agente: latestAgente, max: latestMax }) => {
+        const current = Number(latestAgente[field] ?? latestMax[`${key}Max`]);
+        return { [field]: Math.max(0, current + delta) };
+      }, false);
+      if (shouldSyncResourceBar(res)) {
+        updateResourceBarDom(key);
+        if (key === 'pv') updateDefenseAndReactionsDom();
+      }
     });
   });
 
-  // Input direto das barras PV / SAN / PE (atualização localizada)
+  // Input direto das barras PV / SAN / PE (atualização localizada; preserva valor digitado em conflito)
   root.querySelectorAll('[data-res-input]').forEach((input) => {
     input.addEventListener('change', async () => {
       const key = input.dataset.resInput;
-      await saveAgentPatch({ [`${key}_atual`]: Math.max(0, Number(input.value) || 0) }, false);
-      updateResourceBarDom(key);
-      if (key === 'pv') updateDefenseAndReactionsDom();
+      const nextVal = Math.max(0, Number(input.value) || 0);
+      const res = await saveAgentPatchDetailed({ [`${key}_atual`]: nextVal }, false);
+      if (shouldSyncResourceBar(res)) {
+        updateResourceBarDom(key);
+        if (key === 'pv') updateDefenseAndReactionsDom();
+      }
     });
   });
 
-  // Botões de passo (− / +) para PV / SAN / PE máximos permanentes (atualização localizada)
+  // Botões de passo (− / +) para PV / SAN / PE máximos permanentes (atualização localizada, calculada dentro da fila)
   root.querySelectorAll('[data-res-max]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const { max } = getLatestState();
       const key = btn.dataset.resMax;
       const minMax = key === 'san' ? 0 : 1;
       const delta = Number(btn.dataset.delta);
-      const currentMax = toSafeNumber(max[`${key}Max`], minMax, { min: minMax, integer: true });
-      const autoMax = Number(max[`${key}AutoMax`]) || 0;
-      const desiredMax = Math.max(minMax, currentMax + delta);
-      const nextExtra = Math.max(-999, Math.min(9999, desiredMax - autoMax));
-      await saveAgentPatch({ [`${key}_max_extra`]: nextExtra }, false);
-      updateResourceBarDom(key);
-      if (key === 'pv') updateDefenseAndReactionsDom();
+      const res = await saveAgentPatchDetailed(({ max: latestMax }) => {
+        const currentMax = toSafeNumber(latestMax[`${key}Max`], minMax, { min: minMax, integer: true });
+        const autoMax = Number(latestMax[`${key}AutoMax`]) || 0;
+        const desiredMax = Math.max(minMax, currentMax + delta);
+        const nextExtra = Math.max(-999, Math.min(9999, desiredMax - autoMax));
+        return { [`${key}_max_extra`]: nextExtra };
+      }, false);
+      if (shouldSyncResourceBar(res)) {
+        updateResourceBarDom(key);
+        if (key === 'pv') updateDefenseAndReactionsDom();
+      }
     });
   });
 
-  // Input direto do valor máximo permanente de PV / SAN / PE na barra (atualização localizada)
+  // Input direto do valor máximo permanente de PV / SAN / PE na barra (atualização localizada; preserva valor em conflito)
   root.querySelectorAll('[data-res-max-input]').forEach((input) => {
     input.addEventListener('change', async () => {
-      const { max } = getLatestState();
       const key = input.dataset.resMaxInput;
       const minMax = key === 'san' ? 0 : 1;
-      const autoMax = Number(max[`${key}AutoMax`]) || 0;
       const parsed = Number(input.value);
       const desiredMax = Math.max(minMax, Number.isFinite(parsed) ? Math.trunc(parsed) : minMax);
-      const nextExtra = Math.max(-999, Math.min(9999, desiredMax - autoMax));
-      await saveAgentPatch({ [`${key}_max_extra`]: nextExtra }, false);
-      updateResourceBarDom(key);
-      if (key === 'pv') updateDefenseAndReactionsDom();
+      const res = await saveAgentPatchDetailed(({ max: latestMax }) => {
+        const autoMax = Number(latestMax[`${key}AutoMax`]) || 0;
+        const nextExtra = Math.max(-999, Math.min(9999, desiredMax - autoMax));
+        return { [`${key}_max_extra`]: nextExtra };
+      }, false);
+      if (shouldSyncResourceBar(res)) {
+        updateResourceBarDom(key);
+        if (key === 'pv') updateDefenseAndReactionsDom();
+      }
     });
   });
 
@@ -1219,14 +1627,21 @@ function bindSheetEvents(
     const toggleBtn = root.querySelector('#btn-toggle-attr-edit');
     if (toggleBtn) toggleBtn.disabled = true;
 
-    const { agente } = getLatestState();
-    const nextAttrs = { ...(agente.atributos || { agi: 1, for: 1, int: 1, pre: 1, vig: 1 }) };
+    const editedAttrs = {};
     root.querySelectorAll('[data-edit-attr]').forEach((inp) => {
-      nextAttrs[inp.dataset.editAttr] = Math.max(0, Math.min(10, Number(inp.value) || 0));
+      editedAttrs[inp.dataset.editAttr] = Math.max(0, Math.min(10, Number(inp.value) || 0));
     });
 
     try {
-      const ok = await saveAgentPatch({ atributos: nextAttrs }, false);
+      const ok = await saveAgentPatch(
+        ({ agente: latestAgente }) => ({
+          atributos: {
+            ...(latestAgente.atributos || { agi: 1, for: 1, int: 1, pre: 1, vig: 1 }),
+            ...editedAttrs,
+          },
+        }),
+        false
+      );
       if (ok) {
         isEditingAttrs = false;
         redraw();
@@ -1373,53 +1788,57 @@ function bindSheetEvents(
     });
   });
 
-  // Alteração de atributo-base de uma perícia (atualização localizada)
+  // Alteração de atributo-base de uma perícia (atualização localizada, calculada dentro da fila)
   root.querySelectorAll('[data-skill-attr]').forEach((sel) => {
     sel.addEventListener('change', async () => {
-      const { agente } = getLatestState();
       const pid = sel.dataset.skillAttr;
-      const pericias = structuredClone(agente.pericias || {});
-      pericias[pid] = { ...(pericias[pid] || { treino: 0, outros: 0 }), atributo: sel.value };
-      const ok = await saveAgentPatch({ pericias }, false);
-      if (ok) {
+      const nextAttr = sel.value;
+      const res = await saveAgentPatchDetailed(({ agente: latestAgente }) => {
+        const pericias = structuredClone(latestAgente.pericias || {});
+        pericias[pid] = { ...(pericias[pid] || { treino: 0, outros: 0 }), atributo: nextAttr };
+        return { pericias };
+      }, false);
+      if (res.ok) {
         updateSkillRowDom(pid);
-      } else {
+      } else if (shouldRevertLocalized(res)) {
         const meta = PERICIAS_LIST.find((p) => p.id === pid);
-        sel.value = agente.pericias?.[pid]?.atributo || meta?.atributo || 'int';
+        sel.value = getLatestState().agente.pericias?.[pid]?.atributo || meta?.atributo || 'int';
       }
     });
   });
 
-  // Alteração de treino de perícia (atualização localizada preserva foco, abas, filtros e cards)
+  // Alteração de treino de perícia (atualização localizada, calculada dentro da fila)
   root.querySelectorAll('[data-skill-treino]').forEach((sel) => {
     sel.addEventListener('change', async () => {
-      const { agente } = getLatestState();
       const pid = sel.dataset.skillTreino;
-      const prevTreino = Number(agente.pericias?.[pid]?.treino) || 0;
-      const pericias = structuredClone(agente.pericias || {});
-      pericias[pid] = { ...(pericias[pid] || { outros: 0 }), treino: Number(sel.value) || 0 };
-      const ok = await saveAgentPatch({ pericias }, false);
-      if (ok) {
+      const nextTreino = Number(sel.value) || 0;
+      const res = await saveAgentPatchDetailed(({ agente: latestAgente }) => {
+        const pericias = structuredClone(latestAgente.pericias || {});
+        pericias[pid] = { ...(pericias[pid] || { outros: 0 }), treino: nextTreino };
+        return { pericias };
+      }, false);
+      if (res.ok) {
         updateSkillRowDom(pid);
-      } else {
-        sel.value = String(prevTreino);
+      } else if (shouldRevertLocalized(res)) {
+        sel.value = String(Number(getLatestState().agente.pericias?.[pid]?.treino) || 0);
       }
     });
   });
 
-  // Alteração de "Outros" de perícia (atualização localizada preserva foco, abas, filtros e cards)
+  // Alteração de "Outros" de perícia (atualização localizada, calculada dentro da fila)
   root.querySelectorAll('[data-skill-outros]').forEach((inp) => {
     inp.addEventListener('change', async () => {
-      const { agente } = getLatestState();
       const pid = inp.dataset.skillOutros;
-      const prevOutros = Number(agente.pericias?.[pid]?.outros) || 0;
-      const pericias = structuredClone(agente.pericias || {});
-      pericias[pid] = { ...(pericias[pid] || { treino: 0 }), outros: Number(inp.value) || 0 };
-      const ok = await saveAgentPatch({ pericias }, false);
-      if (ok) {
+      const nextOutros = Number(inp.value) || 0;
+      const res = await saveAgentPatchDetailed(({ agente: latestAgente }) => {
+        const pericias = structuredClone(latestAgente.pericias || {});
+        pericias[pid] = { ...(pericias[pid] || { treino: 0 }), outros: nextOutros };
+        return { pericias };
+      }, false);
+      if (res.ok) {
         updateSkillRowDom(pid);
-      } else {
-        inp.value = String(prevOutros);
+      } else if (shouldRevertLocalized(res)) {
+        inp.value = String(Number(getLatestState().agente.pericias?.[pid]?.outros) || 0);
       }
     });
   });
@@ -1558,9 +1977,10 @@ function openInterludioModal(agente, max, saveAgentPatch) {
             runWithKeyLock('sheet:interludio', async () => {
               const fator = Number(btn.dataset.restFator);
               const ganho = Math.max(1, Math.floor(peTurno * fator));
-              const nextPv = Math.min(max.pvMax, Number(agente.pv_atual ?? max.pvMax) + ganho);
-              const nextPe = Math.min(max.peMax, Number(agente.pe_atual ?? max.peMax) + ganho);
-              const ok = await saveAgentPatch({ pv_atual: nextPv, pe_atual: nextPe });
+              const ok = await saveAgentPatch(({ agente: latestAgente, max: latestMax }) => ({
+                pv_atual: Math.min(latestMax.pvMax, Number(latestAgente.pv_atual ?? latestMax.pvMax) + ganho),
+                pe_atual: Math.min(latestMax.peMax, Number(latestAgente.pe_atual ?? latestMax.peMax) + ganho),
+              }));
               if (ok) closeModal();
             })
           );

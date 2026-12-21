@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Etapa 4.1 — Normalizadores (afinidade e imagem_url)</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+  </style>
+</head>
+<body>
+  <h1>Etapa 4.1 — Normalizadores (`afinidade` e `imagem_url`)</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+
+  <script type="module">
+    import {
+      normalizeHabilidade,
+      normalizeItem,
+      validateAndNormalizeBundle,
+      MAX_DATA_URL_LENGTH,
+    } from '../js/utils/sanitize.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const results = [];
+
+    // PNG 1x1 válido em Base64
+    const VALID_PNG_DATA_URL =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    async function runTest(num, name, fn) {
+      localStorage.removeItem(STORAGE_KEY);
+      try {
+        await fn();
+        results.push({ num, name, pass: true });
+        const div = document.createElement('div');
+        div.className = 'log pass';
+        div.textContent = `[PASS] #${num} ${name}`;
+        resultsEl.appendChild(div);
+      } catch (err) {
+        results.push({ num, name, pass: false, error: err?.message || String(err) });
+        const div = document.createElement('div');
+        div.className = 'log fail';
+        div.textContent = `[FAIL] #${num} ${name} — ${err?.message || err}`;
+        resultsEl.appendChild(div);
+        console.error(`Test #${num} failed:`, err);
+      }
+    }
+
+    // 1. Habilidade com afinidade: true
+    await runTest(1, 'normalizeHabilidade preserva afinidade: true como boolean', () => {
+      const h = normalizeHabilidade({
+        nome: 'Sangue de Ferro',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        afinidade: true,
+        descricao: 'Aumenta PV máximo.',
+      });
+      assert(h.afinidade === true, `Esperado true, obtido ${h.afinidade}`);
+      assert(typeof h.afinidade === 'boolean', 'afinidade deve ser boolean');
+      assert(h.nome === 'Sangue de Ferro' && h.fonte === 'oficial', 'Outros campos foram alterados');
+    });
+
+    // 2. Habilidade com afinidade: false e normalização explícita de strings/inválidos
+    await runTest(2, 'normalizeHabilidade trata afinidade: false, "true", "false" e valores inválidos', () => {
+      const hFalse = normalizeHabilidade({
+        nome: 'Potencial Aprimorado',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        afinidade: false,
+      });
+      assert(hFalse.afinidade === false, `Esperado false, obtido ${hFalse.afinidade}`);
+      assert(typeof hFalse.afinidade === 'boolean', 'afinidade deve ser boolean');
+
+      assert(normalizeHabilidade({ nome: 'A', afinidade: 'true' }).afinidade === true, '"true" deveria normalizar para true');
+      assert(normalizeHabilidade({ nome: 'B', afinidade: 'false' }).afinidade === false, '"false" NÃO pode virar true');
+      assert(normalizeHabilidade({ nome: 'C', afinidade: ' FALSE ' }).afinidade === false, '" FALSE " deveria normalizar para false');
+      assert(normalizeHabilidade({ nome: 'D', afinidade: 'invalido' }).afinidade === false, 'string arbitrária deve virar false');
+      assert(normalizeHabilidade({ nome: 'E', afinidade: {} }).afinidade === false, 'objeto deve virar false');
+    });
+
+    // 3. Habilidade legada sem campo afinidade
+    await runTest(3, 'normalizeHabilidade mantém compatibilidade com habilidade antiga sem afinidade', () => {
+      const h = normalizeHabilidade({
+        nome: 'Ataque Especial',
+        fonte: 'oficial',
+        categoria: 'Classe',
+        descricao: 'Legado sem campo afinidade.',
+      });
+      assert(h.afinidade === false, `Esperado fallback false, obtido ${h.afinidade}`);
+      assert(h.categoria === 'Classe', 'Categoria não preservada');
+    });
+
+    // 4. Item com URL HTTP/HTTPS válida
+    await runTest(4, 'normalizeItem preserva imagem_url HTTP/HTTPS válida', () => {
+      const url = 'https://example.com/itens/katana.png';
+      const item = normalizeItem({
+        nome: 'Katana',
+        tipo: 'arma',
+        imagem_url: url,
+      });
+      assert(item.imagem_url === url, `Esperado ${url}, obtido "${item.imagem_url}"`);
+    });
+
+    // 5. Item legado sem imagem
+    await runTest(5, 'normalizeItem mantém compatibilidade com item antigo sem imagem_url', () => {
+      const item = normalizeItem({
+        nome: 'Lanterna Tática',
+        tipo: 'geral',
+        espacos: 1,
+      });
+      assert(item.imagem_url === '', `Esperado "", obtido "${item.imagem_url}"`);
+    });
+
+    // 6. Item com Data URL válida dentro do limite
+    await runTest(6, 'normalizeItem preserva Data URL PNG válida dentro do limite do projeto', () => {
+      const item = normalizeItem({
+        nome: 'Amuleto',
+        tipo: 'amaldicoado',
+        imagem_url: VALID_PNG_DATA_URL,
+      });
+      assert(item.imagem_url === VALID_PNG_DATA_URL, 'Data URL PNG válida foi descartada');
+
+      // Data URL acima do limite deve ser rejeitada
+      const huge = 'data:image/png;base64,' + 'A'.repeat(MAX_DATA_URL_LENGTH + 4);
+      const itemHuge = normalizeItem({ nome: 'Gigante', tipo: 'geral', imagem_url: huge });
+      assert(itemHuge.imagem_url === '', 'Data URL acima do limite deveria ser rejeitada');
+    });
+
+    // 7. Item com URL inválida / executável
+    await runTest(7, 'normalizeItem rejeita URLs inválidas e protocolos executáveis', () => {
+      const badUrls = [
+        'javascript:alert(1)',
+        'data:image/svg+xml;base64,PHN2Zy8+',
+        'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==',
+        'file:///etc/passwd',
+        'not-a-valid-url',
+      ];
+      for (const bad of badUrls) {
+        const item = normalizeItem({ nome: 'Teste XSS', tipo: 'geral', imagem_url: bad });
+        assert(item.imagem_url === '', `URL insegura/inválida não foi bloqueada: ${bad}`);
+      }
+    });
+
+    // 8. Exportação e importação de bundle no localAdapter preservam afinidade e imagem_url
+    await runTest(8, 'Exportação e importação de bundle no localAdapter preservam afinidade e imagem_url', async () => {
+      const ag = await localAdapter.createAgente({
+        nome: 'Agente Bundle',
+        classe: 'Ocultista',
+        origem: 'Cultista Arrependido',
+        nex: 15,
+      });
+      await localAdapter.createSubItem('agente_habilidades', ag.id, {
+        nome: 'Expansão de Conhecimento',
+        fonte: 'oficial',
+        categoria: 'Paranormal',
+        afinidade: true,
+        descricao: 'Com afinidade.',
+        imagem_url: '',
+      });
+      await localAdapter.createSubItem('agente_itens', ag.id, {
+        nome: 'Grimório',
+        tipo: 'amaldicoado',
+        categoria: 2,
+        espacos: 1,
+        equipado: false,
+        melhorias: [],
+        detalhes: {},
+        descricao: 'Livro antigo.',
+        imagem_url: VALID_PNG_DATA_URL,
+      });
+
+      const bundle = await localAdapter.exportAgenteBundle(ag.id);
+      const normalized = validateAndNormalizeBundle(bundle);
+      assert(normalized.habilidades[0].afinidade === true, 'validateAndNormalizeBundle perdeu afinidade');
+      assert(normalized.itens[0].imagem_url === VALID_PNG_DATA_URL, 'validateAndNormalizeBundle perdeu imagem_url');
+
+      const imported = await localAdapter.importAgenteBundle(bundle);
+      const importedHabs = await localAdapter.listSubItems('agente_habilidades', imported.id);
+      const importedItens = await localAdapter.listSubItems('agente_itens', imported.id);
+      assert(importedHabs[0].afinidade === true, 'Importação no localAdapter perdeu afinidade');
+      assert(importedItens[0].imagem_url === VALID_PNG_DATA_URL, 'Importação no localAdapter perdeu imagem_url');
+    });
+
+    // Restaurar ambiente
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+    else localStorage.removeItem(STORAGE_KEY);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

@@ -3,7 +3,9 @@
  */
 
 import { calcRecursosMax } from '../rules/ordem-v13.js';
-import { repository } from '../services/repository.js';
+import { getCurrentUser } from '../services/authService.js';
+import { listPendingRecoverySnapshots } from '../services/pendingRecoveryService.js';
+import { describeStorageError, getStorageMode, repository } from '../services/repository.js';
 import { runWithButtonLock, runWithKeyLock } from '../utils/asyncLock.js';
 import { openPortraitPickerModal, showNoticeToast } from '../utils/image.js';
 import { escapeHtml, formatShortDate, getInitials, showErrorToast } from '../utils/modal.js';
@@ -57,22 +59,37 @@ export async function renderDashboard(root, { isStale = () => false } = {}) {
     agentes = await repository.listAgentes();
   } catch (err) {
     if (isStale()) return;
+    const info = describeStorageError(err, getStorageMode());
     root.innerHTML = `
       <section class="dashboard-view">
         <div class="empty-state" style="border-color: var(--color-danger)">
-          <strong style="color: var(--color-danger)">Falha de integridade no armazenamento local</strong>
-          <p>${escapeHtml(err.message || 'Não foi possível ler os dados salvos.')}</p>
+          <strong style="color: var(--color-danger)">${escapeHtml(info.heading)}</strong>
+          <p>${escapeHtml(info.message)}</p>
         </div>
       </section>
     `;
-    showErrorToast(err.message || 'Falha ao carregar agentes.', 'Erro de Armazenamento');
+    showErrorToast(info.message, info.title);
     return;
   }
   if (isStale()) return;
   let searchQuery = '';
 
+  const activeCloudUid = getStorageMode() === 'supabase' ? getCurrentUser()?.id || null : null;
+  const pendingSnapshots = activeCloudUid ? listPendingRecoverySnapshots(activeCloudUid) : [];
+  const pendingBannerHtml = pendingSnapshots.length
+    ? `
+      <div id="dashboard-recovery-notice" role="alert" style="margin-bottom:16px; padding:12px 14px; border:1px solid var(--color-accent); border-radius:var(--radius-md); background:var(--color-surface-2); font-size:13px">
+        <strong>Alterações não sincronizadas encontradas</strong>
+        <span style="color:var(--color-text-muted)">
+          — ${pendingSnapshots.length} ficha(s) possuem rascunho pendente de recuperação. Abra a ficha correspondente para reaplicar ou descartar.
+        </span>
+      </div>
+    `
+    : '';
+
   root.innerHTML = `
     <section class="dashboard-view">
+      ${pendingBannerHtml}
       <div class="dashboard-header">
         <div class="dashboard-title-group">
           <h1>Agentes <span class="badge badge-accent" id="agent-count">${agentes.length}</span></h1>
@@ -168,7 +185,12 @@ export async function renderDashboard(root, { isStale = () => false } = {}) {
           await renderDashboard(root, { isStale });
           showNoticeToast('Ficha importada', `"${imported.nome}" foi adicionada com sucesso.`);
         } catch (err) {
-          showErrorToast(err.message || 'Falha ao importar o arquivo JSON.', 'Erro na Importação');
+          if (err?.code) {
+            const info = describeStorageError(err, getStorageMode());
+            showErrorToast(info.message, info.title);
+          } else {
+            showErrorToast(err.message || 'Falha ao importar o arquivo JSON.', 'Erro na Importação');
+          }
         }
       })
     );
@@ -314,7 +336,15 @@ function bindCardEvents(container, root, isStale = () => false) {
               }
             }
           } catch (err) {
-            showErrorToast(err.message || 'Não foi possível concluir a operação.', 'Erro ao Salvar');
+            const info = describeStorageError(err, getStorageMode());
+            const title =
+              err?.code === 'SUPABASE_AUTH' ||
+              err?.code === 'SUPABASE_NETWORK' ||
+              err?.code === 'SUPABASE_FORBIDDEN' ||
+              err?.code === 'SUPABASE_CONFLICT'
+                ? info.title
+                : 'Erro ao Salvar';
+            showErrorToast(info.message || err.message || 'Não foi possível concluir a operação.', title);
           }
         })
       );

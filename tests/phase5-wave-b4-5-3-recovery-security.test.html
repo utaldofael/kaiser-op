@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>B4.5.3 — Segurança da Recuperação de Senha e Rotação Server-Side</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+  </style>
+</head>
+<body>
+  <h1>B4.5.3 — Segurança da Recuperação de Senha e Rotação Server-Side</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+
+  <script type="module">
+    import { configureSupabase, resetSupabaseClient } from '../js/services/supabaseClient.js';
+    import {
+      AuthServiceError,
+      createAuthAdapterController,
+      recoverPasswordWithKey,
+      resetAuthServiceState,
+      rotateMyRecoveryKey,
+      signInWithPassword,
+      signUp,
+    } from '../js/services/authService.js';
+    import {
+      generateRecoveryKey,
+      hashRecoveryKey,
+      verifyRecoveryKeyHash,
+    } from '../js/utils/recoveryCrypto.js';
+
+    const FUTURE_EXP = Math.floor(Date.now() / 1000) + 3600;
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const results = [];
+    const wait = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function logResult(num, name, pass, error = '') {
+      results.push({ num, name, pass, error });
+      const el = document.createElement('div');
+      el.className = `log ${pass ? 'pass' : 'fail'}`;
+      el.textContent = `${pass ? 'PASS' : 'FAIL'} #${num} — ${name}${error ? ` (${error})` : ''}`;
+      resultsEl.appendChild(el);
+    }
+
+    async function runTest(num, name, fn) {
+      resetAuthServiceState();
+      resetSupabaseClient();
+      try {
+        await fn();
+        logResult(num, name, true);
+      } catch (err) {
+        logResult(num, name, false, err?.message || String(err));
+      } finally {
+        resetAuthServiceState();
+        resetSupabaseClient();
+      }
+    }
+
+    /**
+     * Simulador fiel da Edge Function `recover-password`, `rotate-recovery-key` e
+     * das RPCs endurecidas na migration 20261220_harden_recovery_security.sql.
+     */
+    function createHardenedRecoveryHarness(faults = {}) {
+      const state = {
+        nowMs: Date.now(),
+        usersByEmail: new Map(),
+        profilesByNorm: new Map(),
+        profilesByUid: new Map(),
+        recoveryByUid: new Map(), // { key_hash, recovery_status, reserved_at, reserved_token, used_at, version }
+        rateLimits: new Map(),    // bucket -> { failed_attempts, locked_until }
+        bumpCalls: 0,
+        updatePasswordCalls: 0,
+        markConsumedCalls: 0,
+        releaseCalls: 0,
+        currentSession: null,
+        uidSeq: 1,
+        tokenSeq: 1,
+        headers: { 'cf-connecting-ip': '198.51.100.42' },
+        faults: { ...faults },
+      };
+
+      const extractTrustedClientIp = (headers) => {
+        const cf = String(headers?.['cf-connecting-ip'] || '').trim();
+        if (cf) return cf;
+        const real = String(headers?.['x-real-ip'] || '').trim();
+        if (real) return real;
+        // x-forwarded-for é deliberadamente ignorado (não confiável)
+        return 'unknown';
+      };
+
+      // Simulação fiel das RPCs SQL endurecidas (B4.5.3)
+      const sqlRpc = {
+        bump_recovery_rate_limit(bucket, maxAttempts, lockoutSeconds = 900) {
+          state.bumpCalls += 1;
+          if (state.faults.failRateLimitBump) {
+            return { data: null, error: { code: '57014', message: 'statement timeout' } };
+          }
+          const cur = state.rateLimits.get(bucket) || { failed_attempts: 0, locked_until: null };
+          const next = cur.locked_until && cur.locked_until <= state.nowMs ? 1 : cur.failed_attempts + 1;
+          const locked = next >= maxAttempts ? state.nowMs + lockoutSeconds * 1000 : null;
+          state.rateLimits.set(bucket, { failed_attempts: next, locked_until: locked });
+          return { data: { failed_attempts: next, locked_until: locked }, error: null };
+        },
+        reserve_recovery_attempt(userId, expectedHash) {
+          if (state.faults.failReserveRpc) {
+            return { data: null, error: { code: '08006', message: 'connection failure' } };
+          }
+          const row = state.recoveryByUid.get(userId);
+          // B4.5.3 (ALTO-2): SOMENTE recovery_status === 'active' e used_at === null (SEM reabertura por TTL de 2 min)
+          if (!row || row.key_hash !== expectedHash || row.used_at !== null || row.recovery_status !== 'active') {
+            return { data: null, error: null };
+          }
+          const token = `tok-${state.tokenSeq++}`;
+          row.recovery_status = 'reserved';
+          row.reserved_at = state.nowMs;
+          row.reserved_token = token;
+          row.version += 1;
+          return { data: token, error: null };
+        },
+        release_recovery_reservation(userId, reservedToken) {
+          state.releaseCalls += 1;
+          if (state.faults.failReleaseRpc) {
+            return { data: null, error: { code: '08006', message: 'db error' } };
+          }
+          const row = state.recoveryByUid.get(userId);
+          if (!row || row.reserved_token !== reservedToken || row.recovery_status !== 'reserved') {
+            return { data: false, error: null };
+          }
+          row.recovery_status = 'active';
+          row.reserved_at = null;
+          row.reserved_token = null;
+          row.version += 1;
+          return { data: true, error: null };
+        },
+        finalize_recovery_rotation(userId, reservedToken, newHash) {
+          if (state.faults.failFinalizeRpc) {
+            return { data: null, error: { code: '08006', message: 'db write error' } };
+          }
+          const row = state.recoveryByUid.get(userId);
+          if (!row || row.reserved_token !== reservedToken || row.recovery_status !== 'reserved') {
+            return { data: false, error: null };
+          }
+          row.key_hash = newHash;
+          row.recovery_status = 'active';
+          row.reserved_at = null;
+          row.reserved_token = null;
+          row.used_at = null;
+          row.version += 1;
+          return { data: true, error: null };
+        },
+        mark_recovery_consumed(userId, reservedToken) {
+          state.markConsumedCalls += 1;
+          if (state.faults.failMarkConsumedRpc) {
+            return { data: null, error: { code: '08006', message: 'db write error' } };
+          }
+          const row = state.recoveryByUid.get(userId);
+          if (!row || row.reserved_token !== reservedToken || row.recovery_status !== 'reserved') {
+            return { data: false, error: null };
+          }
+          row.recovery_status = 'consumed';
+          row.used_at = new Date(state.nowMs).toISOString();
+          row.reserved_at = null;
+          row.reserved_token = null;
+          row.version += 1;
+          return { data: true, error: null };
+        },
+      };
+
+      const makeHttpError = (status, body) => ({
+        message: `Edge Function returned a non-2xx status code (${status})`,
+        status,
+        context: {
+          status,
+          clone: () => ({ json: async () => body }),
+        },
+      });
+
+      // Handler da Edge Function `recover-password` espelhando exatamente B4.5.3
+      async function invokeRecoverPassword({ body }) {
+        const nick = String(body?.nickname || '').trim().toLowerCase();
+        const rawKey = String(body?.recoveryKey || '').trim();
+        const newPassword = String(body?.newPassword || '');
+        const nickBucket = `nick:${nick}`;
+        const clientIp = extractTrustedClientIp(state.headers);
+        const isUnknownIp = clientIp === 'unknown';
+        const ipBucket = isUnknownIp ? 'ip:unknown' : `ip:${clientIp}`;
+        const ipMaxAttempts = isUnknownIp ? (state.faults.unknownIpLimit || 10) : 15;
+
+        // 1. Rate limit SELECT (FAIL-CLOSED)
+        if (state.faults.failRateLimitSelect) {
+          return { data: null, error: makeHttpError(503, { ok: false, code: 'SERVICE_UNAVAILABLE' }) };
+        }
+        const rlRows = [nickBucket, ipBucket]
+          .map((k) => state.rateLimits.get(k))
+          .filter(Boolean);
+        if (rlRows.some((r) => r.locked_until && r.locked_until > state.nowMs)) {
+          return { data: null, error: makeHttpError(429, { ok: false, code: 'RATE_LIMITED' }) };
+        }
+
+        const recordAtomicFailure = () => {
+          const r1 = sqlRpc.bump_recovery_rate_limit(nickBucket, 5);
+          const r2 = sqlRpc.bump_recovery_rate_limit(ipBucket, ipMaxAttempts);
+          return !r1.error && !r2.error;
+        };
+
+        // 2. SELECT usuario_perfis (MÉDIO-1: erro de banco -> 503 sem consumir tentativa)
+        if (state.faults.failProfileSelect) {
+          return { data: null, error: makeHttpError(503, { ok: false, code: 'SERVICE_UNAVAILABLE' }) };
+        }
+        const perfil = state.profilesByNorm.get(nick);
+        if (!perfil?.user_id) {
+          if (!recordAtomicFailure()) {
+            return { data: null, error: makeHttpError(503, { ok: false, code: 'SERVICE_UNAVAILABLE' }) };
+          }
+          return { data: null, error: makeHttpError(400, { ok: false, code: 'RECOVERY_INVALID' }) };
+        }
+
+        // 3. SELECT usuario_recovery_keys (MÉDIO-1: erro de banco -> 503 sem consumir tentativa)
+        if (state.faults.failKeySelect) {
+          return { data: null, error: makeHttpError(503, { ok: false, code: 'SERVICE_UNAVAILABLE' }) };
+        }
+        const keyRow = state.recoveryByUid.get(perfil.user_id);
+        if (!keyRow?.key_hash || keyRow.used_at || keyRow.recovery_status !== 'active') {
+          if (!recordAtomicFailure()) {
+            return { data: null, error: makeHttpError(503, { ok: false, code: 'SERVICE_UNAVAILABLE' }) };
+          }
+          return { data: null, error: makeHttpError(400, { ok: false, code: 'RECOVERY_INVALID' }) };
+        }
+
+        const isValid = await verifyRecoveryKeyHash(rawKey, keyRow.key_hash);
+        if (!isValid) {
+          if (!recordAtomicFailure()) {
+            return { data: null, error: makeHttpError(503, { ok: false, code: 'SERVICE_UNAVAILABLE' }) };
+          }
+          return { data: null, error: makeHttpError(400, { ok: false, code: 'RECOVERY_INVALID' }) };
+        }
+
+        // 4. Reserva atômica estrita
+        const { data: reservedToken, error: reserveErr } = sqlRpc.reserve_recovery_attempt(
+          perfil.user_id,
+          keyRow.key_hash
+        );
+        if (reserveErr) {
+          return { data: null, error: makeHttpError(503, { ok: false, code: 'SERVICE_UNAVAILABLE' }) };
+        }
+        if (!reservedToken) {
+          if (!recordAtomicFailure()) {
+            return { data: null, error: makeHttpError(503, { ok: false, code: 'SERVICE_UNAVAILABLE' }) };
+          }
+          return { data: null, error: makeHttpError(400, { ok: false, code: 'RECOVERY_INVALID' }) };
+        }
+
+        if (state.faults.updateDelayMs) {
+          await wait(state.faults.updateDelayMs);
+        }
+
+        // 5. Atualização de senha
+        state.updatePasswordCalls += 1;
+        if (state.faults.failPasswordUpdate) {
+          const rel = sqlRpc.release_recovery_reservation(perfil.user_id, reservedToken);
+          if (rel.error) {
+            return { data: null, error: makeHttpError(503, { ok: false, code: 'SERVICE_UNAVAILABLE' }) };
+          }
+          return { data: null, error: makeHttpError(500, { ok: false, code: 'PASSWORD_UPDATE_FAILED' }) };
+        }
+
+        for (const u of state.usersByEmail.values()) {
+          if (u.id === perfil.user_id) u.password = newPassword;
+        }
+
+        // 6. Finalização da rotação com checagem explícita de mark_recovery_consumed
+        const newRecoveryKey = generateRecoveryKey();
+        const newKeyHash = await hashRecoveryKey(newRecoveryKey);
+        const { data: finalized, error: finalizeErr } = sqlRpc.finalize_recovery_rotation(
+          perfil.user_id,
+          reservedToken,
+          newKeyHash
+        );
+
+        if (finalizeErr || !finalized) {
+          let consumed = false;
+          for (let i = 0; i < 2 && !consumed; i += 1) {
+            const { data: markData, error: markErr } = sqlRpc.mark_recovery_consumed(
+              perfil.user_id,
+              reservedToken
+            );
+            if (!markErr && markData === true) consumed = true;
+          }
+          if (!consumed) {
+            return {
+              data: null,
+              error: makeHttpError(503, {
+                ok: false,
+                code: 'ROTATION_PERSISTENCE_FAILED',
+                passwordUpdated: true,
+                rotationPersisted: false,
+                keyConsumed: false,
+                newRecoveryKey: null,
+                requiresKeyRegeneration: true,
+              }),
+            };
+          }
+          state.rateLimits.delete(nickBucket);
+          return {
+            data: {
+              ok: true,
+              passwordUpdated: true,
+              rotationPersisted: false,
+              keyConsumed: true,
+              newRecoveryKey: null,
+              requiresKeyRegeneration: true,
+              sessionsRevoked: false,
+            },
+            error: null,
+          };
+        }
+
+        state.rateLimits.delete(nickBucket);
+        return {
+          data: {
+            ok: true,
+            passwordUpdated: true,
+            rotationPersisted: true,
+            keyConsumed: false,
+            newRecoveryKey,
+            requiresKeyRegeneration: false,
+            sessionsRevoked: false,
+          },
+          error: null,
+        };
+      }
+
+      // Handler da Edge Function `rotate-recovery-key` (MÉDIO-2)
+      async function invokeRotateRecoveryKey({ body }) {
+        if (!state.currentSession?.user?.id) {
+          return { data: null, error: makeHttpError(401, { ok: false, code: 'UNAUTHORIZED' }) };
+        }
+        const uid = state.currentSession.user.id;
+        const email = state.currentSession.user.email;
+        const u = state.usersByEmail.get(email);
+        if (!u || u.password !== String(body?.currentPassword || '')) {
+          return { data: null, error: makeHttpError(401, { ok: false, code: 'INVALID_CREDENTIALS' }) };
+        }
+        if (state.faults.failRotateService) {
+          return { data: null, error: makeHttpError(503, { ok: false, code: 'SERVICE_UNAVAILABLE' }) };
+        }
+        const newRecoveryKey = generateRecoveryKey();
+        const newKeyHash = await hashRecoveryKey(newRecoveryKey);
+        state.recoveryByUid.set(uid, {
+          key_hash: newKeyHash,
+          recovery_status: 'active',
+          reserved_at: null,
+          reserved_token: null,
+          used_at: null,
+          version: (state.recoveryByUid.get(uid)?.version || 0) + 1,
+        });
+        return { data: { ok: true, recoveryKey: newRecoveryKey }, error: null };
+      }
+
+      const client = {
+        state,
+        sqlRpc,
+        from() {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+          };
+        },
+        auth: {
+          async getSession() {
+            return { data: { session: state.currentSession }, error: null };
+          },
+          async signUp({ email, password }) {
+            const key = String(email || '').toLowerCase();
+            if (state.usersByEmail.has(key)) {
+              return { data: { user: null, session: null }, error: { message: 'User already registered', status: 422 } };
+            }
+            const id = `91000000-0000-4000-8000-${String(state.uidSeq++).padStart(12, '0')}`;
+            state.usersByEmail.set(key, { id, email: key, password });
+            state.currentSession = { user: { id, email: key }, expires_at: FUTURE_EXP };
+            return { data: { user: { id, email: key }, session: state.currentSession }, error: null };
+          },
+          async signInWithPassword({ email, password }) {
+            const key = String(email || '').toLowerCase();
+            const u = state.usersByEmail.get(key);
+            if (!u || u.password !== password) {
+              return { data: { session: null }, error: { message: 'Invalid login credentials', status: 400 } };
+            }
+            state.currentSession = { user: { id: u.id, email: u.email }, expires_at: FUTURE_EXP };
+            return { data: { user: { id: u.id, email: u.email }, session: state.currentSession }, error: null };
+          },
+          async signOut() {
+            state.currentSession = null;
+            return { error: null };
+          },
+          onAuthStateChange() {
+            return { data: { subscription: { unsubscribe: () => {} } } };
+          },
+        },
+        async rpc(fnName, params = {}) {
+          if (fnName === 'rotate_my_recovery_key') {
+            // Revogado de authenticated pela migration 20261220_harden_recovery_security.sql
+            return { data: null, error: { code: '42501', message: 'permission denied for function rotate_my_recovery_key' } };
+          }
+          if (fnName === 'register_my_recovery_key') {
+            if (!state.currentSession?.user?.id) {
+              return { data: null, error: { code: '42501', message: 'Not authenticated' } };
+            }
+            const norm = String(params.p_nickname || '').trim().toLowerCase();
+            state.profilesByNorm.set(norm, { user_id: state.currentSession.user.id, nickname: params.p_nickname });
+            state.profilesByUid.set(state.currentSession.user.id, { nickname: params.p_nickname, nickname_normalized: norm });
+            state.recoveryByUid.set(state.currentSession.user.id, {
+              key_hash: params.p_key_hash,
+              recovery_status: 'active',
+              reserved_at: null,
+              reserved_token: null,
+              used_at: null,
+              version: 1,
+            });
+            return { data: { ok: true }, error: null };
+          }
+          return { data: null, error: { code: '42501', message: 'permission denied' } };
+        },
+        functions: {
+          async invoke(fnName, opts) {
+            if (fnName === 'recover-password') return invokeRecoverPassword(opts);
+            if (fnName === 'rotate-recovery-key') return invokeRotateRecoveryKey(opts);
+            return { data: null, error: makeHttpError(404, { ok: false }) };
+          },
+        },
+      };
+
+      return { client, state, factory: () => client };
+    }
+
+    // ------------------------------------------------------------------------
+    // Verificação estática dos arquivos de produção (garante que o código real
+    // possui as correções testadas dinamicamente acima)
+    // ------------------------------------------------------------------------
+    const [recoverSrc, rotateSrc, migrationSrc] = await Promise.all([
+      fetch('../supabase/functions/recover-password/index.ts').then((r) => r.text()),
+      fetch('../supabase/functions/rotate-recovery-key/index.ts').then((r) => r.text()),
+      fetch('../sql/migrations/20261220_harden_recovery_security.sql').then((r) => r.text()),
+    ]);
+
+    // #1 Falha no SELECT de rate limit (ALTO-1)
+    await runTest(1, 'Falha no SELECT de recovery_rate_limits falha fechada (HTTP 503) sem alterar senha', async () => {
+      assert(recoverSrc.includes('error: rlErr') && recoverSrc.includes('if (rlErr || !Array.isArray(rlRows))'), 'recover-password/index.ts deve checar rlErr');
+      const { factory, state } = createHardenedRecoveryHarness({ failRateLimitSelect: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const acc = await signUp({ nickname: 'agente_rl1', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+
+      let err = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_rl1',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { err = e; }
+
+      assert(err?.code === 'AUTH_SERVICE_UNAVAILABLE', `Esperado AUTH_SERVICE_UNAVAILABLE, obtido ${err?.code}`);
+      assert(state.updatePasswordCalls === 0, 'updateUserById não pode ser chamado quando SELECT de rate limit falha');
+    });
+
+    // #2 Falha na RPC de incremento (ALTO-1)
+    await runTest(2, 'Falha na RPC bump_recovery_rate_limit retorna HTTP 503 sem silenciar erro', async () => {
+      assert(recoverSrc.includes('error: nickErr') && recoverSrc.includes('error: ipErr'), 'recover-password/index.ts deve checar erros de bump_recovery_rate_limit');
+      const { factory, state } = createHardenedRecoveryHarness({ failRateLimitBump: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      await signUp({ nickname: 'agente_rl2', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+
+      let err = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_rl2',
+          recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { err = e; }
+
+      assert(err?.code === 'AUTH_SERVICE_UNAVAILABLE', `Esperado AUTH_SERVICE_UNAVAILABLE, obtido ${err?.code}`);
+      assert(state.bumpCalls >= 1 && state.updatePasswordCalls === 0, 'Deveria tentar bump e bloquear sem alterar senha');
+    });
+
+    // #3 IP desconhecido + não confiar em x-forwarded-for arbitrário (ALTO-1)
+    await runTest(3, 'IP desconhecido ignora x-forwarded-for forjado e aplica bucket conservador ip:unknown', async () => {
+      assert(!recoverSrc.includes("headers.get('x-forwarded-for')"), 'recover-password/index.ts não deve confiar em x-forwarded-for');
+      assert(recoverSrc.includes("'ip:unknown'"), 'recover-password/index.ts deve usar bucket ip:unknown');
+
+      const { factory, state } = createHardenedRecoveryHarness({ unknownIpLimit: 3 });
+      state.headers = { 'x-forwarded-for': '1.1.1.1' }; // sem cf-connecting-ip nem x-real-ip
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      for (let i = 1; i <= 3; i += 1) {
+        // Cliente tenta falsificar IP diferente a cada tentativa via x-forwarded-for
+        state.headers = { 'x-forwarded-for': `10.0.0.${i}` };
+        try {
+          await recoverPasswordWithKey({
+            nickname: `spray_${i}`,
+            recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+            newPassword: 'NewPassword2',
+            confirmPassword: 'NewPassword2',
+          });
+        } catch {}
+      }
+      state.headers = { 'x-forwarded-for': '10.0.0.99' };
+      let blocked = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'spray_4',
+          recoveryKey: 'KOP-WRONG-WRONG-WRONG-WRONG-WRONG-WRONG',
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { blocked = e; }
+
+      assert(blocked?.code === 'AUTH_RATE_LIMITED', `Esperado AUTH_RATE_LIMITED via ip:unknown, obtido ${blocked?.code}`);
+    });
+
+    // #4 Falha em SELECT de perfil (MÉDIO-1)
+    await runTest(4, 'Falha em SELECT de usuario_perfis retorna 503 sem consumir tentativas de rate limit', async () => {
+      assert(recoverSrc.includes('error: perfilErr') && recoverSrc.includes('if (perfilErr)'), 'recover-password/index.ts deve checar perfilErr');
+      const { factory, state } = createHardenedRecoveryHarness({ failProfileSelect: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const acc = await signUp({ nickname: 'agente_p1', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+
+      let err = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_p1',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { err = e; }
+
+      assert(err?.code === 'AUTH_SERVICE_UNAVAILABLE', `Esperado AUTH_SERVICE_UNAVAILABLE, obtido ${err?.code}`);
+      assert(state.bumpCalls === 0, 'Erro de banco em usuario_perfis não pode consumir tentativas do usuário');
+    });
+
+    // #5 Falha em SELECT de chave (MÉDIO-1)
+    await runTest(5, 'Falha em SELECT de usuario_recovery_keys retorna 503 sem consumir tentativas de rate limit', async () => {
+      assert(recoverSrc.includes('error: keyErr') && recoverSrc.includes('if (keyErr)'), 'recover-password/index.ts deve checar keyErr');
+      const { factory, state } = createHardenedRecoveryHarness({ failKeySelect: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const acc = await signUp({ nickname: 'agente_k1', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+
+      let err = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_k1',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { err = e; }
+
+      assert(err?.code === 'AUTH_SERVICE_UNAVAILABLE', `Esperado AUTH_SERVICE_UNAVAILABLE, obtido ${err?.code}`);
+      assert(state.bumpCalls === 0, 'Erro de banco em usuario_recovery_keys não pode consumir tentativas do usuário');
+    });
+
+    // #6 Senha alterada e rotação concluída
+    await runTest(6, 'Senha alterada e rotação concluída: chave antiga invalidada e nova chave funcional', async () => {
+      const { factory } = createHardenedRecoveryHarness();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const acc = await signUp({ nickname: 'agente_ok', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+
+      const res = await recoverPasswordWithKey({
+        nickname: 'agente_ok',
+        recoveryKey: acc.recoveryKey,
+        newPassword: 'NewPassword2',
+        confirmPassword: 'NewPassword2',
+      });
+      assert(res.ok && res.passwordUpdated && res.newRecoveryKey && res.newRecoveryKey !== acc.recoveryKey, 'Deveria rotacionar chave');
+
+      let oldReplay = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_ok',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'HackPassword3',
+          confirmPassword: 'HackPassword3',
+        });
+      } catch (e) { oldReplay = e; }
+      assert(oldReplay?.code === 'AUTH_RECOVERY_INVALID', 'Chave antiga não pode funcionar após rotação');
+
+      const res2 = await recoverPasswordWithKey({
+        nickname: 'agente_ok',
+        recoveryKey: res.newRecoveryKey,
+        newPassword: 'FinalPassword4',
+        confirmPassword: 'FinalPassword4',
+      });
+      assert(res2.ok && res2.passwordUpdated, 'Nova chave rotacionada deve funcionar normalmente');
+    });
+
+    // #7 Senha não alterada e reserva liberada
+    await runTest(7, 'Falha em updateUserById libera reserva e preserva chave atual para nova tentativa', async () => {
+      const { factory, state } = createHardenedRecoveryHarness({ failPasswordUpdate: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const acc = await signUp({ nickname: 'agente_rel', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+
+      let err = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_rel',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { err = e; }
+
+      assert(err !== null && state.releaseCalls === 1, 'Deveria falhar e chamar release_recovery_reservation');
+      const row = state.recoveryByUid.get(acc.user.id);
+      assert(row.recovery_status === 'active' && row.reserved_token === null, 'Reserva deveria voltar para active');
+
+      // Recuperação posterior (após erro transitório passar) deve funcionar com a mesma chave
+      state.faults.failPasswordUpdate = false;
+      const retryRes = await recoverPasswordWithKey({
+        nickname: 'agente_rel',
+        recoveryKey: acc.recoveryKey,
+        newPassword: 'NewPassword2',
+        confirmPassword: 'NewPassword2',
+      });
+      assert(retryRes.ok && retryRes.passwordUpdated, 'Tentativa seguinte com chave preservada deve funcionar');
+    });
+
+    // #8 Falha na finalização da rotação (mark_recovery_consumed sucede)
+    await runTest(8, 'Falha em finalize_recovery_rotation marca chave como consumed e impede reuso', async () => {
+      const { factory, state } = createHardenedRecoveryHarness({ failFinalizeRpc: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const acc = await signUp({ nickname: 'agente_fin', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+
+      const res = await recoverPasswordWithKey({
+        nickname: 'agente_fin',
+        recoveryKey: acc.recoveryKey,
+        newPassword: 'NewPassword2',
+        confirmPassword: 'NewPassword2',
+      });
+      assert(res.passwordUpdated === true && res.newRecoveryKey === null && res.requiresKeyRegeneration === true, 'Não pode devolver chave não persistida');
+
+      const row = state.recoveryByUid.get(acc.user.id);
+      assert(row.recovery_status === 'consumed' && Boolean(row.used_at), 'Chave antiga deve estar consumed');
+
+      // Mesmo após limpar a falha, chave antiga não pode ser reutilizada
+      state.faults.failFinalizeRpc = false;
+      let replayErr = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_fin',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'AgainPassword3',
+          confirmPassword: 'AgainPassword3',
+        });
+      } catch (e) { replayErr = e; }
+      assert(replayErr?.code === 'AUTH_RECOVERY_INVALID', 'Chave consumida nunca pode ser reutilizada');
+    });
+
+    // #9 Falha simultânea na finalização e no consumo (ALTO-2)
+    await runTest(9, 'Falha simultânea em finalize_recovery_rotation e mark_recovery_consumed retorna 503 (sem sucesso enganoso) e bloqueia reuso', async () => {
+      assert(recoverSrc.includes('ROTATION_PERSISTENCE_FAILED') && recoverSrc.includes('if (!markErr && markData === true)'), 'recover-password/index.ts deve checar retorno de mark_recovery_consumed');
+      const { factory, state } = createHardenedRecoveryHarness({
+        failFinalizeRpc: true,
+        failMarkConsumedRpc: true,
+      });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const acc = await signUp({ nickname: 'agente_both', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+
+      let err = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_both',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { err = e; }
+
+      assert(err?.code === 'AUTH_SERVICE_UNAVAILABLE', `Esperado AUTH_SERVICE_UNAVAILABLE (503), obtido ${err?.code}`);
+      assert(state.markConsumedCalls === 2, `Esperado retentativa (2 chamadas) em mark_recovery_consumed, obtido ${state.markConsumedCalls}`);
+
+      // Senha mudou, mas banco voltou ao normal: chave antiga NÃO pode ser reutilizada
+      state.faults.failFinalizeRpc = false;
+      state.faults.failMarkConsumedRpc = false;
+      let replayErr = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_both',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'ReplayPassword3',
+          confirmPassword: 'ReplayPassword3',
+        });
+      } catch (e) { replayErr = e; }
+      assert(replayErr?.code === 'AUTH_RECOVERY_INVALID', 'Chave antiga deve continuar rejeitada mesmo após falha dupla');
+    });
+
+    // #10 Expiração da reserva após dois minutos (ALTO-2)
+    await runTest(10, 'Após 2+ minutos em estado reserved (pós-troca de senha), chave antiga NÃO é reativada pelo TTL', async () => {
+      assert(!migrationSrc.includes("interval '2 minutes'"), 'Migration B4.5.3 não deve conter reabertura por interval 2 minutes');
+      assert(migrationSrc.includes("and recovery_status = 'active'"), 'reserve_recovery_attempt deve aceitar apenas recovery_status = active');
+
+      const { factory, state, client } = createHardenedRecoveryHarness({
+        failFinalizeRpc: true,
+        failMarkConsumedRpc: true,
+      });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const acc = await signUp({ nickname: 'agente_ttl', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_ttl',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch {}
+
+      // Avança o relógio em 5 minutos e normaliza o banco
+      state.nowMs += 5 * 60 * 1000;
+      state.faults.failFinalizeRpc = false;
+      state.faults.failMarkConsumedRpc = false;
+
+      // Verifica diretamente a RPC reserve_recovery_attempt E o fluxo completo
+      const row = state.recoveryByUid.get(acc.user.id);
+      const directReserve = client.sqlRpc.reserve_recovery_attempt(acc.user.id, row.key_hash);
+      assert(directReserve.data === null, 'reserve_recovery_attempt não pode reabrir reserva expirada após 2+ min');
+
+      let replayErr = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_ttl',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'HackAfterTTL3',
+          confirmPassword: 'HackAfterTTL3',
+        });
+      } catch (e) { replayErr = e; }
+      assert(replayErr?.code === 'AUTH_RECOVERY_INVALID', 'Chave antiga não pode voltar a funcionar após 2+ minutos');
+
+      // Mas o usuário consegue logar com a nova senha e gerar nova chave legitimamente!
+      const ctrl = createAuthAdapterController();
+      const loginSession = await signInWithPassword({ nickname: 'agente_ttl', password: 'NewPassword2' });
+      await ctrl.applyTransition('SIGNED_IN', loginSession);
+      const rotated = await rotateMyRecoveryKey({ currentPassword: 'NewPassword2' });
+      assert(rotated.ok && rotated.recoveryKey.startsWith('KOP-'), 'Usuário legítimo deve conseguir gerar nova chave após logar');
+    });
+
+    // #11 Duas requisições concorrentes
+    await runTest(11, 'Duas requisições concorrentes com a mesma chave: apenas 1 reserva vence e conclui', async () => {
+      const { factory, state } = createHardenedRecoveryHarness({ updateDelayMs: 35 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const acc = await signUp({ nickname: 'agente_conc', password: 'OldPassword1', confirmPassword: 'OldPassword1' });
+
+      const [r1, r2] = await Promise.allSettled([
+        recoverPasswordWithKey({ nickname: 'agente_conc', recoveryKey: acc.recoveryKey, newPassword: 'PassOne123', confirmPassword: 'PassOne123' }),
+        recoverPasswordWithKey({ nickname: 'agente_conc', recoveryKey: acc.recoveryKey, newPassword: 'PassTwo123', confirmPassword: 'PassTwo123' }),
+      ]);
+      const ok = [r1, r2].filter((x) => x.status === 'fulfilled');
+      const fail = [r1, r2].filter((x) => x.status === 'rejected');
+      assert(ok.length === 1 && fail.length === 1, `Esperado 1 sucesso e 1 falha (ok=${ok.length}, fail=${fail.length})`);
+      assert(fail[0].reason?.code === 'AUTH_RECOVERY_INVALID', `2ª requisição deveria falhar com AUTH_RECOVERY_INVALID, obtido ${fail[0].reason?.code}`);
+      assert(state.updatePasswordCalls === 1, 'updateUserById deve executar exatamente 1 vez');
+    });
+
+    // #12 Tentativa de rotação com JWT válido e senha incorreta (MÉDIO-2)
+    await runTest(12, 'Rotação com JWT válido e senha incorreta é rejeitada server-side; RPC direta revogada; senha correta funciona', async () => {
+      assert(migrationSrc.includes('public.rotate_my_recovery_key(text)') && migrationSrc.includes('from public, anon, authenticated'), 'Migration deve revogar rotate_my_recovery_key de authenticated');
+      assert(rotateSrc.includes('verifier.auth.signInWithPassword') && rotateSrc.includes('rotate_recovery_key_admin'), 'Edge Function rotate-recovery-key deve verificar senha server-side');
+
+      const { factory, client, state } = createHardenedRecoveryHarness();
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+      const acc = await signUp({ nickname: 'agente_rot', password: 'RealPassword1', confirmPassword: 'RealPassword1' });
+      await ctrl.applyTransition('SIGNED_IN', acc.session);
+      const hashBefore = state.recoveryByUid.get(acc.user.id).key_hash;
+
+      // 1) Chamada direta à RPC antiga por usuário autenticado deve ser negada (42501)
+      const directRpc = await client.rpc('rotate_my_recovery_key', {
+        p_new_key_hash: 'pbkdf2_sha256$100000$aaaaaaaaaaaaaaaaaaaaaa==$bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=',
+      });
+      assert(directRpc.error?.code === '42501', 'RPC direta rotate_my_recovery_key deve retornar 42501 para authenticated');
+      assert(state.recoveryByUid.get(acc.user.id).key_hash === hashBefore, 'Hash não pode mudar via RPC revogada');
+
+      // 2) Edge Function com JWT válido e senha incorreta deve falhar com AUTH_INVALID_CREDENTIALS
+      let wrongErr = null;
+      try {
+        await rotateMyRecoveryKey({ currentPassword: 'WrongPassword9' });
+      } catch (e) { wrongErr = e; }
+      assert(wrongErr?.code === 'AUTH_INVALID_CREDENTIALS', `Esperado AUTH_INVALID_CREDENTIALS, obtido ${wrongErr?.code}`);
+      assert(state.recoveryByUid.get(acc.user.id).key_hash === hashBefore, 'Hash não pode mudar com senha incorreta');
+
+      // 3) Senha atual correta rotaciona legitimamente
+      const rotated = await rotateMyRecoveryKey({ currentPassword: 'RealPassword1' });
+      assert(rotated.ok && rotated.recoveryKey.startsWith('KOP-'), 'Rotação legítima deve gerar nova chave');
+      assert(state.recoveryByUid.get(acc.user.id).key_hash !== hashBefore, 'Hash deve ser atualizado após rotação legítima');
+    });
+
+    // #13 Resposta HTTP 503 corretamente interpretada pelo cliente (BAIXO-2)
+    await runTest(13, 'Cliente interpreta HTTP 503 como AUTH_SERVICE_UNAVAILABLE sem expor detalhes internos nem confundir com chave incorreta', async () => {
+      const { factory } = createHardenedRecoveryHarness({ failRateLimitSelect: true, failRotateService: true });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+      const ctrl = createAuthAdapterController();
+      const acc = await signUp({ nickname: 'agente_503', password: 'RealPassword1', confirmPassword: 'RealPassword1' });
+      await ctrl.applyTransition('SIGNED_IN', acc.session);
+
+      let recErr = null;
+      try {
+        await recoverPasswordWithKey({
+          nickname: 'agente_503',
+          recoveryKey: acc.recoveryKey,
+          newPassword: 'NewPassword2',
+          confirmPassword: 'NewPassword2',
+        });
+      } catch (e) { recErr = e; }
+
+      assert(recErr instanceof AuthServiceError && recErr.code === 'AUTH_SERVICE_UNAVAILABLE', `Esperado AUTH_SERVICE_UNAVAILABLE na recuperação, obtido ${recErr?.code}`);
+      assert(recErr.code !== 'AUTH_RECOVERY_INVALID', '503 nunca pode ser confundido com chave incorreta');
+      assert(!/postgres|select|rpc|table|sql/i.test(recErr.message), 'Mensagem não pode expor detalhes internos do banco');
+
+      let rotErr = null;
+      try {
+        await rotateMyRecoveryKey({ currentPassword: 'RealPassword1' });
+      } catch (e) { rotErr = e; }
+      assert(rotErr instanceof AuthServiceError && rotErr.code === 'AUTH_SERVICE_UNAVAILABLE', `Esperado AUTH_SERVICE_UNAVAILABLE na rotação, obtido ${rotErr?.code}`);
+    });
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>

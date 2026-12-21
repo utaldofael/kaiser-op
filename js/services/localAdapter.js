@@ -183,6 +183,17 @@ function writeDb(db) {
   }
 }
 
+function resolveAgenteVersion(agente) {
+  return Number.isInteger(agente?.version) && agente.version >= 1 ? agente.version : 1;
+}
+
+function remapItemRef(rawRef, itemIdMap) {
+  if (typeof rawRef !== 'string') return null;
+  const trimmed = rawRef.trim();
+  if (!trimmed) return null;
+  return itemIdMap.has(trimmed) ? itemIdMap.get(trimmed) : null;
+}
+
 export const localAdapter = {
   mode: 'local',
 
@@ -207,6 +218,7 @@ export const localAdapter = {
     const agente = {
       ...safeData,
       id: generateId(),
+      version: 1,
       created_at: now,
       updated_at: now,
     };
@@ -215,11 +227,35 @@ export const localAdapter = {
     return agente;
   },
 
-  async updateAgente(id, patch) {
+  async updateAgente(id, patch, options = {}) {
     const db = readDb();
     const idx = db.agentes.findIndex((a) => a.id === id);
     if (idx === -1) return null;
-    const safePatch = { ...patch };
+
+    const currentVersion = resolveAgenteVersion(db.agentes[idx]);
+    const expectedVersion = options?.expectedVersion;
+    if (expectedVersion !== undefined && expectedVersion !== null) {
+      if (typeof expectedVersion !== 'number' || !Number.isInteger(expectedVersion) || expectedVersion < 1) {
+        throw new StorageIntegrityError(
+          'SUPABASE_VALIDATION',
+          'Versão esperada inválida para atualização da ficha.',
+          { operation: 'updateAgente', expectedVersion }
+        );
+      }
+      if (currentVersion !== expectedVersion) {
+        throw new StorageIntegrityError(
+          'SUPABASE_CONFLICT',
+          'Esta ficha foi modificada em outra sessão ou dispositivo. Recarregue antes de salvar novamente.',
+          {
+            operation: 'updateAgente',
+            expectedVersion,
+            currentVersion,
+          }
+        );
+      }
+    }
+
+    const { version: _ignoredVersion, ...safePatch } = { ...patch };
     if (safePatch.portrait_url !== undefined) {
       safePatch.portrait_url = sanitizeImageUrl(safePatch.portrait_url);
     }
@@ -227,6 +263,7 @@ export const localAdapter = {
       ...db.agentes[idx],
       ...safePatch,
       id,
+      version: currentVersion + 1,
       updated_at: new Date().toISOString(),
     };
     writeDb(db);
@@ -255,6 +292,7 @@ export const localAdapter = {
       ...structuredClone(original),
       id: newId,
       nome: `${original.nome} (Cópia)`,
+      version: 1,
       created_at: now,
       updated_at: now,
     };
@@ -279,8 +317,11 @@ export const localAdapter = {
         id: generateId(),
         agente_id: newId,
       };
-      if (cloned.source_item_id && itemIdMap.has(cloned.source_item_id)) {
-        cloned.source_item_id = itemIdMap.get(cloned.source_item_id);
+      if (cloned.source_item_id !== undefined) {
+        cloned.source_item_id = remapItemRef(cloned.source_item_id, itemIdMap);
+      }
+      if (cloned.selected_ammo_id !== undefined) {
+        cloned.selected_ammo_id = remapItemRef(cloned.selected_ammo_id, itemIdMap);
       }
       db.agente_ataques.push(cloned);
     }
@@ -324,6 +365,7 @@ export const localAdapter = {
     const agente = {
       ...normalized.agente,
       id: newId,
+      version: 1,
       created_at: now,
       updated_at: now,
     };
@@ -350,9 +392,10 @@ export const localAdapter = {
         id: generateId(),
         agente_id: newId,
       };
-      if (inserted.source_item_id && itemIdMap.has(inserted.source_item_id)) {
-        inserted.source_item_id = itemIdMap.get(inserted.source_item_id);
+      if (inserted.source_item_id !== undefined) {
+        inserted.source_item_id = remapItemRef(inserted.source_item_id, itemIdMap);
       }
+      inserted.selected_ammo_id = remapItemRef(inserted.selected_ammo_id, itemIdMap);
       db.agente_ataques.push(inserted);
     }
 
