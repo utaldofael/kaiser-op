@@ -8,7 +8,7 @@
  *   - agente_itens
  */
 
-import { isPlainObject, sanitizeImageUrl, validateAndNormalizeBundle } from '../utils/sanitize.js';
+import { isPlainObject, sanitizeAgenteForExport, sanitizeImageUrl, validateAndNormalizeBundle } from '../utils/sanitize.js';
 
 export const STORAGE_KEY = 'kaiser_op_db_v1';
 export const CORRUPTED_BACKUP_KEY = 'kaiser_op_db_v1_corrupted_backup';
@@ -348,7 +348,7 @@ export const localAdapter = {
     return {
       version: 'kaiser-op-v1',
       exported_at: new Date().toISOString(),
-      agente: structuredClone(agente),
+      agente: sanitizeAgenteForExport(agente),
       ataques: db.agente_ataques.filter((r) => r.agente_id === id),
       habilidades: db.agente_habilidades.filter((r) => r.agente_id === id),
       rituais: db.agente_rituais.filter((r) => r.agente_id === id),

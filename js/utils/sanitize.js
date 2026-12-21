@@ -262,15 +262,11 @@ export function normalizeAtaque(raw) {
     melhorias: Array.isArray(raw.melhorias)
       ? raw.melhorias.filter((m) => typeof m === 'string' && m.trim()).slice(0, 20)
       : [],
+    source_item_id: toSafeString(raw.source_item_id, '', 100).trim(),
     selected_ammo_id: toSafeString(raw.selected_ammo_id, '', 100).trim(),
     descricao: toSafeString(raw.descricao, '', 5000).trim(),
     imagem_url: sanitizeImageUrl(raw.imagem_url),
   };
-
-  const sourceItemId = toSafeString(raw.source_item_id, '', 100).trim();
-  if (sourceItemId) {
-    normalized.source_item_id = sourceItemId;
-  }
 
   return normalized;
 }
@@ -281,25 +277,16 @@ export function normalizeHabilidade(raw) {
   }
 
   const rawFonte = toSafeString(raw.fonte, 'custom', 20).trim();
-  const normalized = {
+  return {
     nome: toSafeString(raw.nome, '', 200).trim() || 'Habilidade',
     fonte: VALID_HABILIDADE_FONTES.has(rawFonte) ? rawFonte : 'custom',
     categoria: toSafeString(raw.categoria, 'Geral', 80).trim() || 'Geral',
+    elemento: toSafeString(raw.elemento, '', 60).trim(),
+    trilha: toSafeString(raw.trilha, '', 120).trim(),
     afinidade: toSafeBoolean(raw.afinidade, false),
     descricao: toSafeString(raw.descricao, '', 10000).trim(),
     imagem_url: sanitizeImageUrl(raw.imagem_url),
   };
-
-  const elemento = toSafeString(raw.elemento, '', 60).trim();
-  if (elemento) {
-    normalized.elemento = elemento;
-  }
-  const trilha = toSafeString(raw.trilha, '', 120).trim();
-  if (trilha) {
-    normalized.trilha = trilha;
-  }
-
-  return normalized;
 }
 
 export function normalizeRitual(raw) {
@@ -356,6 +343,9 @@ export function normalizeItem(raw) {
   if (rawDetalhes.defesa !== undefined) {
     detalhes.defesa = toSafeNumber(rawDetalhes.defesa, 0, { min: -99, max: 99, integer: true });
   }
+  if (rawDetalhes.carga_bonus !== undefined) {
+    detalhes.carga_bonus = toSafeNumber(rawDetalhes.carga_bonus, 0, { min: 0, max: 99, integer: true });
+  }
   if (rawDetalhes.alcance !== undefined) {
     detalhes.alcance = toSafeString(rawDetalhes.alcance, '-', 100).trim();
   }
@@ -405,6 +395,21 @@ function normalizeSubTableArray(rawList, fieldName, normalizer) {
     throw new Error(`Campo "${fieldName}" deve ser uma lista no arquivo JSON.`);
   }
   return rawList.map((entry) => normalizer(entry));
+}
+
+const EXPORT_STRIP_AGENTE_FIELDS = ['user_id', 'share_token', 'version', 'source_local_id'];
+
+/**
+ * Remove metadados internos de conta/banco de um agente ao exportar JSON,
+ * garantindo que o arquivo seja 100% portável entre contas e ambientes.
+ */
+export function sanitizeAgenteForExport(agente) {
+  if (!isPlainObject(agente)) return agente;
+  const clone = structuredClone(agente);
+  for (const key of EXPORT_STRIP_AGENTE_FIELDS) {
+    delete clone[key];
+  }
+  return clone;
 }
 
 /**
