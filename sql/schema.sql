@@ -663,6 +663,9 @@ create table if not exists public.recovery_rate_limits (
 
 alter table public.recovery_rate_limits enable row level security;
 
+create index if not exists idx_recovery_rate_limits_last_attempt_at
+  on public.recovery_rate_limits (last_attempt_at);
+
 revoke all on table
   public.usuario_perfis,
   public.usuario_recovery_keys,
@@ -833,10 +836,7 @@ begin
   where user_id = p_user_id
     and key_hash = p_expected_hash
     and used_at is null
-    and (
-      recovery_status = 'active'
-      or (recovery_status = 'reserved' and reserved_at < now() - interval '2 minutes')
-    )
+    and recovery_status = 'active'
   returning reserved_token into v_token;
   return v_token;
 end;
@@ -983,6 +983,55 @@ begin
 end;
 $$;
 
+create or replace function public.rotate_recovery_key_admin(
+  p_user_id uuid,
+  p_new_key_hash text,
+  p_email text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_hash text := trim(coalesce(p_new_key_hash, ''));
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_norm text;
+begin
+  if p_user_id is null then
+    raise exception 'Usuário inválido.' using errcode = '22023';
+  end if;
+  if v_hash not like 'pbkdf2_sha256$%' or char_length(v_hash) < 40 then
+    raise exception 'Hash da chave de recuperação inválido.' using errcode = '22023';
+  end if;
+
+  if v_email like 'u.%@auth.kaiser-op.invalid' then
+    v_norm := substring(v_email from '^u\.(.+)@auth\.kaiser-op\.invalid$');
+    if v_norm ~ '^[a-z0-9][a-z0-9._-]{2,23}$' then
+      insert into public.usuario_perfis (user_id, nickname, nickname_normalized)
+      values (p_user_id, v_norm, v_norm)
+      on conflict (user_id) do nothing;
+    end if;
+  end if;
+
+  insert into public.usuario_recovery_keys (
+    user_id, key_hash, recovery_status, reserved_at, reserved_token, used_at, failed_attempts, locked_until, version
+  )
+  values (p_user_id, v_hash, 'active', null, null, null, 0, null, 1)
+  on conflict (user_id) do update set
+    key_hash = excluded.key_hash,
+    recovery_status = 'active',
+    reserved_at = null,
+    reserved_token = null,
+    used_at = null,
+    failed_attempts = 0,
+    locked_until = null,
+    version = public.usuario_recovery_keys.version + 1;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
 revoke all on function
   public.register_my_recovery_key(text, text),
   public.rotate_my_recovery_key(text),
@@ -991,12 +1040,12 @@ revoke all on function
   public.release_recovery_reservation(uuid, uuid),
   public.finalize_recovery_rotation(uuid, uuid, text),
   public.mark_recovery_consumed(uuid, uuid),
-  public.bump_recovery_rate_limit(text, integer, integer)
+  public.bump_recovery_rate_limit(text, integer, integer),
+  public.rotate_recovery_key_admin(uuid, text, text)
   from public, anon, authenticated;
 
 grant execute on function
   public.register_my_recovery_key(text, text),
-  public.rotate_my_recovery_key(text),
   public.get_my_recovery_status()
   to authenticated;
 
@@ -1005,5 +1054,6 @@ grant execute on function
   public.release_recovery_reservation(uuid, uuid),
   public.finalize_recovery_rotation(uuid, uuid, text),
   public.mark_recovery_consumed(uuid, uuid),
-  public.bump_recovery_rate_limit(text, integer, integer)
+  public.bump_recovery_rate_limit(text, integer, integer),
+  public.rotate_recovery_key_admin(uuid, text, text)
   to service_role;

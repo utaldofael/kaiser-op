@@ -155,22 +155,8 @@
             };
           }
           if (fnName === 'rotate_my_recovery_key') {
-            if (!currentSession?.user?.id) return { data: null, error: { code: '42501', message: 'Not authenticated' } };
-            const uid = currentSession.user.id;
-            const jwtEmail = String(currentSession.user.email || '').toLowerCase();
-            const m = jwtEmail.match(/^u\.(.+)@auth\.kaiser-op\.invalid$/);
-            if (m && !profilesByUid.has(uid)) {
-              profilesByNorm.set(m[1], { user_id: uid, nickname: m[1] });
-              profilesByUid.set(uid, { nickname: m[1], nickname_normalized: m[1] });
-            }
-            recoveryByUid.set(uid, {
-              key_hash: params.p_new_key_hash,
-              recovery_status: 'active',
-              reserved_token: null,
-              used_at: null,
-              version: (recoveryByUid.get(uid)?.version || 0) + 1,
-            });
-            return { data: { ok: true }, error: null };
+            // MÉDIO-2 (B4.5.3): revogado de authenticated; rotação ocorre via Edge Function rotate-recovery-key
+            return { data: null, error: { code: '42501', message: 'permission denied for function rotate_my_recovery_key' } };
           }
           if (fnName !== 'register_my_recovery_key') {
             return { data: null, error: { message: 'Unknown RPC' } };
@@ -202,6 +188,32 @@
         },
         functions: {
           async invoke(fnName, { body }) {
+            if (fnName === 'rotate-recovery-key') {
+              if (!currentSession?.user?.id) {
+                return { data: null, error: { message: 'Unauthorized', status: 401, context: { status: 401, clone: () => ({ json: async () => ({ code: 'UNAUTHORIZED' }) }) } } };
+              }
+              const uid = currentSession.user.id;
+              const jwtEmail = String(currentSession.user.email || '').toLowerCase();
+              const u = usersByEmail.get(jwtEmail);
+              if (!u || u.password !== String(body?.currentPassword || '')) {
+                return { data: null, error: { message: 'Invalid credentials', status: 401, context: { status: 401, clone: () => ({ json: async () => ({ code: 'INVALID_CREDENTIALS' }) }) } } };
+              }
+              const m = jwtEmail.match(/^u\.(.+)@auth\.kaiser-op\.invalid$/);
+              if (m && !profilesByUid.has(uid)) {
+                profilesByNorm.set(m[1], { user_id: uid, nickname: m[1] });
+                profilesByUid.set(uid, { nickname: m[1], nickname_normalized: m[1] });
+              }
+              const newRecoveryKey = generateRecoveryKey();
+              const newKeyHash = await hashRecoveryKey(newRecoveryKey);
+              recoveryByUid.set(uid, {
+                key_hash: newKeyHash,
+                recovery_status: 'active',
+                reserved_token: null,
+                used_at: null,
+                version: (recoveryByUid.get(uid)?.version || 0) + 1,
+              });
+              return { data: { ok: true, recoveryKey: newRecoveryKey }, error: null };
+            }
             if (fnName !== 'recover-password') {
               return { data: null, error: { message: 'Not found', status: 404 } };
             }

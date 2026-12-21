@@ -92,6 +92,14 @@ export function normalizeAuthError(err) {
     );
   }
 
+  if (status === 503) {
+    return new AuthServiceError(
+      'AUTH_SERVICE_UNAVAILABLE',
+      'Serviço de recuperação temporariamente indisponível. Tente novamente em instantes.',
+      { status }
+    );
+  }
+
   if (
     status === 401 ||
     lower.includes('jwt') ||
@@ -383,6 +391,13 @@ export async function recoverPasswordWithKey({ nickname, recoveryKey, newPasswor
           { status }
         );
       }
+      if (status === 503) {
+        throw new AuthServiceError(
+          'AUTH_SERVICE_UNAVAILABLE',
+          'Serviço de recuperação temporariamente indisponível. Tente novamente em instantes.',
+          { status }
+        );
+      }
       if (status === 400 || status === 401 || status === 403) {
         throw new AuthServiceError(
           'AUTH_RECOVERY_INVALID',
@@ -398,6 +413,17 @@ export async function recoverPasswordWithKey({ nickname, recoveryKey, newPasswor
         throw new AuthServiceError(
           'AUTH_RATE_LIMITED',
           data?.message || 'Muitas tentativas de recuperação. Aguarde alguns minutos antes de tentar novamente.'
+        );
+      }
+      if (data?.code === 'SERVICE_UNAVAILABLE' || data?.code === 'ROTATION_PERSISTENCE_FAILED') {
+        throw new AuthServiceError(
+          'AUTH_SERVICE_UNAVAILABLE',
+          data?.message || 'Serviço de recuperação temporariamente indisponível. Tente novamente em instantes.',
+          {
+            serverCode: data.code,
+            passwordUpdated: Boolean(data.passwordUpdated),
+            requiresKeyRegeneration: Boolean(data.requiresKeyRegeneration),
+          }
         );
       }
       throw new AuthServiceError(
@@ -446,7 +472,8 @@ export async function getMyRecoveryStatus() {
 /**
  * Gera e persiste uma nova chave de recuperação para o usuário autenticado
  * (cobre reparo de cadastro parcial, resposta perdida ou substituição voluntária).
- * Exige reconfirmação da senha atual antes de rotacionar o hash no servidor.
+ * A validação da senha atual ocorre NO SERVIDOR via Edge Function `rotate-recovery-key`
+ * (MÉDIO-2: um JWT válido sem a senha atual é rejeitado server-side).
  */
 export async function rotateMyRecoveryKey({ currentPassword } = {}) {
   const user = getCurrentUser();
@@ -459,39 +486,72 @@ export async function rotateMyRecoveryKey({ currentPassword } = {}) {
   }
 
   const client = await getSupabaseClient();
-  if (!client || typeof client.rpc !== 'function') {
+  if (!client || !client.functions || typeof client.functions.invoke !== 'function') {
     throw new AuthServiceError('AUTH_NOT_CONFIGURED', 'Serviço de nuvem indisponível no momento.');
   }
 
-  const internalEmail =
-    user.email && user.email.includes('@')
-      ? user.email
-      : nicknameToInternalEmail(user.nickname);
-
   try {
-    // Revalida identidade exigindo a senha atual (nunca apenas nickname)
-    const { error: verifyErr } = await client.auth.signInWithPassword({
-      email: internalEmail,
-      password: safePassword,
+    const { data, error } = await client.functions.invoke('rotate-recovery-key', {
+      body: { currentPassword: safePassword },
     });
-    if (verifyErr) {
-      throw normalizeAuthError(verifyErr);
+
+    if (error) {
+      const status = Number(error?.context?.status ?? error?.status ?? 0) || 0;
+      if (status === 503) {
+        throw new AuthServiceError(
+          'AUTH_SERVICE_UNAVAILABLE',
+          'Serviço temporariamente indisponível. Tente novamente em instantes.',
+          { status }
+        );
+      }
+      if (status === 401) {
+        let serverCode = '';
+        try {
+          const parsed = error?.context && typeof error.context.json === 'function'
+            ? await error.context.clone().json()
+            : null;
+          serverCode = String(parsed?.code || '');
+        } catch {
+          serverCode = '';
+        }
+        if (serverCode === 'UNAUTHORIZED') {
+          throw new AuthServiceError(
+            'AUTH_SESSION_EXPIRED',
+            'Sua sessão expirou. Faça login novamente para continuar.',
+            { status }
+          );
+        }
+        throw new AuthServiceError('AUTH_INVALID_CREDENTIALS', 'Senha atual incorreta.', { status });
+      }
+      throw normalizeAuthError(error);
     }
 
-    const newRecoveryKey = generateRecoveryKey();
-    const newKeyHash = await hashRecoveryKey(newRecoveryKey);
-
-    const { error: rpcErr } = await client.rpc('rotate_my_recovery_key', {
-      p_new_key_hash: newKeyHash,
-    });
-    if (rpcErr) {
-      throw normalizeAuthError(rpcErr);
+    if (!data?.ok || typeof data.recoveryKey !== 'string' || !data.recoveryKey.trim()) {
+      if (data?.code === 'INVALID_CREDENTIALS') {
+        throw new AuthServiceError('AUTH_INVALID_CREDENTIALS', data?.message || 'Senha atual incorreta.');
+      }
+      if (data?.code === 'UNAUTHORIZED') {
+        throw new AuthServiceError(
+          'AUTH_SESSION_EXPIRED',
+          data?.message || 'Sua sessão expirou. Faça login novamente para continuar.'
+        );
+      }
+      if (data?.code === 'SERVICE_UNAVAILABLE') {
+        throw new AuthServiceError(
+          'AUTH_SERVICE_UNAVAILABLE',
+          data?.message || 'Serviço temporariamente indisponível. Tente novamente em instantes.'
+        );
+      }
+      throw new AuthServiceError(
+        'AUTH_UNKNOWN',
+        data?.message || 'Não foi possível atualizar a chave de recuperação agora.'
+      );
     }
 
-    // Só devolve a chave APÓS confirmação efetiva de persistência no banco
+    // Só devolve a chave APÓS confirmação efetiva de persistência no banco pelo servidor
     return {
       ok: true,
-      recoveryKey: newRecoveryKey,
+      recoveryKey: data.recoveryKey,
     };
   } catch (err) {
     throw normalizeAuthError(err);
