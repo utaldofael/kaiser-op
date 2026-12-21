@@ -58,10 +58,10 @@ $$;
 create table if not exists public.agentes (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade default auth.uid(),
-  nome text not null check (char_length(trim(nome)) > 0),
+  nome text not null default 'Novo Agente' check (char_length(trim(nome)) > 0),
   jogador text not null default '',
   origem text not null default '',
-  classe text not null check (classe in ('Combatente', 'Especialista', 'Ocultista', 'Mundano')),
+  classe text not null default 'Combatente' check (classe in ('Combatente', 'Especialista', 'Ocultista', 'Mundano')),
   trilha text not null default '',
   nex int not null default 5 check (nex between 0 and 99),
   atributos jsonb not null default '{"agi":1,"for":1,"int":1,"pre":1,"vig":1}'::jsonb
@@ -114,7 +114,7 @@ create trigger trg_agentes_updated_at
 create table if not exists public.agente_itens (
   id uuid primary key default gen_random_uuid(),
   agente_id uuid not null references public.agentes(id) on delete cascade,
-  nome text not null check (char_length(trim(nome)) > 0),
+  nome text not null default 'Item' check (char_length(trim(nome)) > 0),
   tipo text not null default 'geral'
     check (tipo in ('arma', 'municao', 'protecao', 'geral', 'amaldicoado')),
   subtipo text not null default '',
@@ -142,7 +142,7 @@ create table if not exists public.agente_itens (
 create table if not exists public.agente_ataques (
   id uuid primary key default gen_random_uuid(),
   agente_id uuid not null references public.agentes(id) on delete cascade,
-  nome text not null check (char_length(trim(nome)) > 0),
+  nome text not null default 'Ataque' check (char_length(trim(nome)) > 0),
   dano text not null default '1d4',
   critico_margem int not null default 20 check (critico_margem between 1 and 20),
   critico_multiplicador int not null default 2 check (critico_multiplicador between 2 and 10),
@@ -178,7 +178,7 @@ create table if not exists public.agente_ataques (
 create table if not exists public.agente_habilidades (
   id uuid primary key default gen_random_uuid(),
   agente_id uuid not null references public.agentes(id) on delete cascade,
-  nome text not null check (char_length(trim(nome)) > 0),
+  nome text not null default 'Habilidade' check (char_length(trim(nome)) > 0),
   fonte text not null default 'custom' check (fonte in ('oficial', 'custom')),
   categoria text not null default 'Geral',
   elemento text not null default '',
@@ -196,7 +196,7 @@ create table if not exists public.agente_habilidades (
 create table if not exists public.agente_rituais (
   id uuid primary key default gen_random_uuid(),
   agente_id uuid not null references public.agentes(id) on delete cascade,
-  nome text not null check (char_length(trim(nome)) > 0),
+  nome text not null default 'Ritual' check (char_length(trim(nome)) > 0),
   elemento text not null default 'Conhecimento',
   circulo int not null default 1 check (circulo between 1 and 4),
   execucao text not null default 'Padrão',
@@ -221,7 +221,7 @@ create table if not exists public.agente_rituais (
 create table if not exists public.usuario_itens_custom (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade default auth.uid(),
-  nome text not null check (char_length(trim(nome)) > 0),
+  nome text not null default 'Item Customizado' check (char_length(trim(nome)) > 0),
   tipo text not null default 'geral'
     check (tipo in ('arma', 'municao', 'protecao', 'geral', 'amaldicoado')),
   subtipo text not null default '',
