@@ -177,6 +177,7 @@ function initAccountButtons() {
 
 /* ---------------- ROTEADOR ---------------- */
 let currentHash = '';
+let pendingNavHash = '';
 let isRevertingHash = false;
 let navSeq = 0;
 
@@ -186,16 +187,25 @@ async function router() {
     return;
   }
 
-  const mySeq = ++navSeq;
-  const isStale = () => mySeq !== navSeq;
   const nextHash = window.location.hash || '#/agentes';
 
   if (currentHash && nextHash === currentHash) {
+    if (pendingNavHash && pendingNavHash !== nextHash) {
+      ++navSeq;
+      pendingNavHash = '';
+    }
     return;
   }
 
+  const mySeq = ++navSeq;
+  const isStale = () => mySeq !== navSeq;
+
   if (currentHash && nextHash !== currentHash) {
+    pendingNavHash = nextHash;
     const ok = await flushActiveTab();
+    if (pendingNavHash === nextHash && !isStale()) {
+      pendingNavHash = '';
+    }
     if (isStale()) return;
     if (!ok) {
       if (window.history && typeof window.history.replaceState === 'function') {
