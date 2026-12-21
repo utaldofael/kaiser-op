@@ -609,9 +609,33 @@
 }
 
 .skill-row.is-trained .skill-name,
-.skill-row.is-trained .skill-bonus {
+.skill-row.is-trained .skill-bonus,
+.skill-row[data-train-tier="trained"] .skill-name,
+.skill-row[data-train-tier="trained"] .skill-bonus {
   color: var(--color-accent-text);
   font-weight: 700;
+}
+
+.skill-row[data-train-tier="veteran"] .skill-name,
+.skill-row[data-train-tier="veteran"] .skill-bonus {
+  color: #FF781F;
+  font-weight: 700;
+}
+
+.skill-row[data-train-tier="expert"] .skill-name,
+.skill-row[data-train-tier="expert"] .skill-bonus {
+  color: #C084FC;
+  font-weight: 700;
+}
+
+:root[data-theme="light"] .skill-row[data-train-tier="veteran"] .skill-name,
+:root[data-theme="light"] .skill-row[data-train-tier="veteran"] .skill-bonus {
+  color: #C85000;
+}
+
+:root[data-theme="light"] .skill-row[data-train-tier="expert"] .skill-name,
+:root[data-theme="light"] .skill-row[data-train-tier="expert"] .skill-bonus {
+  color: #7E22CE;
 }
 
 .skill-roll-btn {
@@ -1808,15 +1832,60 @@
   opacity: 0.72;
 }
 
-.skill-row.is-trained .skill-name-btn {
+.skill-row.is-trained .skill-name-btn,
+.skill-row[data-train-tier="trained"] .skill-name-btn {
   color: var(--color-accent-text);
   font-weight: 700;
 }
 
-.skill-row.is-trained .skill-name-btn:hover {
+.skill-row[data-train-tier="veteran"] .skill-name-btn {
+  color: #FF781F;
+  font-weight: 700;
+}
+
+.skill-row[data-train-tier="expert"] .skill-name-btn {
+  color: #C084FC;
+  font-weight: 700;
+}
+
+:root[data-theme="light"] .skill-row[data-train-tier="veteran"] .skill-name-btn {
+  color: #C85000;
+}
+
+:root[data-theme="light"] .skill-row[data-train-tier="expert"] .skill-name-btn {
+  color: #7E22CE;
+}
+
+.skill-row.is-trained .skill-name-btn:hover,
+.skill-row[data-train-tier="trained"] .skill-name-btn:hover {
+  color: var(--color-accent-text);
   filter: brightness(1.12);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.skill-row[data-train-tier="veteran"] .skill-name-btn:hover {
+  color: #FF781F;
+  filter: brightness(1.12);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.skill-row[data-train-tier="expert"] .skill-name-btn:hover {
+  color: #C084FC;
+  filter: brightness(1.12);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+:root[data-theme="light"] .skill-row[data-train-tier="veteran"] .skill-name-btn:hover {
+  color: #C85000;
+  filter: brightness(0.92);
+}
+
+:root[data-theme="light"] .skill-row[data-train-tier="expert"] .skill-name-btn:hover {
+  color: #7E22CE;
+  filter: brightness(0.92);
 }
 
 /* ==========================================================================
