@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>B4.5.12 — Regressão: Condição de Corrida no Router Após F5</title>
+  <style>
+    body { font-family: monospace; background: #0a0a0a; color: #f4f4f4; padding: 20px; }
+    .pass { color: #c6f432; }
+    .fail { color: #ff5a5f; }
+    .log { margin: 6px 0; padding: 6px 10px; background: #141414; border-left: 3px solid #333; }
+    .log.pass { border-color: #c6f432; }
+    .log.fail { border-color: #ff5a5f; }
+    #summary { font-size: 16px; margin-bottom: 16px; padding: 10px; background: #1a1a1a; }
+    #fixture-stage { display: none; }
+  </style>
+</head>
+<body>
+  <h1>B4.5.12 — Regressão: Condição de Corrida no Router Após F5</h1>
+  <div id="summary">Executando...</div>
+  <div id="results"></div>
+
+  <div id="fixture-stage">
+    <main id="app"></main>
+    <div id="toast-stack" class="toast-stack"></div>
+  </div>
+
+  <script type="module">
+    import {
+      createAuthAdapterController,
+      resetAuthServiceState,
+    } from '../js/services/authService.js';
+    import { localAdapter, STORAGE_KEY } from '../js/services/localAdapter.js';
+    import { getStorageMode, setRepositoryAdapter } from '../js/services/repository.js';
+    import { configureSupabase, resetSupabaseClient } from '../js/services/supabaseClient.js';
+    import { renderDashboard } from '../js/views/dashboard.js';
+
+    const FUTURE_EXP = Math.floor(Date.now() / 1000) + 3600;
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const appRoot = document.getElementById('app');
+    const backupDb = localStorage.getItem(STORAGE_KEY);
+    const results = [];
+    const wait = (ms = 35) => new Promise((r) => setTimeout(r, ms));
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg);
+    }
+
+    function logResult(num, name, pass, error = '') {
+      results.push({ num, name, pass, error });
+      const el = document.createElement('div');
+      el.className = `log ${pass ? 'pass' : 'fail'}`;
+      el.textContent = `${pass ? 'PASS' : 'FAIL'} #${num} — ${name}${error ? ` (${error})` : ''}`;
+      resultsEl.appendChild(el);
+    }
+
+    async function runTest(num, name, fn) {
+      resetAuthServiceState();
+      resetSupabaseClient();
+      setRepositoryAdapter(localAdapter);
+      localStorage.removeItem(STORAGE_KEY);
+      appRoot.innerHTML = '';
+      try {
+        await fn();
+        logResult(num, name, true);
+      } catch (err) {
+        logResult(num, name, false, err?.message || String(err));
+      } finally {
+        resetAuthServiceState();
+        resetSupabaseClient();
+        setRepositoryAdapter(localAdapter);
+        appRoot.innerHTML = '';
+      }
+    }
+
+    /**
+     * Mock realista do Supabase Client com latência configurável em `agentes`
+     * para reproduzir fielmente o F5 com sessão autenticada.
+     */
+    function createCloudMock({ initialSession = null, agentsByUser = {}, listDelayMs = 45 } = {}) {
+      let currentSession = initialSession;
+      let authCb = null;
+
+      const client = {
+        setSession(s) { currentSession = s; },
+        triggerAuthEvent(ev, s) {
+          currentSession = s;
+          if (authCb) authCb(ev, s);
+        },
+        auth: {
+          async getSession() {
+            return { data: { session: currentSession }, error: null };
+          },
+          onAuthStateChange(cb) {
+            authCb = cb;
+            return { data: { subscription: { unsubscribe: () => { authCb = null; } } } };
+          },
+          async signOut() {
+            currentSession = null;
+            return { error: null };
+          },
+        },
+        from(table) {
+          const exec = async () => {
+            if (listDelayMs > 0) await wait(listDelayMs);
+            if (table !== 'agentes') return { data: [], error: null };
+            const uid = currentSession?.user?.id || null;
+            const list = uid ? (agentsByUser[uid] || []) : [];
+            return { data: structuredClone(list), error: null };
+          };
+          const b = {
+            select() { return b; },
+            eq() { return b; },
+            order() { return b; },
+            maybeSingle: async () => ({ data: (await exec()).data[0] || null, error: null }),
+            then: (res, rej) => exec().then(res, rej),
+          };
+          return b;
+        },
+      };
+
+      return { client, factory: () => client };
+    }
+
+    /**
+     * Simulador fiel do roteador de `js/app.js` (com a correção B4.5.12 verificada
+     * também estaticamente contra o arquivo real `../js/app.js`).
+     */
+    function createAppRouterHarness({ initialHash = '', onHashChangeAsync = true } = {}) {
+      let currentHash = '';
+      let navSeq = 0;
+      let fakeHash = initialHash;
+      let routerCalls = 0;
+      let wizardRenders = 0;
+      const pendingPromises = [];
+
+      const setFakeHash = (h) => {
+        if (fakeHash === h) return;
+        fakeHash = h;
+        if (onHashChangeAsync) {
+          const p = Promise.resolve().then(() => router());
+          pendingPromises.push(p);
+        } else {
+          pendingPromises.push(router());
+        }
+      };
+
+      const router = async () => {
+        routerCalls += 1;
+        const nextHash = fakeHash || '#/agentes';
+
+        // Correção B4.5.12: guard de mesma rota ANTES do incremento de navSeq
+        if (currentHash && nextHash === currentHash) {
+          return;
+        }
+
+        const mySeq = ++navSeq;
+        const isStale = () => mySeq !== navSeq;
+
+        currentHash = nextHash;
+        const [, route] = nextHash.split('/');
+
+        if (route === 'novo-agente') {
+          wizardRenders += 1;
+          appRoot.innerHTML = `<section class="wizard-view"><h1>Novo Agente</h1></section>`;
+        } else {
+          await renderDashboard(appRoot, { isStale });
+        }
+      };
+
+      const authController = createAuthAdapterController({
+        getCurrentHash: () => fakeHash || '#/agentes',
+        navigateToAgents: () => {
+          if (fakeHash !== '#/agentes') {
+            setFakeHash('#/agentes');
+          }
+        },
+        onModeChanged: (detail) => {
+          if (!detail.redirected) {
+            currentHash = '';
+            pendingPromises.push(router());
+          }
+        },
+      });
+
+      const runBootstrap = async () => {
+        await authController.restoreSession();
+        await authController.subscribe();
+        if (!fakeHash) {
+          setFakeHash('#/agentes');
+        } else {
+          pendingPromises.push(router());
+        }
+        await Promise.allSettled(pendingPromises);
+        await wait(60);
+      };
+
+      return {
+        authController,
+        router,
+        runBootstrap,
+        setFakeHash,
+        getNavSeq: () => navSeq,
+        getRouterCalls: () => routerCalls,
+        getCurrentHash: () => currentHash,
+        getWizardRenders: () => wizardRenders,
+        flushPending: async () => {
+          await Promise.allSettled(pendingPromises);
+          await wait(60);
+        },
+      };
+    }
+
+    const appSrc = await fetch('../js/app.js').then((r) => r.text());
+
+    const SESSION_A = {
+      user: { id: 'aaaa0000-0000-4000-8000-000000000001', email: 'u.agente_a@auth.kaiser-op.invalid' },
+      expires_at: FUTURE_EXP,
+    };
+    const SESSION_B = {
+      user: { id: 'bbbb0000-0000-4000-8000-000000000002', email: 'u.agente_b@auth.kaiser-op.invalid' },
+      expires_at: FUTURE_EXP,
+    };
+
+    const AGENTS_DB = {
+      [SESSION_A.user.id]: [
+        { id: '11110000-0000-4000-8000-000000000001', user_id: SESSION_A.user.id, nome: 'Arthur Cervero', classe: 'Combatente', origem: 'Policial', nex: 25, atributos: { agi: 2, for: 2, int: 1, pre: 2, vig: 2 } },
+      ],
+      [SESSION_B.user.id]: [
+        { id: '22220000-0000-4000-8000-000000000002', user_id: SESSION_B.user.id, nome: 'Dante Ocultista', classe: 'Ocultista', origem: 'Cultista Arrependido', nex: 40, atributos: { agi: 1, for: 1, int: 3, pre: 3, vig: 1 } },
+      ],
+    };
+
+    // #1 Sessão autenticada + F5 em #/agentes
+    await runTest(1, 'Sessão autenticada + F5 em #/agentes renderiza dashboard sem tela preta', async () => {
+      // Verifica estaticamente no arquivo real js/app.js que o guard ocorre ANTES de ++navSeq
+      const idxGuard = appSrc.indexOf('if (currentHash && nextHash === currentHash)');
+      const idxSeq = appSrc.indexOf('const mySeq = ++navSeq;');
+      assert(idxGuard > 0 && idxSeq > 0 && idxGuard < idxSeq, 'js/app.js deve verificar currentHash === nextHash ANTES de ++navSeq');
+
+      const { factory } = createCloudMock({ initialSession: SESSION_A, agentsByUser: AGENTS_DB, listDelayMs: 45 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const harness = createAppRouterHarness({ initialHash: '#/agentes' });
+      await harness.runBootstrap();
+
+      assert(getStorageMode() === 'supabase', 'Deveria restaurar modo supabase');
+      assert(harness.getRouterCalls() >= 2, 'Cenário deveria exercitar chamada duplicada de router()');
+      assert(harness.getNavSeq() === 1, `Chamada duplicada não pode incrementar navSeq (obtido ${harness.getNavSeq()})`);
+      assert(appRoot.textContent.includes('Arthur Cervero'), 'Dashboard deveria exibir o agente Arthur Cervero (não tela preta)');
+    });
+
+    // #2 Sessão autenticada + F5 com hash vazio
+    await runTest(2, 'Sessão autenticada + F5 com hash vazio redireciona para #/agentes e renderiza normalmente', async () => {
+      const { factory } = createCloudMock({ initialSession: SESSION_A, agentsByUser: AGENTS_DB, listDelayMs: 45 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const harness = createAppRouterHarness({ initialHash: '' });
+      await harness.runBootstrap();
+
+      assert(harness.getCurrentHash() === '#/agentes', 'Hash deveria ser normalizado para #/agentes');
+      assert(harness.getNavSeq() === 1, `hashchange redundante não pode incrementar navSeq (obtido ${harness.getNavSeq()})`);
+      assert(appRoot.textContent.includes('Arthur Cervero'), 'Dashboard deveria renderizar Arthur Cervero após F5 em hash vazio');
+    });
+
+    // #3 Sessão autenticada + F5 em #/agente/:id
+    await runTest(3, 'Sessão autenticada + F5 em #/agente/:id redireciona para #/agentes sem invalidar render', async () => {
+      const { factory } = createCloudMock({ initialSession: SESSION_A, agentsByUser: AGENTS_DB, listDelayMs: 45 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const harness = createAppRouterHarness({ initialHash: '#/agente/11110000-0000-4000-8000-000000000001' });
+      await harness.runBootstrap();
+
+      assert(harness.getCurrentHash() === '#/agentes', 'Deveria redirecionar para #/agentes');
+      assert(harness.getNavSeq() === 1, `hashchange enfileirado não pode incrementar navSeq (obtido ${harness.getNavSeq()})`);
+      assert(appRoot.textContent.includes('Arthur Cervero'), 'Dashboard deveria renderizar Arthur Cervero sem tela preta');
+    });
+
+    // #4 Duas chamadas de router() para a mesma rota enquanto listAgentes() está pendente
+    await runTest(4, 'Duas chamadas de router() para a mesma rota durante listAgentes() pendente preservam a 1ª renderização', async () => {
+      const { factory } = createCloudMock({ initialSession: SESSION_A, agentsByUser: AGENTS_DB, listDelayMs: 60 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const harness = createAppRouterHarness({ initialHash: '#/agentes' });
+      await harness.authController.restoreSession();
+      // Dispara segunda chamada enquanto listAgentes() da primeira ainda está em voo
+      await harness.router();
+      await harness.flushPending();
+
+      assert(harness.getNavSeq() === 1, `navSeq deveria permanecer 1, obtido ${harness.getNavSeq()}`);
+      assert(appRoot.textContent.includes('Arthur Cervero'), 'Primeira renderização deve completar normalmente');
+    });
+
+    // #5 Navegação real entre rotas diferentes enquanto renderização anterior está pendente
+    await runTest(5, 'Navegação real entre rotas diferentes (#/agentes -> #/novo-agente) invalida renderização anterior', async () => {
+      const { factory } = createCloudMock({ initialSession: SESSION_A, agentsByUser: AGENTS_DB, listDelayMs: 70 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const harness = createAppRouterHarness({ initialHash: '#/agentes', onHashChangeAsync: false });
+      await harness.authController.restoreSession(); // inicia renderDashboard (70ms)
+      // Navega imediatamente para rota diferente antes de listAgentes() terminar
+      harness.setFakeHash('#/novo-agente');
+      await harness.flushPending();
+      await wait(90); // espera listAgentes() antigo terminar
+
+      assert(harness.getNavSeq() === 2, `Navegação real deveria incrementar navSeq para 2, obtido ${harness.getNavSeq()}`);
+      assert(harness.getWizardRenders() === 1, 'Nova rota (#/novo-agente) deveria ter sido renderizada');
+      assert(appRoot.textContent.includes('Novo Agente') && !appRoot.textContent.includes('Arthur Cervero'), 'Renderização obsoleta de #/agentes não pode sobrescrever #/novo-agente');
+    });
+
+    // #6 Logout após restauração da sessão
+    await runTest(6, 'Logout após restauração da sessão volta para modo Local e renderiza agentes locais', async () => {
+      await localAdapter.createAgente({ nome: 'Agente Offline Local', classe: 'Especialista', nex: 5 });
+      const { factory } = createCloudMock({ initialSession: SESSION_A, agentsByUser: AGENTS_DB, listDelayMs: 25 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const harness = createAppRouterHarness({ initialHash: '#/agentes' });
+      await harness.runBootstrap();
+      assert(appRoot.textContent.includes('Arthur Cervero'), 'Deveria exibir agente da nuvem antes do logout');
+
+      await harness.authController.applyTransition('SIGNED_OUT', null);
+      await harness.flushPending();
+
+      assert(getStorageMode() === 'local', 'Deveria voltar ao modo Local');
+      assert(appRoot.textContent.includes('Agente Offline Local') && !appRoot.textContent.includes('Arthur Cervero'), 'Após logout deveria exibir apenas agentes locais');
+    });
+
+    // #7 Troca de conta (Conta A -> Conta B)
+    await runTest(7, 'Troca de conta (Conta A -> Conta B) atualiza contexto e renderiza apenas agentes da Conta B', async () => {
+      const { client, factory } = createCloudMock({ initialSession: SESSION_A, agentsByUser: AGENTS_DB, listDelayMs: 25 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const harness = createAppRouterHarness({ initialHash: '#/agentes' });
+      await harness.runBootstrap();
+      assert(appRoot.textContent.includes('Arthur Cervero'), 'Deveria exibir agente de Conta A');
+
+      client.setSession(SESSION_B);
+      await harness.authController.applyTransition('SIGNED_IN', SESSION_B);
+      await harness.flushPending();
+
+      assert(appRoot.textContent.includes('Dante Ocultista') && !appRoot.textContent.includes('Arthur Cervero'), 'Após troca de conta deveria exibir exclusivamente Dante Ocultista');
+    });
+
+    // #8 Login inicial sem sessão anterior
+    await runTest(8, 'Login inicial sem sessão anterior inicia em Local e após login renderiza agentes da nuvem', async () => {
+      await localAdapter.createAgente({ nome: 'Agente Inicial Local', classe: 'Combatente', nex: 5 });
+      const { client, factory } = createCloudMock({ initialSession: null, agentsByUser: AGENTS_DB, listDelayMs: 25 });
+      configureSupabase({ url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_1', clientFactory: factory });
+
+      const harness = createAppRouterHarness({ initialHash: '#/agentes' });
+      await harness.runBootstrap();
+      assert(getStorageMode() === 'local' && appRoot.textContent.includes('Agente Inicial Local'), 'Sem sessão deveria iniciar em Local');
+
+      client.setSession(SESSION_A);
+      await harness.authController.applyTransition('SIGNED_IN', SESSION_A);
+      await harness.flushPending();
+
+      assert(getStorageMode() === 'supabase' && appRoot.textContent.includes('Arthur Cervero'), 'Após login inicial deveria renderizar agentes da nuvem');
+    });
+
+    if (backupDb !== null) localStorage.setItem(STORAGE_KEY, backupDb);
+
+    const passed = results.filter((r) => r.pass).length;
+    const failed = results.filter((r) => !r.pass).length;
+    summaryEl.innerHTML = `Total: ${results.length} | <span class="pass">PASS: ${passed}</span> | <span class="fail">FAIL: ${failed}</span>`;
+    window.__TEST_SUMMARY__ = { total: results.length, passed, failed, results };
+    window.__TESTS_DONE__ = true;
+  </script>
+</body>
+</html>
