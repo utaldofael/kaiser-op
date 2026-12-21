@@ -397,6 +397,7 @@ function normalizeSubTableArray(rawList, fieldName, normalizer) {
   return rawList.map((entry) => normalizer(entry));
 }
 
+export const CURRENT_BUNDLE_VERSION = 'kaiser-op-v1';
 const EXPORT_STRIP_AGENTE_FIELDS = ['user_id', 'share_token', 'version', 'source_local_id'];
 
 /**
@@ -413,27 +414,158 @@ export function sanitizeAgenteForExport(agente) {
 }
 
 /**
- * Valida e normaliza um bundle completo de importação de agente.
+ * Migra retroativamente um bundle JSON de agente de qualquer versão anterior ou
+ * estrutura parcial para o formato atual (`kaiser-op-v1`), removendo metadados
+ * privados de conta/banco e preenchendo campos novos com defaults seguros.
+ * Preserva `itens[i].id` para permitir o remapeamento de `source_item_id` e
+ * `selected_ammo_id` durante a importação.
  */
-export function validateAndNormalizeBundle(bundle) {
-  if (!isPlainObject(bundle)) {
+export function migrateAgenteBundle(rawBundle) {
+  if (!isPlainObject(rawBundle)) {
     throw new Error('Arquivo JSON inválido: o conteúdo raiz deve ser um objeto.');
   }
 
-  if (!isPlainObject(bundle.agente)) {
+  const detectedVersion =
+    typeof rawBundle.version === 'string' && rawBundle.version.trim()
+      ? rawBundle.version.trim()
+      : CURRENT_BUNDLE_VERSION;
+
+  // Suporte defensivo a JSON legado que exportava apenas o objeto do agente sem envelope
+  const hasEnvelope = isPlainObject(rawBundle.agente);
+  const isBareAgent =
+    !hasEnvelope &&
+    rawBundle.agente === undefined &&
+    typeof rawBundle.nome === 'string' &&
+    rawBundle.nome.trim().length > 0 &&
+    (rawBundle.classe !== undefined || isPlainObject(rawBundle.atributos));
+
+  if (!hasEnvelope && !isBareAgent) {
     throw new Error('Arquivo JSON inválido: dados do agente ausentes ou incompatíveis.');
   }
 
-  const rawNome = toSafeString(bundle.agente.nome, '', 200).trim();
+  const rawAgente = structuredClone(hasEnvelope ? rawBundle.agente : rawBundle);
+  for (const key of EXPORT_STRIP_AGENTE_FIELDS) {
+    delete rawAgente[key];
+  }
+
+  // Normalização retroativa de campos estruturais do agente
+  if (!isPlainObject(rawAgente.atributos)) {
+    rawAgente.atributos = { agi: 1, for: 1, int: 1, pre: 1, vig: 1 };
+  }
+  if (typeof rawAgente.descricao === 'string') {
+    rawAgente.descricao = {
+      anotacoes: rawAgente.descricao,
+      aparencia: '',
+      personalidade: '',
+      historico: '',
+      objetivo: '',
+    };
+  } else if (!isPlainObject(rawAgente.descricao)) {
+    rawAgente.descricao = {
+      anotacoes: '',
+      aparencia: '',
+      personalidade: '',
+      historico: '',
+      objetivo: '',
+    };
+  }
+  if (!isPlainObject(rawAgente.pericias)) {
+    rawAgente.pericias = {};
+  }
+  if (rawAgente.limites_itens_manual === undefined) rawAgente.limites_itens_manual = null;
+  if (rawAgente.limite_credito_manual === undefined) rawAgente.limite_credito_manual = null;
+  if (rawAgente.carga_max_manual === undefined) rawAgente.carga_max_manual = null;
+
+  const migrateSubArray = (val, transformItem) => {
+    if (val === undefined || val === null) return [];
+    if (!Array.isArray(val)) return val; // preserva erro de validação em validateAndNormalizeBundle
+    return val.map((entry) => (isPlainObject(entry) ? transformItem(structuredClone(entry)) : entry));
+  };
+
+  const ataques = migrateSubArray(hasEnvelope ? rawBundle.ataques : [], (atk) => ({
+    municao: '',
+    dano_extra: [],
+    melhorias: [],
+    source_item_id: '',
+    selected_ammo_id: '',
+    descricao: '',
+    imagem_url: '',
+    ...atk,
+  }));
+
+  const habilidades = migrateSubArray(hasEnvelope ? rawBundle.habilidades : [], (hab) => ({
+    fonte: 'custom',
+    categoria: 'Geral',
+    elemento: '',
+    trilha: '',
+    afinidade: false,
+    descricao: '',
+    imagem_url: '',
+    ...hab,
+  }));
+
+  const rituais = migrateSubArray(hasEnvelope ? rawBundle.rituais : [], (rit) => ({
+    elemento: 'Conhecimento',
+    circulo: 1,
+    execucao: 'Padrão',
+    alcance: 'Curto',
+    area: '',
+    alvo: '',
+    duracao: 'Instantânea',
+    efeito: '',
+    resistencia: '',
+    dados_base: '',
+    dados_discente: '',
+    dados_verdadeiro: '',
+    descricao: '',
+    imagem_url: '',
+    ...rit,
+  }));
+
+  const itens = migrateSubArray(hasEnvelope ? rawBundle.itens : [], (item) => ({
+    tipo: 'geral',
+    subtipo: '',
+    categoria: 0,
+    espacos: 1,
+    equipado: false,
+    melhorias: [],
+    detalhes: {},
+    descricao: '',
+    imagem_url: '',
+    ...item,
+  }));
+
+  return {
+    version: CURRENT_BUNDLE_VERSION,
+    migrated_from: detectedVersion,
+    exported_at:
+      typeof rawBundle.exported_at === 'string' && rawBundle.exported_at.trim()
+        ? rawBundle.exported_at.trim()
+        : new Date().toISOString(),
+    agente: rawAgente,
+    ataques,
+    habilidades,
+    rituais,
+    itens,
+  };
+}
+
+/**
+ * Valida e normaliza um bundle completo de importação de agente.
+ */
+export function validateAndNormalizeBundle(bundle) {
+  const migrated = migrateAgenteBundle(bundle);
+
+  const rawNome = toSafeString(migrated.agente.nome, '', 200).trim();
   if (!rawNome) {
     throw new Error('Arquivo JSON inválido: o agente precisa possuir um nome válido.');
   }
 
   return {
-    agente: normalizeAgente(bundle.agente),
-    ataques: normalizeSubTableArray(bundle.ataques, 'ataques', normalizeAtaque),
-    habilidades: normalizeSubTableArray(bundle.habilidades, 'habilidades', normalizeHabilidade),
-    rituais: normalizeSubTableArray(bundle.rituais, 'rituais', normalizeRitual),
-    itens: normalizeSubTableArray(bundle.itens, 'itens', normalizeItem),
+    agente: normalizeAgente(migrated.agente),
+    ataques: normalizeSubTableArray(migrated.ataques, 'ataques', normalizeAtaque),
+    habilidades: normalizeSubTableArray(migrated.habilidades, 'habilidades', normalizeHabilidade),
+    rituais: normalizeSubTableArray(migrated.rituais, 'rituais', normalizeRitual),
+    itens: normalizeSubTableArray(migrated.itens, 'itens', normalizeItem),
   };
 }

@@ -251,6 +251,140 @@ export const OPTIONAL_UUID_FIELDS = Object.freeze({
   agente_ataques: Object.freeze(['source_item_id', 'selected_ammo_id']),
 });
 
+/**
+ * Colunas da whitelist que aceitam NULL legitimamente no PostgreSQL (`sql/schema.sql`).
+ * Todas as demais colunas da whitelist são NOT NULL e nunca podem receber null/undefined em lote.
+ */
+export const TABLE_NULLABLE_COLUMNS = Object.freeze({
+  agentes: Object.freeze([
+    'limites_itens_manual',
+    'limite_credito_manual',
+    'carga_max_manual',
+    'source_local_id',
+  ]),
+  agente_itens: Object.freeze([]),
+  agente_ataques: Object.freeze(['source_item_id', 'selected_ammo_id']),
+  agente_habilidades: Object.freeze([]),
+  agente_rituais: Object.freeze([]),
+  usuario_itens_custom: Object.freeze(['source_local_id']),
+});
+
+/**
+ * Defaults seguros por coluna alinhados integralmente a `TABLE_COLUMN_WHITELISTS` e `sql/schema.sql`.
+ * Usados por `prepareBulkRows` para garantir payloads 100% homogêneos em bulk inserts do PostgREST.
+ */
+export const TABLE_COLUMN_DEFAULTS = Object.freeze({
+  agentes: Object.freeze({
+    nome: 'Novo Agente',
+    jogador: '',
+    origem: '',
+    classe: 'Combatente',
+    trilha: '',
+    nex: 5,
+    atributos: Object.freeze({ agi: 1, for: 1, int: 1, pre: 1, vig: 1 }),
+    deslocamento_m: 9,
+    pv_atual: 20,
+    pv_max_extra: 0,
+    san_atual: 12,
+    san_max_extra: 0,
+    pe_atual: 2,
+    pe_max_extra: 0,
+    defesa_equip: 0,
+    defesa_outros: 0,
+    protecao_texto: '',
+    resistencias: '',
+    proficiencias: '',
+    pontos_prestigio: 0,
+    limites_itens_manual: null,
+    limite_credito_manual: null,
+    carga_max_manual: null,
+    pericias: Object.freeze({}),
+    descricao: Object.freeze({
+      anotacoes: '',
+      aparencia: '',
+      personalidade: '',
+      historico: '',
+      objetivo: '',
+    }),
+    portrait_url: '',
+    source_local_id: null,
+  }),
+  agente_itens: Object.freeze({
+    nome: 'Item',
+    tipo: 'geral',
+    subtipo: '',
+    categoria: 0,
+    espacos: 1,
+    equipado: false,
+    melhorias: Object.freeze([]),
+    detalhes: Object.freeze({}),
+    descricao: '',
+    imagem_url: '',
+  }),
+  agente_ataques: Object.freeze({
+    nome: 'Ataque',
+    dano: '1d4',
+    critico_margem: 20,
+    critico_multiplicador: 2,
+    ataque_bonus: 0,
+    tipo_dano: '',
+    alcance: '-',
+    pericia: 'luta',
+    atributo_dano: 'for',
+    municao: '',
+    dano_extra: Object.freeze([]),
+    melhorias: Object.freeze([]),
+    source_item_id: null,
+    selected_ammo_id: null,
+    descricao: '',
+    imagem_url: '',
+  }),
+  agente_habilidades: Object.freeze({
+    nome: 'Habilidade',
+    fonte: 'custom',
+    categoria: 'Geral',
+    elemento: '',
+    trilha: '',
+    afinidade: false,
+    descricao: '',
+    imagem_url: '',
+  }),
+  agente_rituais: Object.freeze({
+    nome: 'Ritual',
+    elemento: 'Conhecimento',
+    circulo: 1,
+    execucao: 'Padrão',
+    alcance: 'Curto',
+    area: '',
+    alvo: '',
+    duracao: 'Instantânea',
+    efeito: '',
+    resistencia: '',
+    dados_base: '',
+    dados_discente: '',
+    dados_verdadeiro: '',
+    descricao: '',
+    imagem_url: '',
+  }),
+  usuario_itens_custom: Object.freeze({
+    nome: 'Item Customizado',
+    tipo: 'geral',
+    subtipo: '',
+    categoria: 0,
+    espacos: 1,
+    melhorias: Object.freeze([]),
+    detalhes: Object.freeze({}),
+    descricao: '',
+    imagem_url: '',
+    source_local_id: null,
+  }),
+});
+
+function cloneDefaultValue(val) {
+  if (val === null || typeof val !== 'object') return val;
+  return structuredClone(val);
+}
+
 const IMAGE_URL_FIELDS = new Set(['portrait_url', 'imagem_url']);
 const SOURCE_LOCAL_ID_FIELD = 'source_local_id';
 const MAX_SOURCE_LOCAL_ID_LENGTH = 128;
@@ -327,6 +461,58 @@ export function prepareTablePayload(table, rawPayload) {
   }
 
   return clean;
+}
+
+/**
+ * Prepara um lote de registros para `.insert([...])` no PostgREST/Supabase:
+ * - Aplica a whitelist estrita da tabela (`prepareTablePayload`);
+ * - Garante que 100% dos objetos do lote possuam exatamente o mesmo conjunto de chaves;
+ * - Preenche qualquer chave ausente (`undefined`) ou `null` em colunas `NOT NULL`
+ *   com o default seguro definido em `TABLE_COLUMN_DEFAULTS`.
+ */
+export function prepareBulkRows(tableName, rows, options = {}) {
+  const allowedCols = TABLE_COLUMN_WHITELISTS[tableName];
+  const defaults = TABLE_COLUMN_DEFAULTS[tableName];
+  if (!allowedCols || !defaults) {
+    throw new Error(`[supabaseAdapter] Tabela não suportada para bulk insert: "${tableName}".`);
+  }
+  if (!Array.isArray(rows)) {
+    throw new TypeError(`[supabaseAdapter] Esperado array de registros para "${tableName}".`);
+  }
+  if (rows.length === 0) return [];
+
+  const nullableSet = new Set(TABLE_NULLABLE_COLUMNS[tableName] || []);
+  const isSubtable = ALLOWED_SUBTABLES.has(tableName);
+  const injectedAgenteId =
+    options && typeof options.agenteId === 'string' && options.agenteId.trim()
+      ? options.agenteId.trim()
+      : null;
+
+  return rows.map((rawRow) => {
+    const filtered = prepareTablePayload(tableName, rawRow);
+    const homogeneous = {};
+
+    for (const col of allowedCols) {
+      const hasVal = Object.prototype.hasOwnProperty.call(filtered, col);
+      const val = hasVal ? filtered[col] : undefined;
+      if (val === undefined || (val === null && !nullableSet.has(col))) {
+        homogeneous[col] = cloneDefaultValue(defaults[col]);
+      } else {
+        homogeneous[col] = val;
+      }
+    }
+
+    if (isSubtable) {
+      const rowAgenteId =
+        injectedAgenteId ||
+        (typeof rawRow?.agente_id === 'string' && rawRow.agente_id.trim() ? rawRow.agente_id.trim() : null);
+      if (rowAgenteId) {
+        homogeneous.agente_id = rowAgenteId;
+      }
+    }
+
+    return homogeneous;
+  });
 }
 
 function assertAllowedSubtable(table) {
@@ -519,10 +705,7 @@ export function createSupabaseAdapter(supabaseClient) {
         const rawItens = Array.isArray(bundle?.itens) ? bundle.itens : [];
 
         if (normalized.itens.length > 0) {
-          const itemRows = normalized.itens.map((row) => ({
-            ...prepareTablePayload('agente_itens', row),
-            agente_id: created.id,
-          }));
+          const itemRows = prepareBulkRows('agente_itens', normalized.itens, { agenteId: created.id });
           const { data: insertedItems } = await runQuery('import:agente_itens', () =>
             supabaseClient.from('agente_itens').insert(itemRows).select()
           );
@@ -536,44 +719,32 @@ export function createSupabaseAdapter(supabaseClient) {
         }
 
         if (normalized.ataques.length > 0) {
-          const attackRows = normalized.ataques.map((row) => {
-            const remappedSource =
+          const remappedAttacks = normalized.ataques.map((row) => ({
+            ...row,
+            source_item_id:
               row.source_item_id && itemIdMap.has(row.source_item_id)
                 ? itemIdMap.get(row.source_item_id)
-                : null;
-            const remappedAmmo =
+                : null,
+            selected_ammo_id:
               row.selected_ammo_id && itemIdMap.has(row.selected_ammo_id)
                 ? itemIdMap.get(row.selected_ammo_id)
-                : null;
-            return {
-              ...prepareTablePayload('agente_ataques', {
-                ...row,
-                source_item_id: remappedSource,
-                selected_ammo_id: remappedAmmo,
-              }),
-              agente_id: created.id,
-            };
-          });
+                : null,
+          }));
+          const attackRows = prepareBulkRows('agente_ataques', remappedAttacks, { agenteId: created.id });
           await runQuery('import:agente_ataques', () =>
             supabaseClient.from('agente_ataques').insert(attackRows)
           );
         }
 
         if (normalized.habilidades.length > 0) {
-          const habRows = normalized.habilidades.map((row) => ({
-            ...prepareTablePayload('agente_habilidades', row),
-            agente_id: created.id,
-          }));
+          const habRows = prepareBulkRows('agente_habilidades', normalized.habilidades, { agenteId: created.id });
           await runQuery('import:agente_habilidades', () =>
             supabaseClient.from('agente_habilidades').insert(habRows)
           );
         }
 
         if (normalized.rituais.length > 0) {
-          const ritRows = normalized.rituais.map((row) => ({
-            ...prepareTablePayload('agente_rituais', row),
-            agente_id: created.id,
-          }));
+          const ritRows = prepareBulkRows('agente_rituais', normalized.rituais, { agenteId: created.id });
           await runQuery('import:agente_rituais', () =>
             supabaseClient.from('agente_rituais').insert(ritRows)
           );
