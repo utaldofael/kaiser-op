@@ -10,7 +10,7 @@
  * 4. Trocar o adapter ativo em `js/services/repository.js`.
  */
 
-import { sanitizeImageUrl, validateAndNormalizeBundle } from '../utils/sanitize.js';
+import { sanitizeAgenteForExport, sanitizeImageUrl, validateAndNormalizeBundle } from '../utils/sanitize.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -487,7 +487,7 @@ export function createSupabaseAdapter(supabaseClient) {
       return {
         version: 'kaiser-op-v1',
         exported_at: new Date().toISOString(),
-        agente,
+        agente: sanitizeAgenteForExport(agente),
         ataques,
         habilidades,
         rituais,
