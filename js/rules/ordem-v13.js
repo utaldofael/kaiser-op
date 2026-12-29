@@ -754,16 +754,23 @@ export function calcBonusAtaqueHabilidades(
   const periciaNorm = normalizeRuleText(attack?.pericia || 'luta');
   const alcanceNorm = normalizeRuleText(attack?.alcance || '-');
 
+  const isExplosive =
+    subNorm.includes('explosiv') ||
+    /\b(granada|mina antipessoal)\b/.test(nomeNorm);
+
   const isArmaFogo =
-    subNorm.includes('fogo') ||
-    tipoDanoNorm.includes('balistico') ||
-    /\b(pistola|revolver|fuzil|espingarda|submetralhadora|metralhadora|bazuca|lanca-chamas|arcabuz)\b/.test(nomeNorm);
+    !isExplosive &&
+    (subNorm.includes('fogo') ||
+      tipoDanoNorm.includes('balistico') ||
+      /\b(pistola|revolver|fuzil|espingarda|submetralhadora|metralhadora|bazuca|lanca-chamas|arcabuz)\b/.test(nomeNorm));
 
   const isDisparo =
+    !isExplosive &&
     !isArmaFogo &&
     (subNorm.includes('disparo') || /\b(arco|besta|balestra)\b/.test(nomeNorm));
 
   const isCorpoACorpo =
+    !isExplosive &&
     !isArmaFogo &&
     !isDisparo &&
     (subNorm.includes('corpo a corpo') || periciaNorm === 'luta' || alcanceNorm === '-' || alcanceNorm === '');

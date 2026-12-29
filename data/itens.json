@@ -818,7 +818,13 @@
     "subtipo": "Explosivo",
     "categoria": 0,
     "espacos": 1,
-    "detalhes": {},
+    "detalhes": {
+      "dano": "0",
+      "alcance": "Médio",
+      "tipo_dano": "Impacto",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
     "descricao": "Arremessada com ação padrão em alcance médio (raio de 6m). Também chamada de flash-bang. Seres na área ficam atordoados por 1 rodada (Fortitude DT Agi reduz para ofuscado e surdo por uma rodada)."
   },
   {
@@ -827,7 +833,13 @@
     "subtipo": "Explosivo",
     "categoria": 1,
     "espacos": 1,
-    "detalhes": {},
+    "detalhes": {
+      "dano": "8d6",
+      "alcance": "Médio",
+      "tipo_dano": "Perfuração",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
     "descricao": "Arremessada com ação padrão em alcance médio (raio de 6m). Espalha fragmentos perfurantes: seres na área sofrem 8d6 pontos de dano de perfuração (Reflexos DT Agi reduz à metade)."
   },
   {
@@ -836,7 +848,13 @@
     "subtipo": "Explosivo",
     "categoria": 0,
     "espacos": 1,
-    "detalhes": {},
+    "detalhes": {
+      "dano": "0",
+      "alcance": "Médio",
+      "tipo_dano": "Químico",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
     "descricao": "Arremessada com ação padrão em alcance médio (raio de 6m). Produz fumaça espessa e escura: seres na área ficam cegos e sob camuflagem total. A fumaça dura 2 rodadas."
   },
   {
@@ -845,7 +863,13 @@
     "subtipo": "Explosivo",
     "categoria": 1,
     "espacos": 1,
-    "detalhes": {},
+    "detalhes": {
+      "dano": "6d6",
+      "alcance": "Médio",
+      "tipo_dano": "Fogo",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
     "descricao": "Arremessada com ação padrão em alcance médio (raio de 6m). Espalha labaredas incandescentes: seres na área sofrem 6d6 pontos de dano de fogo e ficam em chamas (Reflexos DT Agi reduz o dano à metade e evita a condição em chamas)."
   },
   {
@@ -881,7 +905,13 @@
     "subtipo": "Explosivo",
     "categoria": 1,
     "espacos": 1,
-    "detalhes": {},
+    "detalhes": {
+      "dano": "12d6",
+      "alcance": "Longo",
+      "tipo_dano": "Perfuração",
+      "pericia": "pontaria",
+      "atributo_dano": "nenhum"
+    },
     "descricao": "Ativada por controle remoto em até alcance longo (ação padrão). Dispara bolas de aço em um cone de 6m, causando 12d6 pontos de dano de perfuração (Reflexos DT Int reduz à metade). Instalar exige ação completa e teste de Tática (DT 15)."
   },
   {

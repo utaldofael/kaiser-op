@@ -14,6 +14,29 @@
 - **Motor de Regras (`js/rules/ordem-v13.js`):**
   - Centralizar todas as fórmulas de Ordem Paranormal v1.3 em funções puras (PV, PE, SAN, PE/turno, Defesa, Bloqueio, Esquiva, 28 Perícias, DT de Rituais, Carga/Sobrecarga e Tabela de Patentes).
 
+## Referência Normativa de Regras (Ordem Paranormal RPG v1.3)
+- **Documento oficial de referência:** `ordem-paranormal-rpg-v1-3-lyfxjj (1).pdf` (na raiz do repositório) — *Ordem Paranormal RPG — Livro de Regras*, **3ª Edição (Dezembro de 2024) | v1.3**, ISBN `978-65-88634-13-4`, Jambô Editora (332 páginas no PDF; 320 páginas de miolo; conversão: `página_PDF = página_livro + 10`).
+- **Índice de consulta e guia operacional:** [`docs/regras-ordem-v13-indice.md`](docs/regras-ordem-v13-indice.md).
+- **Regra fundamental:** o Kaiser-OP deve respeitar estritamente a fidelidade às regras oficiais de **Ordem Paranormal RPG v1.3**. Toda funcionalidade, cálculo, validação ou dado de jogo deve ser fundamentado no livro de referência. Não misturar regras de outras versões ou suplementos sem autorização explícita.
+- **Hierarquia obrigatória de fontes:**
+  1. Livro de regras oficial v1.3 (`ordem-paranormal-rpg-v1-3-lyfxjj (1).pdf`).
+  2. Erratas e atualizações oficiais compatíveis com a versão 1.3, quando existentes e verificáveis (incluindo os registros de atualizações nas páginas 8–9 do PDF).
+  3. Documentação complementar oficial.
+  4. Documentação interna do Kaiser-OP (`GEMINI.md`, `README.md`, `docs/`).
+  5. Implementações atuais do código.
+  - *Importante:* o código já implementado **não** é automaticamente correto; se contradisser o livro v1.3, registrar a divergência explicitamente antes de qualquer alteração.
+- **Consulta obrigatória antes de implementar ou modificar qualquer mecânica:**
+  1. Consultar o livro de referência (usando `docs/regras-ordem-v13-indice.md` para localizar páginas e o procedimento de renderização descrito nele).
+  2. Identificar o capítulo, seção e página do livro relevantes.
+  3. Compreender a regra completa, incluindo exceções, custos, limites e condições.
+  4. Verificar interações com outras regras do sistema.
+  5. Comparar a regra oficial com a implementação atual.
+  6. Só então propor ou executar a implementação autorizada.
+- **Proibição de invenção:** nunca inventar fórmulas, valores, custos, limites, pré-requisitos, efeitos, bônus, penalidades, exceções, regras de progressão, combate ou criação/evolução de personagens. Se uma informação não puder ser confirmada no livro, sinalizar explicitamente e nunca apresentar interpretação própria como regra oficial.
+- **Tratamento de ambiguidades:** quando uma regra for ambígua, (1) apresentar o contexto relevante sem copiar extensos trechos protegidos, (2) informar página e seção, (3) explicar a ambiguidade, (4) nunca escolher uma interpretação silenciosamente e (5) solicitar decisão do usuário antes de implementar quando afetar o comportamento do sistema.
+- **Escopo de aplicação:** aplicável a todas as áreas mecânicas do Kaiser-OP — criação de personagens, atributos, perícias, classes e trilhas, NEX e progressão, inventário, equipamentos, armas, melhorias/maldições, combate, defesa, resistências, condições, habilidades, poderes, rituais, sanidade, morte e sobrevivência, cálculos e rolagens, e qualquer outra mecânica prevista no livro.
+- **Preservação e direitos autorais:** manter o PDF original inalterado no local atual; nunca incorporar o livro ao bundle público, nunca commitar o PDF no repositório público e não transcrever extensos trechos protegidos em arquivos auxiliares.
+
 ## Regras de Git & Qualidade
 - **Nunca executar `git commit` ou `git push` automaticamente** sem autorização explícita do usuário.
 - **Contrato de Schema & Regressão:** toda alteração em `sql/schema.sql`, `js/utils/sanitize.js`, `js/services/supabaseAdapter.js` ou `js/services/localAdapter.js` **deve**:

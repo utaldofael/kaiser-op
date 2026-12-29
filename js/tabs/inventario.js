@@ -360,7 +360,7 @@ export function renderInventarioTab(container, ctx) {
           eff.categoriaEfetiva !== eff.baseCategoria ? ` (base ${ROMAN[eff.baseCategoria] ?? '0'})` : ''
         }</span>`
       );
-      if (item.detalhes?.dano) {
+      if (item.detalhes?.dano && String(item.detalhes.dano).trim() !== '0') {
         detailParts.push(`<span><span class="catalog-meta-label">Dano:</span> ${escapeHtml(eff.danoBaseEfetivo)}</span>`);
       }
       if (item.detalhes?.critico_margem || item.detalhes?.critico_multiplicador) {

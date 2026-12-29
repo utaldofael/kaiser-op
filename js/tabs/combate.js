@@ -379,7 +379,6 @@ export function renderCombateTab(container, ctx) {
                 <div style="display:flex; gap:6px; flex-wrap:wrap">
                   <button type="button" class="btn-accent-text" data-roll-dmg ${stats.missingAmmo ? 'disabled title="Sem munição compatível habilitada no Inventário"' : ''}>Rolar Dano</button>
                   <button type="button" class="btn-accent-text" data-roll-crit ${stats.missingAmmo ? 'disabled title="Sem munição compatível habilitada no Inventário"' : ''}>Rolar Crítico</button>
-                  <button type="button" class="btn-accent-text" data-edit-atk>Editar</button>
                 </div>
               </div>
             </div>
@@ -524,10 +523,6 @@ export function renderCombateTab(container, ctx) {
           explodeOn: stats.explodingD6 ? { sides: 6, value: 6, maxExtras: 30 } : null,
         });
         rollExtraDamages(stats, true, latest.agente);
-      });
-
-      card.querySelector('[data-edit-atk]')?.addEventListener('click', () => {
-        openAttackModal(agente.id, atk, refresh);
       });
 
       const delAtkBtn = card.querySelector('[data-del-atk]');

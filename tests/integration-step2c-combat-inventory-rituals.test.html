@@ -244,7 +244,7 @@
       assert(atkEntry && atkEntry.textContent.includes('31'), `Esperado total 31 com bônus atualizado, obtido: ${atkEntry?.textContent}`);
     });
 
-    await runTest(6, 'Combate: Alcance selecionável e valor customizado preservado', async () => {
+    await runTest(6, 'Combate: Sem botão Editar nos cards, alcance customizado exibido e alcance selecionável ao criar ataque', async () => {
       const ag = await createBaseAgent();
       await repository.createAtaque(ag.id, {
         nome: 'Arco Antigo',
@@ -255,16 +255,24 @@
       });
       const ataques = await repository.listAtaques(ag.id);
       mountCombate(ag, ataques);
-      sandbox.querySelector('[data-edit-atk]').click();
+
+      assert(!sandbox.querySelector('[data-edit-atk]'), 'Botão Editar ([data-edit-atk]) não deveria ser renderizado nos cards de Combate');
+      assert(sandbox.querySelector('[data-del-atk]'), 'Botão Remover deveria permanecer renderizado');
+      assert(sandbox.querySelector('[data-roll-dmg]'), 'Botão Rolar Dano deveria permanecer renderizado');
+      assert(sandbox.querySelector('[data-roll-crit]'), 'Botão Rolar Crítico deveria permanecer renderizado');
+      assert(sandbox.textContent.includes('Personalizado 45m'), 'Alcance customizado não foi exibido no card');
+
+      sandbox.querySelector('#btn-new-attack').click();
       await wait(10);
-      const sel = document.querySelector('#attack-form select[name="alcance"]');
-      assert(sel, 'Select de alcance não encontrado no modal de ataque');
-      assert(sel.value === 'Personalizado 45m', `Valor customizado perdido: ${sel.value}`);
+      const form = document.querySelector('#attack-form');
+      const sel = form?.querySelector('select[name="alcance"]');
+      assert(sel, 'Select de alcance não encontrado no modal de novo ataque');
+      form.querySelector('input[name="nome"]').value = 'Rifle de Longo Alcance';
       sel.value = 'Longo';
-      document.querySelector('#attack-form').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
       await wait(30);
-      const updated = (await repository.listAtaques(ag.id))[0];
-      assert(updated.alcance === 'Longo', `Alcance não salvo como Longo: ${updated.alcance}`);
+      const saved = (await repository.listAtaques(ag.id)).find((a) => a.nome === 'Rifle de Longo Alcance');
+      assert(saved && saved.alcance === 'Longo', `Alcance não salvo como Longo: ${saved?.alcance}`);
     });
 
     await runTest(7, 'Combate: Proteção contra duplo clique ao salvar ataque', async () => {

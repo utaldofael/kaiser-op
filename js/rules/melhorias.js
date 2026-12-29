@@ -391,8 +391,15 @@ export function computeItemEffectiveStats(item) {
 
   const defesaEfetiva = baseDefesa + defesaDelta;
 
-  // Arma efetiva (quando aplicável)
-  const baseDano = String(item?.detalhes?.dano || '1d6').trim() || '1d6';
+  // Arma ou explosivo efetivo (quando aplicável)
+  const explosiveProfile = getExplosiveCombatProfile(item);
+  const rawBaseDano =
+    item?.detalhes?.dano !== undefined && String(item.detalhes.dano).trim() !== ''
+      ? item.detalhes.dano
+      : explosiveProfile
+      ? explosiveProfile.dano
+      : '1d6';
+  const baseDano = String(rawBaseDano).trim() || '1d6';
   const danoBaseEfetivo = extraDice > 0 ? addDiceSameType(baseDano, extraDice) : baseDano;
   const baseMargem = Math.max(1, Math.min(20, Math.trunc(Number(item?.detalhes?.critico_margem ?? 20) || 20)));
   let margemEfetiva = baseMargem;
@@ -405,7 +412,13 @@ export function computeItemEffectiveStats(item) {
 
   const baseMult = Math.max(2, Math.trunc(Number(item?.detalhes?.critico_multiplicador ?? 2) || 2));
   const multEfetivo = baseMult + critMultBonus;
-  const alcanceEfetivo = stepAlcance(item?.detalhes?.alcance || '-', alcanceStep);
+  const rawBaseAlcance =
+    item?.detalhes?.alcance !== undefined && String(item.detalhes.alcance).trim() !== ''
+      ? item.detalhes.alcance
+      : explosiveProfile
+      ? explosiveProfile.alcance
+      : '-';
+  const alcanceEfetivo = stepAlcance(rawBaseAlcance, alcanceStep);
 
   return {
     melhoriasIds,
